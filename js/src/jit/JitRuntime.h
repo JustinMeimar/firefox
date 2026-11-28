@@ -31,7 +31,6 @@
 #include "jit/shared/Assembler-shared.h"
 #include "jit/TrampolineNatives.h"
 #include "js/AllocPolicy.h"
-#include "js/HashTable.h"
 #include "js/ProfilingFrameIterator.h"
 #include "js/TypeDecls.h"
 #include "js/UniquePtr.h"
@@ -284,11 +283,6 @@ class JitRuntime {
     aotInterpPreambleTrampoline_ = nullptr;
   }
 
-  // Tracks which shared baseline code ranges already have profiler
-  // instrumentation enabled.
-  HashSet<uint8_t*, mozilla::DefaultHasher<uint8_t*>, SystemAllocPolicy>
-      staticCodeProfilerOn_;
-
   const AOTPolicy& aotPolicy() const { return *aotPolicy_.ref(); }
   [[nodiscard]] bool captureAOTBaselineInterpreter(JSContext* cx);
 
@@ -484,6 +478,7 @@ class JitRuntime {
   }
 
   BaselineInterpreter& baselineInterpreter() { return baselineInterpreter_; }
+  void ensurePatchableBaselineInterpreter(JSContext* cx);
   const BaselineInterpreter& baselineInterpreter() const {
     return baselineInterpreter_;
   }

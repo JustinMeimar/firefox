@@ -1288,27 +1288,6 @@ static void ToggleProfilerInstrumentation(JitCode* code,
 
   code->setProfilerInstrumented(enable);
 
-#ifdef ENABLE_JS_AOT
-  // Static baseline code can be shared by several scripts. Track profiler
-  // instrumentation per code range so the shared bytes are changed only once.
-  if (code->isStaticCode()) {
-    auto& set =
-        code->runtimeFromMainThread()->jitRuntime()->staticCodeProfilerOn_;
-    bool currentlyOn = set.has(code->raw());
-    if (currentlyOn == enable) {
-      return;
-    }
-    if (enable) {
-      AutoEnterOOMUnsafeRegion oomUnsafe;
-      if (!set.put(code->raw())) {
-        oomUnsafe.crash("staticCodeProfilerOn_ OOM");
-      }
-    } else {
-      set.remove(code->raw());
-    }
-  }
-#endif
-
   if (enable) {
     Assembler::ToggleToCmp(enterToggleLocation);
     Assembler::ToggleToCmp(exitToggleLocation);
@@ -1439,6 +1418,9 @@ void jit::ToggleBaselineProfiling(JSContext* cx, bool enable) {
     return;
   }
 
+  if (enable) {
+    jrt->ensurePatchableBaselineInterpreter(cx);
+  }
   jrt->baselineInterpreter().toggleProfilerInstrumentation(enable);
 
   for (ZonesIter zone(cx->runtime(), SkipAtoms); !zone.done(); zone.next()) {
@@ -1456,7 +1438,8 @@ void jit::ToggleBaselineProfiling(JSContext* cx, bool enable) {
           EnsureBaselineJitcodeGlobalEntry(cx, script);
         }
         BaselineScript* baselineScript = script->baselineScript();
-        if (baselineScript->isProfilerInstrumentationOn() != enable) {
+        if (baselineScript->isProfilerInstrumentationOn() != enable &&
+            !baselineScript->method()->isStaticCode()) {
           AutoWritableJitCode awjc(baselineScript->method());
           baselineScript->toggleProfilerInstrumentation(enable);
         }
@@ -1505,6 +1488,45 @@ bool jit::GenerateBaselineInterpreter(JSContext* cx,
   }
 
   return true;
+}
+
+void JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
+  if (!IsBaselineInterpreterEnabled() ||
+      !baselineInterpreter_.code()->isStaticCode()) {
+    return;
+  }
+
+#ifdef ENABLE_JS_AOT
+  // Static code is shared by every runtime in the process, so instrumenting it
+  // means generating this runtime its own interpreter. Frames already running
+  // in the static interpreter finish there uninstrumented.
+  AutoAllocInAtomsZone az(cx);
+  mozilla::Maybe<JitContext> jctx;
+  if (!MaybeGetJitContext()) {
+    jctx.emplace(cx);
+  }
+  TempAllocator temp(&cx->tempLifoAlloc());
+  StackMacroAssembler masm(cx, temp);
+  BaselineInterpreterGenerator generator(cx, temp, masm);
+  AutoEnterOOMUnsafeRegion oomUnsafe;
+  if (!generator.generate(cx, baselineInterpreter_)) {
+    oomUnsafe.crash("ensurePatchableBaselineInterpreter");
+  }
+
+  aotInterpPreambleTrampoline_ = nullptr;
+  aotIndirectionTable_.setPointer(AOTSlot::InterpretOp,
+                                  baselineInterpreter_.interpretOpAddr().value);
+
+  JSRuntime* rt = cx->runtime();
+  MOZ_ASSERT(rt->numDebuggeeRealms() == 0);
+  for (ZonesIter zone(rt, SkipAtoms); !zone.done(); zone.next()) {
+    if (JitZone* jitZone = zone->jitZone()) {
+      jitZone->forEachJitScript([&](JitScript* jitScript) {
+        jitScript->owningScript()->updateJitCodeRaw(rt);
+      });
+    }
+  }
+#endif
 }
 
 #ifdef ENABLE_JS_AOT

@@ -14,7 +14,6 @@
 #  include "jit/AOTCompilationKey.h"
 #  include "jit/AOTImage.h"
 #  include "jit/AOTImageGenerated.h"
-#  include "jit/AutoWritableJitCode.h"
 #  include "jit/BaselineCodeGen.h"
 #  include "jit/BaselineIC.h"
 #  include "jit/BaselineJIT.h"
@@ -61,6 +60,9 @@ static mozilla::Maybe<AOTBlobReader> FindAOTArtifact(AOTBlobKind kind,
 bool InstallAOTBaselineInterpreter(JSContext* cx, BaselineInterpreter& interp) {
   MOZ_ASSERT(cx->runtime()->jitRuntime()->aotPolicy().shouldLoad(
       AOTBlobKind::BaselineInterpreter));
+  if (cx->runtime()->geckoProfiler().enabled() || coverage::IsLCovEnabled()) {
+    return false;
+  }
 
   auto reader = FindAOTArtifact(
       AOTBlobKind::BaselineInterpreter, [&](const AOTBlobReader& candidate) {
@@ -91,8 +93,7 @@ bool InstallAOTBaselineInterpreter(JSContext* cx, BaselineInterpreter& interp) {
   if (!trampoline) {
     return false;
   }
-  // Register the static interpreter code with the profiler and enable its
-  // instrumentation.
+  // Register the static interpreter code with the profiler.
   {
     auto profEntry = MakeJitcodeGlobalEntry<BaselineInterpreterEntry>(
         cx, jitCode, jitCode->raw(), jitCode->rawEnd());
@@ -111,13 +112,6 @@ bool InstallAOTBaselineInterpreter(JSContext* cx, BaselineInterpreter& interp) {
   jrt->aotInterpPreambleTrampoline_ = trampoline;
   interp.init(jitCode, std::move(md));
 
-  if (cx->runtime()->geckoProfiler().enabled()) {
-    interp.toggleProfilerInstrumentation(true);
-  }
-  if (coverage::IsLCovEnabled()) {
-    interp.toggleCodeCoverageInstrumentationUnchecked(true);
-  }
-
   JitSpew(JitSpew_BaselineAOT,
           "installed baseline interpreter from AOT image: bytes=%zu",
           size_t(code.size()));
@@ -127,8 +121,9 @@ bool InstallAOTBaselineInterpreter(JSContext* cx, BaselineInterpreter& interp) {
 // Finds the matching baseline function artifact and installs its static code.
 // On failure the script remains unchanged.
 bool TryInstallAOTBaselineScript(JSContext* cx, JS::HandleScript script) {
-  if (!cx->runtime()->jitRuntime()->aotPolicy().shouldLoad(
-          AOTBlobKind::BaselineFunction)) {
+  JitRuntime* jrt = cx->runtime()->jitRuntime();
+  if (!jrt->aotPolicy().shouldLoad(AOTBlobKind::BaselineFunction) ||
+      jrt->isProfilerInstrumentationEnabled(cx->runtime())) {
     return false;
   }
 
@@ -236,12 +231,6 @@ bool TryInstallAOTBaselineScript(JSContext* cx, JS::HandleScript script) {
       return false;
     }
     jitCode->setHasBytecodeMap();
-  }
-
-  if (cx->runtime()->jitRuntime()->isProfilerInstrumentationEnabled(
-          cx->runtime())) {
-    AutoWritableJitCode awjc(bs->method());
-    bs->toggleProfilerInstrumentation(true);
   }
 
   if (md.disableIon) {
