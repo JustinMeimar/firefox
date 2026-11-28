@@ -13173,6 +13173,10 @@ bool InitOptionParser(OptionParser& op) {
       !op.addBoolOption('\0', "no-baseline-mono-exit-tables",
                         "Give the inline stubs of monomorphic Baseline code "
                         "exits of their own instead of an exit table") ||
+      !op.addIntOption('\0', "baseline-mono-max-script-length", "LENGTH",
+                       "Leave scripts with more bytecode than LENGTH out of "
+                       "monomorphic Baseline compilation (default: no limit)",
+                       -1) ||
       !op.addStringOption('\0', "ion-offthread-compile", "on/off",
                           "Compile Ion scripts offthread (default: on)") ||
       !op.addStringOption('\0', "ion-parallel-compile", "on/off",
@@ -14423,6 +14427,12 @@ bool SetContextJITOptions(JSContext* cx, const OptionParser& op) {
   }
   if (op.getBoolOption("no-baseline-mono-exit-tables")) {
     jit::JitOptions.baselineMonoExitTables = false;
+  }
+  int32_t monoMaxScriptLength =
+      op.getIntOption("baseline-mono-max-script-length");
+  if (monoMaxScriptLength >= 0) {
+    jit::JitOptions.baselineMonoCapScriptLength = true;
+    jit::JitOptions.baselineMonoMaxScriptLength = monoMaxScriptLength;
   }
 
   int32_t queueCapacity = op.getIntOption("baseline-queue-capacity");

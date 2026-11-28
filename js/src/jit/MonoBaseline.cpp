@@ -235,6 +235,11 @@ MonoNoInline js::jit::WhyNotInlineMonoStub(const MonoIC& ic, CacheOp* op) {
   return cache.allOpsInlinable ? MonoNoInline::None : MonoNoInline::Op;
 }
 
+static bool TooLongForMono(JSScript* script) {
+  return JitOptions.baselineMonoCapScriptLength &&
+         script->length() > JitOptions.baselineMonoMaxScriptLength;
+}
+
 MonoScriptReason js::jit::MonoReasonFor(JSContext* cx, JSScript* script,
                                         bool compileDebugInstrumentation) {
   if (!JitOptions.baselineMono) {
@@ -257,6 +262,9 @@ MonoScriptReason js::jit::MonoReasonFor(JSContext* cx, JSScript* script,
   }
   if (script->isAsync()) {
     return MonoScriptReason::Async;
+  }
+  if (TooLongForMono(script)) {
+    return MonoScriptReason::TooLong;
   }
   if (JitOptions.baselineMonoMixed ? !HasMonomorphicIC(script)
                                    : !IsMonomorphicScript(script)) {
@@ -532,7 +540,8 @@ bool js::jit::RunsMonoCode(JSScript* script) {
     BaselineScript* baselineScript = script->baselineScript();
     return baselineScript->isMono() && !baselineScript->monoFailed();
   }
-  return !script->jitScript()->monoFailed() && IsMonomorphicScript(script);
+  return !script->jitScript()->monoFailed() && !TooLongForMono(script) &&
+         IsMonomorphicScript(script);
 }
 
 static uint8_t* ContinueInInterpreter(BaselineFrame* frame,

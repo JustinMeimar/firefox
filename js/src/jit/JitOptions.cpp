@@ -194,6 +194,11 @@ DefaultJitOptions::DefaultJitOptions() {
   // MonoBaseline.h.
   SET_DEFAULT(baselineMonoExitTables, true);
 
+  // Whether scripts with more bytecode than baselineMonoMaxScriptLength are
+  // left out of monomorphic Baseline compilation.
+  SET_DEFAULT(baselineMonoCapScriptLength, false);
+  SET_DEFAULT(baselineMonoMaxScriptLength, 2048);
+
   // Whether Warp should use ICs instead of transpiling Baseline CacheIR.
   SET_DEFAULT(forceInlineCaches, false);
 

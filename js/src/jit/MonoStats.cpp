@@ -38,7 +38,7 @@ using namespace js::jit;
 
 static const char* const MonoScriptReasonNames[] = {
     "mono",      "off",       "debug", "profiler", "failed",
-    "realm-ind", "generator", "async", "not-mono"};
+    "realm-ind", "generator", "async", "not-mono", "too-long"};
 
 static const char* const MonoICDispositionNames[] = {
     "chain", "empty",  "polymorphic", "inline",

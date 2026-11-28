@@ -58,6 +58,7 @@ enum class MonoScriptReason : uint8_t {
   Generator,
   Async,
   NotMonomorphic,
+  TooLong,
 };
 
 // How the IC of an op was emitted.
