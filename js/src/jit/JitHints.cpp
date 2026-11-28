@@ -154,7 +154,7 @@ void JitHintsMap::recordInvalidation(JSScript* script) {
   }
 }
 
-void JitHintsMap::recordMonoCompilation(JSScript* script) {
+void JitHintsMap::recordMonoIonCompilation(JSScript* script) {
   ScriptKey key = getScriptKey(script);
   if (!key) {
     return;

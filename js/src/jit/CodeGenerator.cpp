@@ -43,6 +43,7 @@
 #include "jit/JitZone.h"
 #include "jit/Linker.h"
 #include "jit/MIRGenerator.h"
+#include "jit/MonoBaseline.h"
 #include "jit/MoveEmitter.h"
 #include "jit/RangeAnalysis.h"
 #include "jit/RegExpStubConstants.h"
@@ -17813,6 +17814,9 @@ bool CodeGenerator::link(JSContext* cx) {
   if (cx->runtime()->jitRuntime()->hasJitHintsMap()) {
     JitHintsMap* jitHints = cx->runtime()->jitRuntime()->getJitHintsMap();
     jitHints->recordIonCompilation(script);
+    if (RunsMonoCode(script)) {
+      jitHints->recordMonoIonCompilation(script);
+    }
   }
 
   // for marking during GC.

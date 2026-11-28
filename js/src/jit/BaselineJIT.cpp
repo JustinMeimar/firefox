@@ -529,8 +529,8 @@ static MethodStatus CanEnterBaselineJIT(JSContext* cx, HandleScript script,
     return Method_Skipped;
   }
 
-  // If a hint is available, skip the warmup count threshold. Scripts that
-  // compiled monomorphic code instead wait for their ICs to be warm.
+  // If a hint is available, skip the warmup count threshold. Scripts whose
+  // monomorphic code reached Ion instead wait for their ICs to be warm.
   uint32_t warmUpThreshold = JitOptions.baselineJitWarmUpThreshold;
   bool mightHaveEagerBaselineHint = false;
   if (!JitOptions.disableJitHints &&

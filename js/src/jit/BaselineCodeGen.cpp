@@ -622,10 +622,6 @@ bool BaselineCompiler::finishCompile(JSContext* cx) {
     baselineScript->setIsMono(handler.releaseMonoStubs(), inlineStubsCopy,
                               inlineStubs.length(), exitTable,
                               monoReturnToggleOffset_.offset());
-    if (cx->runtime()->jitRuntime()->hasJitHintsMap()) {
-      cx->runtime()->jitRuntime()->getJitHintsMap()->recordMonoCompilation(
-          script);
-    }
   }
 
   if (handler.monoStats()) {
