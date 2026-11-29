@@ -193,11 +193,9 @@ class alignas(uintptr_t) BaselineScript final
   // Code pointer containing the actual method.
   GCPtr<JitCode*> method_{nullptr};
 
-#ifdef ENABLE_JS_AOT
   // Static code is entered through a preamble that supplies the indirection
   // table. Runtime compiled code is its own entry.
   GCPtr<JitCode*> entry_{nullptr};
-#endif
 
   // An ion compilation that is ready, but isn't linked yet.
   MainThreadData<IonCompileTask*> pendingIonCompileTask_{nullptr};
@@ -307,27 +305,15 @@ class alignas(uintptr_t) BaselineScript final
 
   // Callers enter the script's code here.
   static inline size_t offsetOfEntry() {
-#ifdef ENABLE_JS_AOT
     return offsetof(BaselineScript, entry_);
-#else
-    return offsetOfMethod();
-#endif
   }
-  JitCode* entry() const {
-#ifdef ENABLE_JS_AOT
-    return entry_;
-#else
-    return method_;
-#endif
-  }
+  JitCode* entry() const { return entry_; }
 
-#ifdef ENABLE_JS_AOT
   void setAOTMethod(JitCode* code, JitCode* preamble) {
     MOZ_ASSERT(!method_ || method_->isStaticCode());
     method_ = code;
     entry_ = preamble;
   }
-#endif
 
   void addSizeOfIncludingThis(mozilla::MallocSizeOf mallocSizeOf,
                               size_t* data) const {
@@ -347,9 +333,7 @@ class alignas(uintptr_t) BaselineScript final
   void setMethod(JitCode* code) {
     MOZ_ASSERT(!method_);
     method_ = code;
-#ifdef ENABLE_JS_AOT
     entry_ = code;
-#endif
   }
 
   bool containsCodeAddress(uint8_t* addr) const {
@@ -589,11 +573,9 @@ class BaselineInterpreter {
   // The interpreter code.
   JitCode* code_ = nullptr;
 
-#ifdef ENABLE_JS_AOT
   // Static code is entered through a preamble that supplies the indirection
   // table.
   JitCode* aotPreamble_ = nullptr;
-#endif
 
   BaselineInterpreterMetadata metadata_;
 
@@ -610,18 +592,11 @@ class BaselineInterpreter {
   void operator=(const BaselineInterpreter&) = delete;
 
   void init(JitCode* code, BaselineInterpreterMetadata&& metadata);
-#ifdef ENABLE_JS_AOT
   void setAOTPreamble(JitCode* preamble) { aotPreamble_ = preamble; }
-#endif
 
   uint8_t* codeRaw() const { return code_->raw(); }
   uint8_t* entryAddr() const {
-#ifdef ENABLE_JS_AOT
-    if (aotPreamble_) {
-      return aotPreamble_->raw();
-    }
-#endif
-    return codeRaw();
+    return aotPreamble_ ? aotPreamble_->raw() : codeRaw();
   }
   JitCode* code() const { return code_; }
   const BaselineInterpreterMetadata& metadata() const { return metadata_; }

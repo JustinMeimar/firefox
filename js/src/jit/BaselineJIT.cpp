@@ -863,9 +863,7 @@ BaselineScript* BaselineScript::Copy(JSContext* cx, BaselineScript* bs) {
   }
 
   script->setMethod(bs->method());
-#ifdef ENABLE_JS_AOT
   script->entry_ = bs->entry_;
-#endif
   script->copyRetAddrEntries(bs->retAddrEntries().data());
   script->copyOSREntries(bs->osrEntries().data());
   script->copyDebugTrapEntries(bs->debugTrapEntries().data());
@@ -898,9 +896,7 @@ BaselineScript* BaselineScript::Copy(JSContext* cx, BaselineScript* bs) {
 
 void BaselineScript::trace(JSTracer* trc) {
   TraceEdge(trc, &method_, "baseline-method");
-#ifdef ENABLE_JS_AOT
   TraceEdge(trc, &entry_, "baseline-entry");
-#endif
 }
 
 void BaselineScript::Destroy(JS::GCContext* gcx, BaselineScript* script) {
@@ -908,9 +904,7 @@ void BaselineScript::Destroy(JS::GCContext* gcx, BaselineScript* script) {
 
   // Trigger write barrier since we are destroying this outside GC.
   script->method_ = nullptr;
-#ifdef ENABLE_JS_AOT
   script->entry_ = nullptr;
-#endif
 
   // This allocation is tracked by JSScript::setBaselineScriptImpl.
   gcx->deleteUntracked(script);
