@@ -1474,6 +1474,31 @@ bool jit::GenerateBaselineInterpreter(JSContext* cx,
   return true;
 }
 
+#ifdef ENABLE_JS_AOT
+// The copy has the static interpreter's layout, so a frame returning into one
+// returns to the same offset in the other.
+static void MoveFramesToBaselineInterpreterCopy(
+    JSContext* cx, mozilla::Span<uint8_t> staticCode, uint8_t* copy) {
+  auto moved = [&](uint8_t* addr) -> uint8_t* {
+    size_t offset = size_t(addr - staticCode.data());
+    return offset < staticCode.size() ? copy + offset : addr;
+  };
+
+  for (ActivationIterator iter(cx); !iter.done(); ++iter) {
+    if (!iter->isJit()) {
+      continue;
+    }
+    JitActivation* act = iter->asJit();
+    act->setLastProfilingCallSite(
+        moved(static_cast<uint8_t*>(act->lastProfilingCallSite())));
+    for (OnlyJSJitFrameIter frames(iter); !frames.done(); ++frames) {
+      CommonFrameLayout* layout = frames.frame().current();
+      layout->setReturnAddress(moved(layout->returnAddress()));
+    }
+  }
+}
+#endif
+
 void JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
   if (!IsBaselineInterpreterEnabled() ||
       !baselineInterpreter_.code()->isStaticCode()) {
@@ -1482,17 +1507,21 @@ void JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
 
 #ifdef ENABLE_JS_AOT
   // Static code is shared by every runtime in the process, so instrumenting it
-  // means installing this runtime its own copy. Frames already running in the
-  // static interpreter finish there uninstrumented.
+  // means installing this runtime its own copy.
   AutoAllocInAtomsZone az(cx);
   mozilla::Maybe<JitContext> jctx;
   if (!MaybeGetJitContext()) {
     jctx.emplace(cx);
   }
+  mozilla::Span<uint8_t> staticCode(
+      baselineInterpreter_.codeRaw(),
+      baselineInterpreter_.code()->instructionsSize());
   AutoEnterOOMUnsafeRegion oomUnsafe;
   if (!InstallAOTBaselineInterpreterCopy(cx, baselineInterpreter_)) {
     oomUnsafe.crash("ensurePatchableBaselineInterpreter");
   }
+  MoveFramesToBaselineInterpreterCopy(cx, staticCode,
+                                      baselineInterpreter_.codeRaw());
 
   aotIndirectionTable_.setPointer(AOTSlot::InterpretOp,
                                   baselineInterpreter_.interpretOpAddr().value);
