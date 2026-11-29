@@ -4719,23 +4719,15 @@ void MacroAssembler::clampValueToUint8(ValueOperand value,
 void MacroAssembler::finish() {
   if (failureLabel_.used()) {
     bind(&failureLabel_);
-#ifdef ENABLE_JS_AOT
-    mozilla::Maybe<AutoAOTTableAddress> aotScope;
-    if (isAOT()) {
-      MOZ_RELEASE_ASSERT(aotFailureTableAddress_);
-      aotScope.emplace(*this, *aotFailureTableAddress_);
-    }
-#endif
+    AutoAOTTableAddress aotScope(*this, aotFailureTableAddress_);
     handleFailure();
   }
 
   MacroAssemblerSpecific::finish();
-#ifdef ENABLE_JS_AOT
   if (isAOT() && !oom()) {
     MOZ_RELEASE_ASSERT(!dataRelocationTableBytes());
     MOZ_RELEASE_ASSERT(!jumpRelocationTableBytes());
   }
-#endif
 
   MOZ_RELEASE_ASSERT(
       size() <= MaxCodeBytesPerProcess,
@@ -4887,9 +4879,7 @@ MacroAssembler::MacroAssembler(TempAllocator& alloc,
                                AOTIndirectionTable* aotTable)
     : maybeRuntime_(maybeRuntime),
       maybeRealm_(aotTable ? nullptr : maybeRealm),
-#ifdef ENABLE_JS_AOT
       aotTable_(aotTable),
-#endif
       framePushed_(0),
       abiArgs_(/* This will be overwritten for every ABI call, the initial value
                   doesn't matter */

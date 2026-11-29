@@ -53,7 +53,7 @@ void MacroAssembler::emitAOTStoreFrameTableBase(Register passReg,
     // The entry preamble places the indirection table address in the register
     // used to initialize this frame.
     storePtr(passReg, dst);
-    setAOTTableAddress(dst);
+    setAOTTableAddress(mozilla::Some(dst));
     return;
   }
   // All baseline frames store the indirection table address so static inline
@@ -66,7 +66,7 @@ void MacroAssembler::emitAOTStoreFrameTableBase(Register passReg,
 void MacroAssembler::emitAOTCopyFrameTableBaseFromCaller(Register scratch) {
   Address tableAddress(FramePointer,
                        BaselineFrame::reverseOffsetOfAOTTableBase());
-  setAOTTableAddress(tableAddress);
+  setAOTTableAddress(mozilla::Some(tableAddress));
   // When resuming a generator, copy the indirection table address from the
   // caller's saved baseline frame into the reconstructed frame.
   loadPtr(Address(FramePointer, 0), scratch);

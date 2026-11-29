@@ -357,11 +357,9 @@ class MacroAssembler : public MacroAssemblerSpecific {
   // self_hosted_cache is enabled) self-hosted baseline code.
   CompileRealm* maybeRealm_ = nullptr;
 
-#ifdef ENABLE_JS_AOT
   AOTIndirectionTable* const aotTable_;
   mozilla::Maybe<Address> aotTableAddress_;
   mozilla::Maybe<Address> aotFailureTableAddress_;
-#endif
 
   // Labels for handling exceptions and failures.
   NonAssertingLabel failureLabel_;
@@ -382,18 +380,15 @@ class MacroAssembler : public MacroAssemblerSpecific {
 #endif
   }
 
-#ifdef ENABLE_JS_AOT
-  AOTIndirectionTable& aotTable() const {
-    MOZ_ASSERT(aotTable_);
-    return *aotTable_;
-  }
-
+  // Where generated code finds the indirection table. Builds without AOT
+  // have no table, so their addresses are always nothing.
   class MOZ_RAII AutoAOTTableAddress {
     MacroAssembler& masm_;
     mozilla::Maybe<Address> prev_;
 
    public:
-    AutoAOTTableAddress(MacroAssembler& masm, const Address& address)
+    AutoAOTTableAddress(MacroAssembler& masm,
+                        const mozilla::Maybe<Address>& address)
         : masm_(masm), prev_(masm.aotTableAddress_) {
       masm.setAOTTableAddress(address);
     }
@@ -402,8 +397,14 @@ class MacroAssembler : public MacroAssemblerSpecific {
     void operator=(const AutoAOTTableAddress&) = delete;
   };
 
-  void setAOTTableAddress(const Address& address) {
-    aotTableAddress_ = mozilla::Some(address);
+  void setAOTTableAddress(const mozilla::Maybe<Address>& address) {
+    aotTableAddress_ = address;
+  }
+
+#ifdef ENABLE_JS_AOT
+  AOTIndirectionTable& aotTable() const {
+    MOZ_ASSERT(aotTable_);
+    return *aotTable_;
   }
 
   void emitAOTLoadTableBase(Register dest);
@@ -6156,15 +6157,15 @@ class MacroAssembler : public MacroAssemblerSpecific {
     return failureLabel();
   }
 
+  // The failure path is emitted once, so every jump to it must agree on where
+  // the table is.
   Label* failureLabel() {
-#ifdef ENABLE_JS_AOT
     if (isAOT()) {
       MOZ_RELEASE_ASSERT(aotTableAddress_);
       MOZ_RELEASE_ASSERT(!aotFailureTableAddress_ ||
-                         *aotFailureTableAddress_ == *aotTableAddress_);
+                         aotFailureTableAddress_ == aotTableAddress_);
       aotFailureTableAddress_ = aotTableAddress_;
     }
-#endif
     return &failureLabel_;
   }
 

@@ -1024,9 +1024,7 @@ class MOZ_RAII AutoOutputRegister {
 // definitions.
 class MOZ_RAII AutoStubFrame {
   BaselineCacheIRCompiler& compiler;
-#ifdef ENABLE_JS_AOT
-  mozilla::Maybe<MacroAssembler::AutoAOTTableAddress> aotScope_;
-#endif
+  mozilla::Maybe<MacroAssembler::AutoAOTTableAddress> aotTableScope_;
 #ifdef DEBUG
   uint32_t framePushedAtEnterStubFrame_;
 #endif

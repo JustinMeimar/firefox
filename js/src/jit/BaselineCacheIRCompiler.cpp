@@ -100,6 +100,24 @@ BaselineCacheIRCompiler::BaselineCacheIRCompiler(JSContext* cx,
                       StubFieldPolicy::Address, aotTable),
       makesGCCalls_(false) {}
 
+static mozilla::Maybe<Address> AOTTableInBaselineFrame(Register framePtr) {
+#ifdef ENABLE_JS_AOT
+  return mozilla::Some(
+      Address(framePtr, BaselineFrame::reverseOffsetOfAOTTableBase()));
+#else
+  return mozilla::Nothing();
+#endif
+}
+
+static mozilla::Maybe<Address> AOTTableInStubFrame() {
+#ifdef ENABLE_JS_AOT
+  return mozilla::Some(
+      Address(FramePointer, BaselineStubFrameLayout::AOTTableOffsetFromFP));
+#else
+  return mozilla::Nothing();
+#endif
+}
+
 // AutoStubFrame methods
 AutoStubFrame::AutoStubFrame(BaselineCacheIRCompiler& compiler)
     : compiler(compiler)
@@ -125,11 +143,7 @@ void AutoStubFrame::enter(MacroAssembler& masm, Register scratch) {
 
   MOZ_ASSERT(!compiler.enteredStubFrame_);
   compiler.enteredStubFrame_ = true;
-#ifdef ENABLE_JS_AOT
-  aotScope_.emplace(
-      masm,
-      Address(FramePointer, BaselineStubFrameLayout::AOTTableOffsetFromFP));
-#endif
+  aotTableScope_.emplace(masm, AOTTableInStubFrame());
 
   // All current uses of this are to call VM functions that can GC.
   compiler.makesGCCalls_ = true;
@@ -143,12 +157,9 @@ void AutoStubFrame::leave(MacroAssembler& masm) {
 #endif
 
   EmitBaselineLeaveStubFrame(masm);
-#ifdef ENABLE_JS_AOT
-  // Calls can clobber baselineFrameReg(). Use the restored frame pointer until
-  // the emission scope ends.
-  masm.setAOTTableAddress(
-      Address(FramePointer, BaselineFrame::reverseOffsetOfAOTTableBase()));
-#endif
+  // Calls can clobber the baseline frame register, so find the table through
+  // the restored frame pointer.
+  masm.setAOTTableAddress(AOTTableInBaselineFrame(FramePointer));
   if (JitOptions.enableICFramePointers) {
     // We will pop the frame pointer when we return,
     // so we have to push it again now.
@@ -209,11 +220,8 @@ void BaselineCacheIRCompiler::callVM(MacroAssembler& masm) {
 
 JitCode* BaselineCacheIRCompiler::compile() {
   AutoCreatedBy acb(masm, "BaselineCacheIRCompiler::compile");
-#ifdef ENABLE_JS_AOT
-  MacroAssembler::AutoAOTTableAddress aotScope(
-      masm, Address(baselineFrameReg(),
-                    BaselineFrame::reverseOffsetOfAOTTableBase()));
-#endif
+  MacroAssembler::AutoAOTTableAddress aotTableScope(
+      masm, AOTTableInBaselineFrame(baselineFrameReg()));
 
 #ifndef JS_USE_LINK_REGISTER
   masm.adjustFrame(sizeof(intptr_t));
