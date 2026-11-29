@@ -84,8 +84,7 @@ mozilla::Maybe<AOTSlot> AOTIndirectionTable::findSlot(uintptr_t value) const {
   if (value == 0) {
     return mozilla::Nothing();
   }
-  for (uint32_t i = uint32_t(AOTSlot::NamedSlot_Begin);
-       i < uint32_t(AOTSlot::Count); i++) {
+  for (uint32_t i = 0; i < uint32_t(AOTSlot::Count); i++) {
     if (slots_[i] == value) {
       return mozilla::Some(AOTSlot(i));
     }
@@ -114,11 +113,8 @@ bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
 
   JSRuntime* rt = cx->runtime();
 
-  uint32_t abiIdx = 0;
   auto setABI = [&](auto fp) {
-    MOZ_RELEASE_ASSERT(abiIdx < AOTMaxABIFunctions, "raise AOTMaxABIFunctions");
-    aotIndirectionTable_.set(AOTSlotForABIFn(abiIdx++),
-                             uintptr_t(JS_FUNC_TO_DATA_PTR(void*, fp)));
+    aotIndirectionTable_.append(uintptr_t(JS_FUNC_TO_DATA_PTR(void*, fp)));
   };
 
 #define SET_ABI(fp) setABI(fp);
@@ -158,12 +154,8 @@ bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
 #include "jit/AOTSlots.tbl"
 #undef AOT_SLOT
 
-  size_t n = functionWrapperOffsets_.length();
-  MOZ_RELEASE_ASSERT(n <= AOTMaxVMWrappers, "raise AOTMaxVMWrappers");
-  for (size_t i = 0; i < n; i++) {
-    aotIndirectionTable_.set(
-        AOTSlotForVMWrapper(i),
-        uintptr_t(trampolineCode(functionWrapperOffsets_[i]).value));
+  for (uint32_t offset : functionWrapperOffsets_) {
+    aotIndirectionTable_.append(uintptr_t(trampolineCode(offset).value));
   }
 
   return true;

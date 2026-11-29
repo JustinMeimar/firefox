@@ -34,35 +34,17 @@ extern const double MathRandomScaleInv;
 // pointers. Baseline and stub frames each store the table address used by
 // generated code.
 
-// Fixed reservations, because neither count is visible from this header.
-static constexpr uint32_t AOTMaxVMWrappers = 512;
-static constexpr uint32_t AOTMaxABIFunctions = 512;
+// Code finds slots by value, so values that code generation does not name,
+// like VM wrappers and ABI functions, fill unnamed slots in a fixed order.
+static constexpr uint32_t AOTMaxUnnamedSlots = 1024;
 
 enum class AOTSlot : uint32_t {
 #  define AOT_SLOT(name, ...) name,
 #  include "jit/AOTSlots.tbl"
 #  undef AOT_SLOT
-  NamedSlot_End,
-  VMWrapper_Begin = NamedSlot_End,
-  VMWrapper_End = VMWrapper_Begin + AOTMaxVMWrappers,
-  ABIFn_Begin = VMWrapper_End,
-  ABIFn_End = ABIFn_Begin + AOTMaxABIFunctions,
-  Count = ABIFn_End,
-
-  // Region markers, declared last so they alias entries already numbered
-  // rather than consuming indices of their own.
-  NamedSlot_Begin = 0,
+  Unnamed_Begin,
+  Count = Unnamed_Begin + AOTMaxUnnamedSlots,
 };
-
-inline AOTSlot AOTSlotForVMWrapper(uint32_t id) {
-  MOZ_ASSERT(id < AOTMaxVMWrappers);
-  return AOTSlot(uint32_t(AOTSlot::VMWrapper_Begin) + id);
-}
-
-inline AOTSlot AOTSlotForABIFn(uint32_t idx) {
-  MOZ_ASSERT(idx < AOTMaxABIFunctions);
-  return AOTSlot(uint32_t(AOTSlot::ABIFn_Begin) + idx);
-}
 
 class AOTIndirectionTable {
   friend class JitRuntime;
@@ -88,6 +70,11 @@ class AOTIndirectionTable {
     slots_[uint32_t(slot)] = value;
   }
 
+  void append(uintptr_t value) {
+    MOZ_RELEASE_ASSERT(unnamedCount_ < AOTMaxUnnamedSlots);
+    set(AOTSlot(uint32_t(AOTSlot::Unnamed_Begin) + unnamedCount_++), value);
+  }
+
  public:
   uintptr_t get(AOTSlot slot) const {
     MOZ_ASSERT(uint32_t(slot) < uint32_t(AOTSlot::Count));
@@ -105,6 +92,7 @@ class AOTIndirectionTable {
 
  private:
   uintptr_t slots_[uint32_t(AOTSlot::Count)] = {};
+  uint32_t unnamedCount_ = 0;
 };
 
 }  // namespace js::jit
