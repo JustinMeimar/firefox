@@ -33,6 +33,12 @@ class JitZone;
 [[nodiscard]] bool InstallAOTBaselineInterpreter(JSContext* cx,
                                                  BaselineInterpreter& interp);
 
+// Replaces the installed static interpreter with a copy in this runtime's
+// executable memory, whose instrumentation can be patched. Every offset is
+// unchanged.
+[[nodiscard]] bool InstallAOTBaselineInterpreterCopy(
+    JSContext* cx, BaselineInterpreter& interp);
+
 [[nodiscard]] bool TryInstallAOTBaselineScript(JSContext* cx,
                                                JS::HandleScript script);
 

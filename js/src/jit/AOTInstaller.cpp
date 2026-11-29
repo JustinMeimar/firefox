@@ -26,6 +26,8 @@
 #  include "jit/JitScript.h"
 #  include "jit/JitSpewer.h"
 #  include "jit/JitZone.h"
+#  include "jit/Linker.h"
+#  include "jit/x86-shared/Patching-x86-shared.h"
 #  include "vm/BytecodeIterator.h"
 #  include "vm/BytecodeLocation.h"
 #  include "vm/CodeCoverage.h"
@@ -112,6 +114,51 @@ static mozilla::Maybe<AOTBlobReader> FindAOTArtifact(AOTBlobKind kind,
   return mozilla::Nothing();
 }
 
+static bool IsLinkCall(const uint8_t* field) {
+  return field[-1] == X86Encoding::OP_CALL_rel32;
+}
+
+static mozilla::Maybe<AOTBlobReader> FindAOTBaselineInterpreter() {
+  return FindAOTArtifact(AOTBlobKind::BaselineInterpreter, 0,
+                         AOTEmptyRecord());
+}
+
+// Installs code laid out exactly as the artifact's, either the static code
+// itself or a copy of it.
+static bool InstallBaselineInterpreterCode(JSContext* cx,
+                                           BaselineInterpreter& interp,
+                                           const AOTBlobReader& reader,
+                                           JitCode* code) {
+  BaselineInterpreterMetadata md;
+  if (!DecodeMetadata_BaselineInterpreter(reader.metadata(), &md)) {
+    return false;
+  }
+
+  JitRuntime* jrt = cx->runtime()->jitRuntime();
+  JitCode* trampoline =
+      jrt->generateAOTPreambleTrampoline(cx, code->raw(), AOTInterpPassReg);
+  if (!trampoline) {
+    return false;
+  }
+  {
+    auto profEntry = MakeJitcodeGlobalEntry<BaselineInterpreterEntry>(
+        cx, code, code->raw(), code->rawEnd());
+    if (!profEntry) {
+      return false;
+    }
+    JitcodeGlobalTable* globalTable = jrt->getJitcodeGlobalTable();
+    if (!globalTable->addEntry(std::move(profEntry))) {
+      ReportOutOfMemory(cx);
+      return false;
+    }
+    code->setHasBytecodeMap();
+  }
+
+  jrt->aotInterpPreambleTrampoline_ = trampoline;
+  interp.init(code, std::move(md));
+  return true;
+}
+
 bool InstallAOTBaselineInterpreter(JSContext* cx, BaselineInterpreter& interp) {
   MOZ_ASSERT(cx->runtime()->jitRuntime()->aotPolicy().shouldLoad(
       AOTBlobKind::BaselineInterpreter));
@@ -119,52 +166,83 @@ bool InstallAOTBaselineInterpreter(JSContext* cx, BaselineInterpreter& interp) {
     return false;
   }
 
-  auto reader = FindAOTArtifact(AOTBlobKind::BaselineInterpreter, 0,
-                                AOTEmptyRecord());
+  auto reader = FindAOTBaselineInterpreter();
   if (!reader) {
-    return false;
-  }
-  BaselineInterpreterMetadata md;
-  if (!DecodeMetadata_BaselineInterpreter(reader->metadata(), &md)) {
     return false;
   }
 
   auto code = reader->code();
-  uint8_t* codeStart = const_cast<uint8_t*>(code.data());
   JitCode* jitCode =
-      JitCode::NewStatic(cx, codeStart, uint32_t(code.size()), CodeKind::Other);
-  if (!jitCode) {
+      JitCode::NewStatic(cx, const_cast<uint8_t*>(code.data()),
+                         uint32_t(code.size()), CodeKind::Other);
+  if (!jitCode || !InstallBaselineInterpreterCode(cx, interp, *reader, jitCode)) {
     return false;
   }
-
-  JitRuntime* jrt = cx->runtime()->jitRuntime();
-  JitCode* trampoline =
-      jrt->generateAOTPreambleTrampoline(cx, jitCode->raw(), AOTInterpPassReg);
-  if (!trampoline) {
-    return false;
-  }
-  {
-    auto profEntry = MakeJitcodeGlobalEntry<BaselineInterpreterEntry>(
-        cx, jitCode, jitCode->raw(), jitCode->rawEnd());
-    if (!profEntry) {
-      return false;
-    }
-    JitcodeGlobalTable* globalTable =
-        cx->runtime()->jitRuntime()->getJitcodeGlobalTable();
-    if (!globalTable->addEntry(std::move(profEntry))) {
-      ReportOutOfMemory(cx);
-      return false;
-    }
-    jitCode->setHasBytecodeMap();
-  }
-
-  jrt->aotInterpPreambleTrampoline_ = trampoline;
-  interp.init(jitCode, std::move(md));
 
   JitSpew(JitSpew_BaselineAOT,
           "installed baseline interpreter from AOT image: bytes=%zu",
           size_t(code.size()));
   return true;
+}
+
+// Link sites reach symbols in the binary with a 32 bit displacement, which
+// executable memory may be too far away to use. Each one is redirected to an
+// entry appended to the copy: an address that a lea becomes a load of, or a
+// jump that a call lands on.
+static JitCode* CopyAOTCode(JSContext* cx, const AOTBlobReader& reader) {
+  auto code = reader.code();
+  TempAllocator temp(&cx->tempLifoAlloc());
+  StackMacroAssembler masm(cx, temp);
+  AutoCreatedBy acb(masm, "CopyAOTCode");
+  if (!masm.appendRawCode(code.data(), code.size())) {
+    return nullptr;
+  }
+  Vector<CodeOffset, 0, SystemAllocPolicy> entries;
+  if (!entries.reserve(reader.linkSites().size())) {
+    return nullptr;
+  }
+  for (const AOTLinkSite& site : reader.linkSites()) {
+    const uint8_t* field = code.data() + site.codeOffset;
+    void* target = X86Encoding::GetRel32Target(
+        const_cast<uint8_t*>(field + sizeof(int32_t)));
+    if (IsLinkCall(field)) {
+      entries.infallibleAppend(CodeOffset(masm.currentOffset()));
+      masm.jump(ImmPtr(target));
+    } else {
+      MOZ_RELEASE_ASSERT(field[-2] == X86Encoding::OP_LEA);
+      masm.haltingAlign(sizeof(void*));
+      entries.infallibleAppend(CodeOffset(masm.currentOffset()));
+      if (!masm.appendRawCode(reinterpret_cast<const uint8_t*>(&target),
+                              sizeof(target))) {
+        return nullptr;
+      }
+    }
+  }
+
+  Linker linker(masm);
+  JitCode* copy = linker.newCode(cx, CodeKind::Other);
+  if (!copy) {
+    return nullptr;
+  }
+  for (size_t i = 0; i < entries.length(); i++) {
+    uint32_t offset = reader.linkSites()[i].codeOffset;
+    uint8_t* field = copy->raw() + offset;
+    if (!IsLinkCall(code.data() + offset)) {
+      field[-2] = X86Encoding::OP_MOV_GvEv;
+    }
+    X86Encoding::SetRel32(field + sizeof(int32_t),
+                          copy->raw() + entries[i].offset());
+  }
+  return copy;
+}
+
+bool InstallAOTBaselineInterpreterCopy(JSContext* cx,
+                                       BaselineInterpreter& interp) {
+  auto reader = FindAOTBaselineInterpreter();
+  MOZ_RELEASE_ASSERT(reader);
+  MOZ_ASSERT(reader->code().data() == interp.codeRaw());
+  JitCode* copy = CopyAOTCode(cx, *reader);
+  return copy && InstallBaselineInterpreterCode(cx, interp, *reader, copy);
 }
 
 // Finds the matching baseline function artifact and installs its static code.

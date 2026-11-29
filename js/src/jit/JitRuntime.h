@@ -406,7 +406,7 @@ class JitRuntime {
 #ifdef ENABLE_JS_AOT
   bool pointsIntoAOTInterpText(uint8_t* addr) const {
     JitCode* c = baselineInterpreter_.code();
-    if (!c || !c->isStaticCode()) {
+    if (!c || !aotInterpPreambleTrampoline_) {
       return false;
     }
     uint8_t* start = c->raw();
@@ -462,7 +462,7 @@ class JitRuntime {
   }
 
   BaselineInterpreter& baselineInterpreter() { return baselineInterpreter_; }
-  bool ensurePatchableBaselineInterpreter(JSContext* cx);
+  void ensurePatchableBaselineInterpreter(JSContext* cx);
   const BaselineInterpreter& baselineInterpreter() const {
     return baselineInterpreter_;
   }

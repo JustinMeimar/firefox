@@ -1409,11 +1409,8 @@ void jit::ToggleBaselineProfiling(JSContext* cx, bool enable) {
     return;
   }
 
-  // Regenerating instruments the interpreter for the enabled profiler.
-  bool regenerated = enable && jrt->ensurePatchableBaselineInterpreter(cx);
-  if (!regenerated) {
-    jrt->baselineInterpreter().toggleProfilerInstrumentation(enable);
-  }
+  jrt->ensurePatchableBaselineInterpreter(cx);
+  jrt->baselineInterpreter().toggleProfilerInstrumentation(enable);
 
   for (ZonesIter zone(cx->runtime(), SkipAtoms); !zone.done(); zone.next()) {
     if (!zone->jitZone()) {
@@ -1477,30 +1474,26 @@ bool jit::GenerateBaselineInterpreter(JSContext* cx,
   return true;
 }
 
-bool JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
+void JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
   if (!IsBaselineInterpreterEnabled() ||
       !baselineInterpreter_.code()->isStaticCode()) {
-    return false;
+    return;
   }
 
 #ifdef ENABLE_JS_AOT
   // Static code is shared by every runtime in the process, so instrumenting it
-  // means generating this runtime its own interpreter. Frames already running
-  // in the static interpreter finish there uninstrumented.
+  // means installing this runtime its own copy. Frames already running in the
+  // static interpreter finish there uninstrumented.
   AutoAllocInAtomsZone az(cx);
   mozilla::Maybe<JitContext> jctx;
   if (!MaybeGetJitContext()) {
     jctx.emplace(cx);
   }
-  TempAllocator temp(&cx->tempLifoAlloc());
-  StackMacroAssembler masm(cx, temp);
-  BaselineInterpreterGenerator generator(cx, temp, masm);
   AutoEnterOOMUnsafeRegion oomUnsafe;
-  if (!generator.generate(cx, baselineInterpreter_)) {
+  if (!InstallAOTBaselineInterpreterCopy(cx, baselineInterpreter_)) {
     oomUnsafe.crash("ensurePatchableBaselineInterpreter");
   }
 
-  aotInterpPreambleTrampoline_ = nullptr;
   aotIndirectionTable_.setPointer(AOTSlot::InterpretOp,
                                   baselineInterpreter_.interpretOpAddr().value);
 
@@ -1514,7 +1507,6 @@ bool JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
     }
   }
 #endif
-  return true;
 }
 
 #ifdef ENABLE_JS_AOT
