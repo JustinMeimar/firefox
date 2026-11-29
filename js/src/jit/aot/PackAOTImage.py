@@ -141,11 +141,15 @@ def build_image(blobs, build_identity, context, format):
             "dataOffset": cursor,
             "keySize": len(b.key),
             "metadataSize": len(b.metadata),
+            "linkSiteCount": len(b.link_sites),
             "textOffset": text_cursor,
             "textSize": len(b.code),
         }
         cursor = align_up(
-            cursor + align_up(len(b.key), format.ALIGNMENT) + len(b.metadata),
+            cursor
+            + align_up(len(b.key), format.ALIGNMENT)
+            + align_up(len(b.metadata), format.ALIGNMENT)
+            + len(b.link_sites) * format.link_site.size,
             format.ALIGNMENT,
         )
         text_cursor += len(b.code)
@@ -184,6 +188,10 @@ def build_image(blobs, build_identity, context, format):
         buf[p : p + len(b.key)] = b.key
         p += align_up(len(b.key), format.ALIGNMENT)
         buf[p : p + len(b.metadata)] = b.metadata
+        p += align_up(len(b.metadata), format.ALIGNMENT)
+        for offset, slot in b.link_sites:
+            format.link_site.pack_into(buf, p, codeOffset=offset, slot=slot)
+            p += format.link_site.size
         t = text_offset + e["textOffset"]
         buf[t : t + e["textSize"]] = b.code
         sites.extend((t + offset, slot) for offset, slot in b.link_sites)

@@ -63,6 +63,7 @@ records:
     - u32: dataOffset
     - u32: keySize
     - u32: metadataSize
+    - u32: linkSiteCount
   AOTBlobFileHeader:
     - u32: magic
     - u32: version

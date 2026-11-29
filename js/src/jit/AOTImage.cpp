@@ -91,9 +91,7 @@ mozilla::Maybe<AOTImage> AOTImage::fromBytes(
     const auto& entry = img.directory()[i];
     if (entry.kind >= AOTBlobKindCount ||
         entry.dataOffset % image::Alignment || entry.dataOffset < dataStart ||
-        uint64_t(entry.dataOffset) +
-                AlignBytes(uint64_t(entry.keySize), image::Alignment) +
-                entry.metadataSize >
+        uint64_t(entry.dataOffset) + AOTBlobReader::DataSize(entry) >
             h->textOffset ||
         entry.textOffset % image::Alignment ||
         uint64_t(entry.textOffset) + entry.textSize > h->textSize) {
