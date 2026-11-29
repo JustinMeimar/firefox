@@ -334,7 +334,9 @@ def ambermonkey_clean(command_context):
     paths = _paths(command_context)
     _validate_configuration(command_context, paths)
     for name in ("image", "relocs"):
-        paths[name].unlink(missing_ok=True)
+        output = paths[name]
+        output.unlink(missing_ok=True)
+        (output.parent / ".deps" / f"{output.name}.stub").unlink(missing_ok=True)
     command_context.log(
         logging.INFO,
         COMMAND,
