@@ -172,9 +172,8 @@ void JitRuntime::generateBaselineInterpreterEntryTrampoline(
                                      scratch, scratch);
   masm.bind(&descriptorPushed);
 
-  // Enter the AOT interpreter through its preamble so the indirection table is
-  // available before dispatch begins.
-  uint8_t* blinterpAddr = baselineInterpreterEntryAddr();
+  // Call into baseline interpreter
+  uint8_t* blinterpAddr = baselineInterpreter().entryAddr();
   masm.assertStackAlignment(JitStackAlignment, 2 * sizeof(uintptr_t));
   masm.call(ImmPtr(blinterpAddr));
 

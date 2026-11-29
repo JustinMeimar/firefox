@@ -140,9 +140,8 @@ static bool InstallBaselineInterpreterCode(JSContext* cx,
   }
 
   JitRuntime* jrt = cx->runtime()->jitRuntime();
-  JitCode* trampoline =
-      jrt->generateAOTPreambleTrampoline(cx, code->raw(), AOTInterpPassReg);
-  if (!trampoline) {
+  JitCode* preamble = jrt->generateAOTPreamble(cx, code, AOTInterpPassReg);
+  if (!preamble) {
     return false;
   }
   {
@@ -159,8 +158,8 @@ static bool InstallBaselineInterpreterCode(JSContext* cx,
     code->setHasBytecodeMap();
   }
 
-  jrt->aotInterpPreambleTrampoline_ = trampoline;
   interp.init(code, std::move(md));
+  interp.setAOTPreamble(preamble);
   return true;
 }
 
@@ -171,17 +170,17 @@ bool InstallAOTBaselineInterpreter(JSContext* cx, BaselineInterpreter& interp) {
     return false;
   }
 
-  auto reader = FindAOTArtifact(AOTBlobKind::BaselineInterpreter, 0,
-                                AOTEmptyRecord());
+  auto reader =
+      FindAOTArtifact(AOTBlobKind::BaselineInterpreter, 0, AOTEmptyRecord());
   if (!reader) {
     return false;
   }
 
   auto code = reader->code();
-  JitCode* jitCode =
-      JitCode::NewStatic(cx, const_cast<uint8_t*>(code.data()),
-                         uint32_t(code.size()), CodeKind::Other);
-  if (!jitCode || !InstallBaselineInterpreterCode(cx, interp, *reader, jitCode)) {
+  JitCode* jitCode = JitCode::NewStatic(cx, const_cast<uint8_t*>(code.data()),
+                                        uint32_t(code.size()), CodeKind::Other);
+  if (!jitCode ||
+      !InstallBaselineInterpreterCode(cx, interp, *reader, jitCode)) {
     return false;
   }
 
@@ -223,27 +222,26 @@ bool InstallAOTBaselineScriptCopy(JSContext* cx, JSScript* script) {
   if (!MaybeGetJitContext()) {
     jctx.emplace(cx);
   }
-  TempAllocator temp(&cx->tempLifoAlloc());
-  StackMacroAssembler masm(cx, temp);
-  AutoCreatedBy acb(masm, "InstallAOTBaselineScriptCopy");
-  Label start;
-  masm.bind(&start);
-  if (!masm.appendRawCode(method->raw(), method->instructionsSize())) {
+  JitCode* copy;
+  {
+    TempAllocator temp(&cx->tempLifoAlloc());
+    StackMacroAssembler masm(cx, temp);
+    AutoCreatedBy acb(masm, "InstallAOTBaselineScriptCopy");
+    if (!masm.appendRawCode(method->raw(), method->instructionsSize())) {
+      return false;
+    }
+    Linker linker(masm);
+    copy = linker.newCode(cx, CodeKind::Baseline);
+    if (!copy) {
+      return false;
+    }
+  }
+  JitCode* preamble = cx->runtime()->jitRuntime()->generateAOTPreamble(
+      cx, copy, AOTFuncPassReg);
+  if (!preamble) {
     return false;
   }
-  masm.haltingAlign(CodeAlignment);
-  CodeOffset preamble(masm.currentOffset());
-  masm.movePtr(
-      ImmPtr(cx->runtime()->jitRuntime()->aotIndirectionTable().baseAddress()),
-      AOTFuncPassReg);
-  masm.jump(&start);
-
-  Linker linker(masm);
-  JitCode* copy = linker.newCode(cx, CodeKind::Baseline);
-  if (!copy) {
-    return false;
-  }
-  baselineScript->replaceStaticMethod(copy, copy->raw() + preamble.offset());
+  baselineScript->setAOTMethod(copy, preamble);
   script->updateJitCodeRaw(cx->runtime());
   return true;
 }
@@ -265,10 +263,9 @@ bool TryInstallAOTBaselineScript(JSContext* cx, JS::HandleScript script) {
     ReportOutOfMemory(cx);
     return false;
   }
-  auto reader =
-      FindAOTArtifact(AOTBlobKind::BaselineFunction,
-                      ComputeBaselineProbeHash(script),
-                      EncodeKey_BaselineFunction(key));
+  auto reader = FindAOTArtifact(AOTBlobKind::BaselineFunction,
+                                ComputeBaselineProbeHash(script),
+                                EncodeKey_BaselineFunction(key));
   if (!reader) {
     return false;
   }
@@ -301,12 +298,11 @@ bool TryInstallAOTBaselineScript(JSContext* cx, JS::HandleScript script) {
     return false;
   }
 
-  if (!EnsureAOTPreambleTrampolineFor(cx, jitCode, AOTFuncPassReg)) {
+  JitCode* preamble = cx->runtime()->jitRuntime()->generateAOTPreamble(
+      cx, jitCode, AOTFuncPassReg);
+  if (!preamble) {
     return false;
   }
-  uint8_t* trampoline =
-      cx->runtime()->jitRuntime()->lookupAOTPreambleTrampoline(jitCode->raw());
-  MOZ_ASSERT(trampoline);
 
   BaselineScript* bs = BaselineScript::New(
       cx, md.warmUpCheckPrologueOffset, md.profilerEnterToggleOffset,
@@ -319,8 +315,7 @@ bool TryInstallAOTBaselineScript(JSContext* cx, JS::HandleScript script) {
 
   auto destroy = mozilla::MakeScopeExit(
       [&] { BaselineScript::Destroy(cx->gcContext(), bs); });
-  bs->setMethod(jitCode);
-  bs->setAOTPreambleTrampoline(trampoline);
+  bs->setAOTMethod(jitCode, preamble);
   if (!md.retAddrEntries.empty()) {
     bs->copyRetAddrEntries(md.retAddrEntries.data());
   }

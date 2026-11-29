@@ -129,12 +129,6 @@ class AOTIndirectionTable {
   } atoms_;
 };
 
-// Creates a preamble for static code when needed. The preamble initializes the
-// runtime indirection table and enters the target using the register expected
-// by that entry path. Repeated requests return the existing preamble.
-[[nodiscard]] bool EnsureAOTPreambleTrampolineFor(JSContext* cx, JitCode* code,
-                                                  Register passReg);
-
 }  // namespace js::jit
 
 #else

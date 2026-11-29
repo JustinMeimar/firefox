@@ -149,28 +149,4 @@ AOTSlot AOTIndirectionTable::findSlotOrCrash(uintptr_t value) const {
   return *slot;
 }
 
-bool EnsureAOTPreambleTrampolineFor(JSContext* cx, JitCode* code,
-                                    Register passReg) {
-  JitRuntime* jrt = cx->runtime()->jitRuntime();
-  if (jrt->lookupAOTPreambleTrampoline(code->raw())) {
-    return true;
-  }
-
-  mozilla::Maybe<JitContext> jctx;
-  if (!MaybeGetJitContext()) {
-    jctx.emplace(cx);
-  }
-  JitCode* trampoline =
-      jrt->generateAOTPreambleTrampoline(cx, code->raw(), passReg);
-  if (!trampoline) {
-    return false;
-  }
-  if (!jrt->aotPreambleTrampolines_.append(
-          JitRuntime::AOTPreambleTrampolineEntry{code->raw(), trampoline})) {
-    ReportOutOfMemory(cx);
-    return false;
-  }
-  return true;
-}
-
 }  // namespace js::jit

@@ -209,27 +209,21 @@ bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
   return true;
 }
 
-JitCode* JitRuntime::generateAOTPreambleTrampoline(JSContext* cx, void* target,
-                                                   Register passReg) {
+JitCode* JitRuntime::generateAOTPreamble(JSContext* cx, JitCode* target,
+                                         Register passReg) {
+  mozilla::Maybe<JitContext> jctx;
+  if (!MaybeGetJitContext()) {
+    jctx.emplace(cx);
+  }
   TempAllocator temp(&cx->tempLifoAlloc());
   StackMacroAssembler masm(cx, temp);
-  AutoCreatedBy acb(masm, "JitRuntime::generateAOTPreambleTrampoline");
+  AutoCreatedBy acb(masm, "JitRuntime::generateAOTPreamble");
 
   masm.movePtr(ImmPtr(aotIndirectionTable_.baseAddress()), passReg);
-  masm.jump(ImmPtr(target));
+  masm.jump(ImmPtr(target->raw()));
 
   Linker linker(masm);
   return linker.newCode(cx, CodeKind::Other);
-}
-
-void JitRuntime::traceAOTPreambleTrampolines(JSTracer* trc) {
-  for (auto& e : aotPreambleTrampolines_) {
-    TraceRoot(trc, &e.trampoline, "aot-preamble-trampoline");
-  }
-  if (aotInterpPreambleTrampoline_) {
-    TraceRoot(trc, &aotInterpPreambleTrampoline_,
-              "aot-interp-preamble-trampoline");
-  }
 }
 
 bool JitRuntime::ensureAOTRecorder(JSContext* cx) {
@@ -565,7 +559,7 @@ uint8_t* jit::LazyLinkTopActivation(JSContext* cx,
   //   Baseline code.
   FrameDescriptor descriptor = jsFrame->descriptor();
   if (descriptor.isResumingGenerator() || descriptor.hasInlinedICScript()) {
-    return calleeScript->baselineScript()->method()->raw();
+    return calleeScript->baselineScript()->entry()->raw();
   }
 
   return calleeScript->jitCodeRaw();

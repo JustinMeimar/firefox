@@ -196,7 +196,7 @@ class alignas(uintptr_t) BaselineScript final
 #ifdef ENABLE_JS_AOT
   // Static code is entered through a preamble that supplies the indirection
   // table. Runtime compiled code is its own entry.
-  uint8_t* aotPreambleTrampoline_{nullptr};
+  GCPtr<JitCode*> entry_{nullptr};
 #endif
 
   // An ion compilation that is ready, but isn't linked yet.
@@ -305,19 +305,27 @@ class alignas(uintptr_t) BaselineScript final
     return offsetof(BaselineScript, method_);
   }
 
+  // Callers enter the script's code here.
+  static inline size_t offsetOfEntry() {
 #ifdef ENABLE_JS_AOT
-  static inline size_t offsetOfAOTPreambleTrampoline() {
-    return offsetof(BaselineScript, aotPreambleTrampoline_);
+    return offsetof(BaselineScript, entry_);
+#else
+    return offsetOfMethod();
+#endif
   }
-  uint8_t* aotPreambleTrampoline() const { return aotPreambleTrampoline_; }
-  void replaceStaticMethod(JitCode* copy, uint8_t* preamble) {
-    MOZ_ASSERT(method_->isStaticCode());
-    method_ = copy;
-    aotPreambleTrampoline_ = preamble;
+  JitCode* entry() const {
+#ifdef ENABLE_JS_AOT
+    return entry_;
+#else
+    return method_;
+#endif
   }
-  void setAOTPreambleTrampoline(uint8_t* trampoline) {
-    MOZ_ASSERT(trampoline);
-    aotPreambleTrampoline_ = trampoline;
+
+#ifdef ENABLE_JS_AOT
+  void setAOTMethod(JitCode* code, JitCode* preamble) {
+    MOZ_ASSERT(!method_ || method_->isStaticCode());
+    method_ = code;
+    entry_ = preamble;
   }
 #endif
 
@@ -340,7 +348,7 @@ class alignas(uintptr_t) BaselineScript final
     MOZ_ASSERT(!method_);
     method_ = code;
 #ifdef ENABLE_JS_AOT
-    aotPreambleTrampoline_ = code->raw();
+    entry_ = code;
 #endif
   }
 
@@ -581,6 +589,12 @@ class BaselineInterpreter {
   // The interpreter code.
   JitCode* code_ = nullptr;
 
+#ifdef ENABLE_JS_AOT
+  // Static code is entered through a preamble that supplies the indirection
+  // table.
+  JitCode* aotPreamble_ = nullptr;
+#endif
+
   BaselineInterpreterMetadata metadata_;
 
   uint8_t* codeAtOffset(uint32_t offset) const {
@@ -596,8 +610,19 @@ class BaselineInterpreter {
   void operator=(const BaselineInterpreter&) = delete;
 
   void init(JitCode* code, BaselineInterpreterMetadata&& metadata);
+#ifdef ENABLE_JS_AOT
+  void setAOTPreamble(JitCode* preamble) { aotPreamble_ = preamble; }
+#endif
 
   uint8_t* codeRaw() const { return code_->raw(); }
+  uint8_t* entryAddr() const {
+#ifdef ENABLE_JS_AOT
+    if (aotPreamble_) {
+      return aotPreamble_->raw();
+    }
+#endif
+    return codeRaw();
+  }
   JitCode* code() const { return code_; }
   const BaselineInterpreterMetadata& metadata() const { return metadata_; }
 

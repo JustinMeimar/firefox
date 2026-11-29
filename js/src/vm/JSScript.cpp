@@ -3481,11 +3481,7 @@ void JSScript::updateJitCodeRaw(JSRuntime* rt) {
     jit::IonScript* ion = ionScript();
     setJitCodeRaw(ion->method()->raw());
   } else if (hasBaselineScript()) {
-#ifdef ENABLE_JS_AOT
-    setJitCodeRaw(baselineScript()->aotPreambleTrampoline());
-#else
-    setJitCodeRaw(baselineScript()->method()->raw());
-#endif
+    setJitCodeRaw(baselineScript()->entry()->raw());
   } else if (hasJitScript() && js::jit::IsBaselineInterpreterEnabled()) {
     bool usingEntryTrampoline = false;
     if (jit::JitOptions.emitInterpreterEntryTrampoline) {
@@ -3501,13 +3497,7 @@ void JSScript::updateJitCodeRaw(JSRuntime* rt) {
       }
     }
     if (!usingEntryTrampoline) {
-      uint8_t* addr = rt->jitRuntime()->baselineInterpreterEntryAddr();
-#ifdef ENABLE_JS_AOT
-      // Shutdown releases the preamble before discarding JIT code.
-      MOZ_ASSERT_IF(rt->jitRuntime()->hasAOTInterpPreambleTrampoline(),
-                    !rt->jitRuntime()->pointsIntoAOTInterpText(addr));
-#endif
-      setJitCodeRaw(addr);
+      setJitCodeRaw(rt->jitRuntime()->baselineInterpreter().entryAddr());
     }
 #ifdef ENABLE_PORTABLE_BASELINE_INTERP
   } else if (hasJitScript() &&

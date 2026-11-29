@@ -251,33 +251,6 @@ class JitRuntime {
   WriteOnceData<UniquePtr<const AOTPolicy>> aotPolicy_;
 
  public:
-  // Keeps one entry trampoline for each AOT target alive through garbage
-  // collection.
-  struct AOTPreambleTrampolineEntry {
-    uint8_t* aotCode;
-    JitCode* trampoline;
-  };
-  Vector<AOTPreambleTrampolineEntry, 0, SystemAllocPolicy>
-      aotPreambleTrampolines_;
-
-  // The static interpreter must only be entered through its preamble.
-  JitCode* aotInterpPreambleTrampoline_ = nullptr;
-
-  uint8_t* lookupAOTPreambleTrampoline(uint8_t* codeRaw) const {
-    for (const auto& e : aotPreambleTrampolines_) {
-      if (e.aotCode == codeRaw) {
-        return e.trampoline->raw();
-      }
-    }
-    return nullptr;
-  }
-
-  void traceAOTPreambleTrampolines(JSTracer* trc);
-  void clearAOTPreambleTrampolines() {
-    aotPreambleTrampolines_.clear();
-    aotInterpPreambleTrampoline_ = nullptr;
-  }
-
   const AOTPolicy& aotPolicy() const { return *aotPolicy_.ref(); }
   [[nodiscard]] bool captureAOTBaselineInterpreter(JSContext* cx);
 
@@ -388,34 +361,10 @@ class JitRuntime {
   }
   [[nodiscard]] bool populateAOTIndirectionTable(JSContext* cx);
 
-  // Creates an entry trampoline that initializes the indirection table before
-  // entering static code.
-  JitCode* generateAOTPreambleTrampoline(JSContext* cx, void* target,
-                                         Register passReg);
-#endif
-
-  uint8_t* baselineInterpreterEntryAddr() const {
-#ifdef ENABLE_JS_AOT
-    if (aotInterpPreambleTrampoline_) {
-      return aotInterpPreambleTrampoline_->raw();
-    }
-#endif
-    return baselineInterpreter_.codeRaw();
-  }
-
-#ifdef ENABLE_JS_AOT
-  bool pointsIntoAOTInterpText(uint8_t* addr) const {
-    JitCode* c = baselineInterpreter_.code();
-    if (!c || !aotInterpPreambleTrampoline_) {
-      return false;
-    }
-    uint8_t* start = c->raw();
-    uint8_t* end = start + c->instructionsSize();
-    return addr >= start && addr < end;
-  }
-  bool hasAOTInterpPreambleTrampoline() const {
-    return aotInterpPreambleTrampoline_ != nullptr;
-  }
+  // Creates the entry for static code, which supplies the indirection table
+  // in the register that code expects.
+  JitCode* generateAOTPreamble(JSContext* cx, JitCode* target,
+                               Register passReg);
 #endif
 
   static void TraceAtomZoneRoots(JSTracer* trc);
