@@ -1478,25 +1478,37 @@ bool jit::GenerateBaselineInterpreter(JSContext* cx,
 }
 
 #ifdef ENABLE_JS_AOT
-// The copy has the static interpreter's layout, so a frame returning into one
-// returns to the same offset in the other.
-static void MoveFramesToBaselineInterpreterCopy(
-    JSContext* cx, mozilla::Span<uint8_t> staticCode, uint8_t* copy) {
-  auto moved = [&](uint8_t* addr) -> uint8_t* {
-    size_t offset = size_t(addr - staticCode.data());
-    return offset < staticCode.size() ? copy + offset : addr;
-  };
+// A copy of static code keeps its layout, so a frame returning into the
+// original returns to the same offset in the copy.
+struct StaticCodeCopy {
+  mozilla::Span<uint8_t> original;
+  uint8_t* copy;
 
+  uint8_t* moved(uint8_t* addr) const {
+    size_t offset = size_t(addr - original.data());
+    return offset < original.size() ? copy + offset : addr;
+  }
+};
+
+// Like debug mode OSR, frames are visited youngest first, so each baseline
+// frame's code is where the frame before it returns.
+template <typename CopyForFrame>
+static void PatchBaselineFramesForCopies(JSContext* cx,
+                                         CopyForFrame copyForFrame) {
   for (ActivationIterator iter(cx); !iter.done(); ++iter) {
     if (!iter->isJit()) {
       continue;
     }
-    JitActivation* act = iter->asJit();
-    act->setLastProfilingCallSite(
-        moved(static_cast<uint8_t*>(act->lastProfilingCallSite())));
+    MOZ_ASSERT(!iter->asJit()->lastProfilingCallSite());
+    CommonFrameLayout* prev = nullptr;
     for (OnlyJSJitFrameIter frames(iter); !frames.done(); ++frames) {
-      CommonFrameLayout* layout = frames.frame().current();
-      layout->setReturnAddress(moved(layout->returnAddress()));
+      const JSJitFrameIter& frame = frames.frame();
+      if (frame.isBaselineJS()) {
+        if (const StaticCodeCopy* copy = copyForFrame(frame.baselineFrame())) {
+          prev->setReturnAddress(copy->moved(prev->returnAddress()));
+        }
+      }
+      prev = frame.current();
     }
   }
 }
@@ -1516,15 +1528,18 @@ void JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
   if (!MaybeGetJitContext()) {
     jctx.emplace(cx);
   }
-  mozilla::Span<uint8_t> staticCode(
+  mozilla::Span<uint8_t> original(
       baselineInterpreter_.codeRaw(),
       baselineInterpreter_.code()->instructionsSize());
   AutoEnterOOMUnsafeRegion oomUnsafe;
   if (!InstallAOTBaselineInterpreterCopy(cx, baselineInterpreter_)) {
     oomUnsafe.crash("ensurePatchableBaselineInterpreter");
   }
-  MoveFramesToBaselineInterpreterCopy(cx, staticCode,
-                                      baselineInterpreter_.codeRaw());
+  const StaticCodeCopy interpCopy = {.original = original,
+                                     .copy = baselineInterpreter_.codeRaw()};
+  PatchBaselineFramesForCopies(cx, [&](BaselineFrame* frame) {
+    return frame->runningInInterpreter() ? &interpCopy : nullptr;
+  });
 
   aotIndirectionTable_.setPointer(AOTSlot::InterpretOp,
                                   baselineInterpreter_.interpretOpAddr().value);
