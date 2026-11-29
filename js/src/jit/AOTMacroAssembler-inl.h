@@ -7,10 +7,8 @@
 #ifndef jit_AOTMacroAssembler_inl_h
 #define jit_AOTMacroAssembler_inl_h
 
-#ifdef ENABLE_JS_AOT
-
-#  include "jit/CompileWrappers.h"
-#  include "jit/MacroAssembler.h"
+#include "jit/CompileWrappers.h"
+#include "jit/MacroAssembler.h"
 
 namespace js::jit {
 
@@ -61,7 +59,7 @@ inline void MacroAssembler::movePtr(ImmGCPtr imm, Register dest) {
   MacroAssemblerSpecific::movePtr(imm, dest);
 }
 
-#  ifndef JS_CODEGEN_RISCV64
+#ifndef JS_CODEGEN_RISCV64
 inline void MacroAssembler::loadPtr(AbsoluteAddress addr, Register dest) {
   if (MOZ_UNLIKELY(isAOT())) {
     uintptr_t val = uintptr_t(addr.addr);
@@ -74,7 +72,7 @@ inline void MacroAssembler::loadPtr(AbsoluteAddress addr, Register dest) {
   }
   MacroAssemblerSpecific::loadPtr(addr, dest);
 }
-#  endif
+#endif
 
 inline void MacroAssembler::storePtr(ImmPtr imm, const Address& address) {
   if (MOZ_UNLIKELY(isAOT())) {
@@ -90,7 +88,7 @@ inline void MacroAssembler::storePtr(ImmPtr imm, const Address& address) {
   MacroAssemblerSpecific::storePtr(imm, address);
 }
 
-#  ifndef JS_CODEGEN_RISCV64
+#ifndef JS_CODEGEN_RISCV64
 inline void MacroAssembler::storePtr(Register src, AbsoluteAddress address) {
   if (MOZ_UNLIKELY(isAOT())) {
     uintptr_t val = uintptr_t(address.addr);
@@ -104,7 +102,7 @@ inline void MacroAssembler::storePtr(Register src, AbsoluteAddress address) {
   }
   MacroAssemblerSpecific::storePtr(src, address);
 }
-#  endif
+#endif
 
 inline void MacroAssembler::jump(TrampolinePtr code) {
   if (MOZ_UNLIKELY(isAOT())) {
@@ -128,7 +126,5 @@ inline void MacroAssembler::jump(JitCode* code) {
 }
 
 }  // namespace js::jit
-
-#endif  // ENABLE_JS_AOT
 
 #endif  // jit_AOTMacroAssembler_inl_h

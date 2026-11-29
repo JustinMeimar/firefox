@@ -7,22 +7,20 @@
 #ifndef jit_AOTImage_h
 #define jit_AOTImage_h
 
-#ifdef ENABLE_JS_AOT
+#include "mozilla/Assertions.h"
+#include "mozilla/Maybe.h"
+#include "mozilla/Span.h"
 
-#  include "mozilla/Assertions.h"
-#  include "mozilla/Maybe.h"
-#  include "mozilla/Span.h"
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <type_traits>
 
-#  include <algorithm>
-#  include <array>
-#  include <cstdint>
-#  include <cstring>
-#  include <type_traits>
-
-#  include "jit/AOTImageFormatGenerated.h"
-#  include "js/AllocPolicy.h"
-#  include "js/Vector.h"
-#  include "util/Memory.h"
+#include "jit/AOTImageFormatGenerated.h"
+#include "js/AllocPolicy.h"
+#include "js/Vector.h"
+#include "util/Memory.h"
 
 namespace js::jit {
 
@@ -226,7 +224,5 @@ mozilla::Span<const uint8_t> CurrentAOTBuildIdentity();
 AOTContext CurrentAOTContext();
 
 }  // namespace js::jit
-
-#endif  // ENABLE_JS_AOT
 
 #endif  // jit_AOTImage_h

@@ -5,13 +5,11 @@
 #ifndef jit_AOTPolicy_h
 #define jit_AOTPolicy_h
 
-#ifdef ENABLE_JS_AOT
+#include "mozilla/EnumSet.h"
 
-#  include "mozilla/EnumSet.h"
-
-#  include "jit/AOTImageFormatGenerated.h"
-#  include "jit/JitOptions.h"
-#  include "js/UniquePtr.h"
+#include "jit/AOTImageFormatGenerated.h"
+#include "jit/JitOptions.h"
+#include "js/UniquePtr.h"
 
 struct JSContext;
 
@@ -38,5 +36,4 @@ class AOTPolicy {
 
 }  // namespace js::jit
 
-#endif
 #endif

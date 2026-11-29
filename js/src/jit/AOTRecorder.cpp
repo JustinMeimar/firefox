@@ -4,49 +4,47 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-#ifdef ENABLE_JS_AOT
+#include "jit/AOTRecorder.h"
 
-#  include "jit/AOTRecorder.h"
+#include "mozilla/Result.h"
+#include "mozilla/ScopeExit.h"
+#include "mozilla/SHA1.h"
+#include "mozilla/UniquePtrExtensions.h"
 
-#  include "mozilla/Result.h"
-#  include "mozilla/ScopeExit.h"
-#  include "mozilla/SHA1.h"
-#  include "mozilla/UniquePtrExtensions.h"
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
 
-#  include <algorithm>
-#  include <array>
-#  include <cerrno>
-#  include <cstdio>
-#  include <cstdlib>
-#  include <cstring>
-#  include <sys/stat.h>
-#  include <sys/types.h>
-#  include <unistd.h>
+#include "frontend/CompilationStencil.h"
+#include "gc/Zone.h"
+#include "jit/AOTImageGenerated.h"
+#include "jit/BaselineJIT.h"
+#include "jit/CacheIR.h"
+#include "jit/JitCode.h"
+#include "jit/JitOptions.h"
+#include "jit/JitRuntime.h"
+#include "jit/JitScript.h"
+#include "jit/JitSpewer.h"
+#include "jit/JitZone.h"
+#include "js/ErrorReport.h"
+#include "js/Printer.h"
+#include "js/Printf.h"
+#include "vm/GeckoProfiler.h"
+#include "vm/JSAtomUtils.h"
+#include "vm/JSContext.h"
+#include "vm/JSFunction.h"
+#include "vm/JSScript.h"
+#include "vm/Runtime.h"
 
-#  include "frontend/CompilationStencil.h"
-#  include "gc/Zone.h"
-#  include "jit/AOTImageGenerated.h"
-#  include "jit/BaselineJIT.h"
-#  include "jit/CacheIR.h"
-#  include "jit/JitCode.h"
-#  include "jit/JitOptions.h"
-#  include "jit/JitRuntime.h"
-#  include "jit/JitScript.h"
-#  include "jit/JitSpewer.h"
-#  include "jit/JitZone.h"
-#  include "js/ErrorReport.h"
-#  include "js/Printer.h"
-#  include "js/Printf.h"
-#  include "vm/GeckoProfiler.h"
-#  include "vm/JSAtomUtils.h"
-#  include "vm/JSContext.h"
-#  include "vm/JSFunction.h"
-#  include "vm/JSScript.h"
-#  include "vm/Runtime.h"
-
-#  include "jit/JitScript-inl.h"
-#  include "vm/JSObject-inl.h"
-#  include "vm/JSScript-inl.h"
+#include "jit/JitScript-inl.h"
+#include "vm/JSObject-inl.h"
+#include "vm/JSScript-inl.h"
 
 namespace js::jit {
 
@@ -324,5 +322,3 @@ bool AOTArtifactRecorder::recordICStub(JSContext* cx, JitCode* code,
 }
 
 }  // namespace js::jit
-
-#endif  // ENABLE_JS_AOT

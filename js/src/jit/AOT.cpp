@@ -15,7 +15,6 @@
 
 namespace js::jit {
 
-#ifdef ENABLE_JS_AOT
 bool AOTPolicy::init(JSContext* cx, const DefaultJitOptions& options) {
   bool stayInTier = options.aotMissBehavior == AOTMissBehavior::StayInTier;
   if (stayInTier &&
@@ -51,7 +50,6 @@ bool AOTPolicy::init(JSContext* cx, const DefaultJitOptions& options) {
   }
   return true;
 }
-#endif
 
 mozilla::Maybe<AOTSlot> AOTIndirectionTable::findSlot(uintptr_t value) const {
   if (value == 0) {

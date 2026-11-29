@@ -4,45 +4,43 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-#ifdef ENABLE_JS_AOT
+#include "jit/AOTInstaller.h"
 
-#  include "jit/AOTInstaller.h"
+#include "mozilla/ScopeExit.h"
 
-#  include "mozilla/ScopeExit.h"
+#include "jit/AOT.h"
+#include "jit/AOTImage.h"
+#include "jit/AOTImageGenerated.h"
+#include "jit/BaselineCodeGen.h"
+#include "jit/BaselineIC.h"
+#include "jit/BaselineJIT.h"
+#include "jit/CacheIRCompiler.h"
+#include "jit/Ion.h"
+#include "jit/IonOptimizationLevels.h"
+#include "jit/JitCode.h"
+#include "jit/JitcodeMap.h"
+#include "jit/JitOptions.h"
+#include "jit/JitRuntime.h"
+#include "jit/JitScript.h"
+#include "jit/JitSpewer.h"
+#include "jit/JitZone.h"
+#include "jit/Linker.h"
+#include "vm/BytecodeIterator.h"
+#include "vm/BytecodeLocation.h"
+#include "vm/CodeCoverage.h"
+#include "vm/GeckoProfiler.h"
+#include "vm/JSContext.h"
+#include "vm/JSScript.h"
+#include "vm/Realm.h"
+#include "vm/Scope.h"
+#include "vm/SharedStencil.h"
 
-#  include "jit/AOT.h"
-#  include "jit/AOTImage.h"
-#  include "jit/AOTImageGenerated.h"
-#  include "jit/BaselineCodeGen.h"
-#  include "jit/BaselineIC.h"
-#  include "jit/BaselineJIT.h"
-#  include "jit/CacheIRCompiler.h"
-#  include "jit/Ion.h"
-#  include "jit/IonOptimizationLevels.h"
-#  include "jit/JitCode.h"
-#  include "jit/JitcodeMap.h"
-#  include "jit/JitOptions.h"
-#  include "jit/JitRuntime.h"
-#  include "jit/JitScript.h"
-#  include "jit/JitSpewer.h"
-#  include "jit/JitZone.h"
-#  include "jit/Linker.h"
-#  include "vm/BytecodeIterator.h"
-#  include "vm/BytecodeLocation.h"
-#  include "vm/CodeCoverage.h"
-#  include "vm/GeckoProfiler.h"
-#  include "vm/JSContext.h"
-#  include "vm/JSScript.h"
-#  include "vm/Realm.h"
-#  include "vm/Scope.h"
-#  include "vm/SharedStencil.h"
-
-#  include "jit/JitScript-inl.h"
-#  include "jit/MacroAssembler-inl.h"
-#  include "vm/BytecodeIterator-inl.h"
-#  include "vm/BytecodeLocation-inl.h"
-#  include "vm/JSScript-inl.h"
-#  include "vm/Realm-inl.h"
+#include "jit/JitScript-inl.h"
+#include "jit/MacroAssembler-inl.h"
+#include "vm/BytecodeIterator-inl.h"
+#include "vm/BytecodeLocation-inl.h"
+#include "vm/JSScript-inl.h"
+#include "vm/Realm-inl.h"
 
 namespace js::jit {
 
@@ -422,5 +420,3 @@ bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone) {
 }
 
 }  // namespace js::jit
-
-#endif  // ENABLE_JS_AOT

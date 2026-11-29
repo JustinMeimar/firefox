@@ -7,17 +7,15 @@
 #ifndef jit_AOTRecorder_h
 #define jit_AOTRecorder_h
 
-#ifdef ENABLE_JS_AOT
+#include "mozilla/Span.h"
 
-#  include "mozilla/Span.h"
+#include <cstdint>
+#include <string>
 
-#  include <cstdint>
-#  include <string>
+#include "jstypes.h"
 
-#  include "jstypes.h"
-
-#  include "jit/AOT.h"
-#  include "jit/AOTImage.h"
+#include "jit/AOT.h"
+#include "jit/AOTImage.h"
 
 struct JS_PUBLIC_API JSContext;
 
@@ -78,7 +76,5 @@ class AOTArtifactRecorder {
 };
 
 }  // namespace js::jit
-
-#endif  // ENABLE_JS_AOT
 
 #endif  // jit_AOTRecorder_h

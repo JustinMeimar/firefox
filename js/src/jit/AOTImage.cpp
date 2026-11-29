@@ -4,15 +4,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-#ifdef ENABLE_JS_AOT
+#include "jit/AOTImage.h"
 
-#  include "jit/AOTImage.h"
+#include <cstring>
 
-#  include <cstring>
-
-#  include "jit/JitOptions.h"
-#  include "jit/JitSpewer.h"
-#  include "wasm/WasmCompile.h"
+#include "jit/JitOptions.h"
+#include "jit/JitSpewer.h"
+#include "wasm/WasmCompile.h"
 
 // Symbols exported by the image shim, which embeds either a recorded image or
 // the empty placeholder the build generates into the objdir.
@@ -74,7 +72,7 @@ mozilla::Maybe<AOTImage> AOTImage::fromBytes(
   }
 
   MOZ_RELEASE_ASSERT(uint64_t(h->textOffset) + h->textSize <= bytes.size());
-#  ifdef DEBUG
+#ifdef DEBUG
   uint64_t dataStart = sizeof(AOTImageHeader) +
                        uint64_t(h->blobCount) * sizeof(AOTDirectoryEntry);
   MOZ_ASSERT(dataStart <= h->textOffset);
@@ -89,10 +87,8 @@ mozilla::Maybe<AOTImage> AOTImage::fromBytes(
     MOZ_ASSERT(entry.textOffset % image::CodeAlignment == 0);
     MOZ_ASSERT(uint64_t(entry.textOffset) + entry.textSize <= h->textSize);
   }
-#  endif
+#endif
   return mozilla::Some(img);
 }
 
 }  // namespace js::jit
-
-#endif  // ENABLE_JS_AOT

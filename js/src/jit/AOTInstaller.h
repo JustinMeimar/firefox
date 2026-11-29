@@ -7,14 +7,12 @@
 #ifndef jit_AOTInstaller_h
 #define jit_AOTInstaller_h
 
-#ifdef ENABLE_JS_AOT
+#include <cstdint>
 
-#  include <cstdint>
+#include "jstypes.h"
 
-#  include "jstypes.h"
-
-#  include "js/RootingAPI.h"
-#  include "js/TypeDecls.h"
+#include "js/RootingAPI.h"
+#include "js/TypeDecls.h"
 
 struct JS_PUBLIC_API JSContext;
 class JSScript;
@@ -59,7 +57,5 @@ class JitZone;
 uint32_t ComputeBaselineProbeHash(JSScript* script);
 
 }  // namespace js::jit
-
-#endif  // ENABLE_JS_AOT
 
 #endif  // jit_AOTInstaller_h

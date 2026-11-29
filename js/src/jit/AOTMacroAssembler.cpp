@@ -14,8 +14,6 @@
 using namespace js;
 using namespace js::jit;
 
-#ifdef ENABLE_JS_AOT
-
 void MacroAssembler::emitAOTLoadTableBase(Register dest) {
   MOZ_RELEASE_ASSERT(aotTableAddress_);
   MacroAssemblerSpecific::loadPtr(*aotTableAddress_, dest);
@@ -28,24 +26,24 @@ void MacroAssembler::emitAOTSlotLoad(AOTSlot slot, Register dest) {
 }
 
 void MacroAssembler::emitAOTSlotCall(AOTSlot slot, Register scratch) {
-#  if defined(JS_CODEGEN_X64) || defined(JS_CODEGEN_X86)
+#if defined(JS_CODEGEN_X64) || defined(JS_CODEGEN_X86)
   emitAOTLoadTableBase(scratch);
   call(Address(scratch, int32_t(AOTIndirectionTable::offsetOfSlot(slot))));
-#  else
+#else
   emitAOTSlotLoad(slot, scratch);
   call(scratch);
-#  endif
+#endif
 }
 
 void MacroAssembler::emitAOTSlotJump(AOTSlot slot, Register scratch) {
-#  if defined(JS_CODEGEN_X64) || defined(JS_CODEGEN_X86)
+#if defined(JS_CODEGEN_X64) || defined(JS_CODEGEN_X86)
   emitAOTLoadTableBase(scratch);
   MacroAssemblerSpecific::jump(
       Address(scratch, int32_t(AOTIndirectionTable::offsetOfSlot(slot))));
-#  else
+#else
   emitAOTSlotLoad(slot, scratch);
   MacroAssemblerSpecific::jump(scratch);
-#  endif
+#endif
 }
 
 void MacroAssembler::emitAOTStoreFrameTableBase(Register passReg,
@@ -76,5 +74,3 @@ void MacroAssembler::emitAOTCopyFrameTableBaseFromCaller(Register scratch) {
           scratch);
   storePtr(scratch, tableAddress);
 }
-
-#endif  // ENABLE_JS_AOT
