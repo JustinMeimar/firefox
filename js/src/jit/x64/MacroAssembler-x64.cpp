@@ -1054,7 +1054,6 @@ void MacroAssembler::moveValue(const Value& src, const ValueOperand& dest) {
     return;
   }
 
-#ifdef ENABLE_JS_AOT
   if (isAOT()) {
     MOZ_RELEASE_ASSERT(src.isString(),
                        "AOT GC values require a runtime binding");
@@ -1062,7 +1061,6 @@ void MacroAssembler::moveValue(const Value& src, const ValueOperand& dest) {
     tagValue(JSVAL_TYPE_STRING, dest.valueReg(), dest);
     return;
   }
-#endif
   movWithPatch(ImmWord(src.asRawBits()), dest.valueReg());
   writeDataRelocation(src);
 }

@@ -415,17 +415,15 @@ class MacroAssembler : public MacroAssemblerSpecific {
   void emitAOTSlotCall(AOTSlot slot, Register scratch);
   void emitAOTSlotJump(AOTSlot slot, Register scratch);
 
-  void emitAOTDispatch(Register opcodeReg, Register tableReg);
-  size_t aotDispatchTableEntrySize() const;
-
   void emitAOTStoreFrameTableBase(Register passReg, Register scratch,
                                   const Address& dst);
 
   void emitAOTCopyFrameTableBaseFromCaller(Register scratch);
 #endif
 
-  void writeDispatchTableEntry(uint32_t tableOffset, size_t index,
-                               const Label& handler);
+  size_t dispatchTableEntrySize() const;
+  void writeDispatchTableEntry(uint32_t tableOffset, const Label& handler);
+  void branchToDispatchTableEntry(Register table, Register index);
 
   MoveResolver& moveResolver() {
     // As an optimization, the MoveResolver is a persistent data structure

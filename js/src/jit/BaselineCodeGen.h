@@ -369,9 +369,7 @@ class BaselineCompilerHandler {
 
   bool needsEnvAllocSite_ = false;
 
-#ifdef ENABLE_JS_AOT
-  bool isAOT_ = false;
-#endif
+  const bool isAOT_;
 
   const SourceLocationIterator& sourceLocationIterAtCurrentPc() const;
 
@@ -471,14 +469,8 @@ class BaselineCompilerHandler {
   }
 
   bool realmIndependentJitcode() const {
-    // Static code serves every realm.
-#ifdef ENABLE_JS_AOT
-    if (isAOT_) {
-      return true;
-    }
-#endif
-    return JS::Prefs::experimental_self_hosted_cache() &&
-           script()->selfHosted();
+    return isAOT_ || (JS::Prefs::experimental_self_hosted_cache() &&
+                      script()->selfHosted());
   }
 
   bool needsProfilerCallSiteInstrumentation() const { return true; }

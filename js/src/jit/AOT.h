@@ -64,8 +64,6 @@ inline AOTSlot AOTSlotForABIFn(uint32_t idx) {
   return AOTSlot(uint32_t(AOTSlot::ABIFn_Begin) + idx);
 }
 
-const char* AOTSlotName(AOTSlot slot);
-
 class AOTIndirectionTable {
   friend class JitRuntime;
 
@@ -101,8 +99,6 @@ class AOTIndirectionTable {
   }
 
   mozilla::Maybe<AOTSlot> findSlot(uintptr_t value) const;
-  AOTSlot findSlotOrCrash(uintptr_t value) const;
-  void dump() const;
 
   uintptr_t* baseAddress() { return slots_; }
   const uintptr_t* baseAddress() const { return slots_; }

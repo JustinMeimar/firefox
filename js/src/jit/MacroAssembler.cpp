@@ -2819,15 +2819,18 @@ void MacroAssembler::branchIfProfilingDisabled(Label* label) {
   }
 }
 
-void MacroAssembler::writeDispatchTableEntry(uint32_t tableOffset, size_t index,
+// Static code cannot hold code pointers, so its dispatch tables hold offsets
+// from the table instead.
+size_t MacroAssembler::dispatchTableEntrySize() const {
+  return isAOT() ? sizeof(int32_t) : sizeof(uintptr_t);
+}
+
+void MacroAssembler::writeDispatchTableEntry(uint32_t tableOffset,
                                              const Label& handler) {
   MOZ_ASSERT(handler.bound());
 #ifdef ENABLE_JS_AOT
   if (isAOT()) {
-    // AOT dispatch tables store 32 bit offsets relative to the table base. Add
-    // the base at runtime to recover the target address.
-    int32_t relOffset = int32_t(handler.offset()) - int32_t(tableOffset);
-    writeInt32Data(relOffset);
+    writeInt32Data(int32_t(handler.offset()) - int32_t(tableOffset));
     return;
   }
 #endif
@@ -2835,6 +2838,19 @@ void MacroAssembler::writeDispatchTableEntry(uint32_t tableOffset, size_t index,
   writeCodePointer(&cl);
   cl.target()->bind(handler.offset());
   addCodeLabel(cl);
+}
+
+void MacroAssembler::branchToDispatchTableEntry(Register table,
+                                                Register index) {
+#ifdef ENABLE_JS_AOT
+  if (isAOT()) {
+    load32SignExtendToPtr(BaseIndex(table, index, TimesFour), index);
+    addPtr(table, index);
+    jump(index);
+    return;
+  }
+#endif
+  branchToComputedAddress(BaseIndex(table, index, ScalePointer));
 }
 
 void MacroAssembler::loadGlobalObjectData(Register dest) {
@@ -2884,9 +2900,7 @@ void MacroAssembler::guardRuntimeFuse(RuntimeFuses::FuseIndex index,
 
 void MacroAssembler::switchToRealm(const void* realm, Register scratch) {
   MOZ_ASSERT(realm);
-#ifdef ENABLE_JS_AOT
   MOZ_ASSERT(!isAOT());
-#endif
 
   movePtr(ImmPtr(realm), scratch);
   switchToRealm(scratch);
@@ -4292,12 +4306,10 @@ void MacroAssembler::handleFailure() {
 
 void MacroAssembler::assertUnreachable(const char* output) {
 #ifdef JS_MASM_VERBOSE
-#  ifdef ENABLE_JS_AOT
   if (isAOT()) {
     breakpoint();
     return;
   }
-#  endif
   AllocatableRegisterSet regs(RegisterSet::Volatile());
   LiveRegisterSet save(regs.asLiveSet());
   PushRegsInMask(save);

@@ -9,16 +9,9 @@
 #include "mozilla/Assertions.h"
 #include "mozilla/Maybe.h"
 
-#include "gc/Tracer.h"
 #include "jit/AOTPolicy.h"
-#include "jit/JitContext.h"
-#include "jit/JitRuntime.h"
-#include "jit/JitSpewer.h"
 #include "util/Text.h"
-#include "vm/JSAtomUtils.h"
 #include "vm/JSContext.h"
-#include "vm/Runtime.h"
-#include "vm/StringType.h"
 
 namespace js::jit {
 
@@ -60,26 +53,6 @@ bool AOTPolicy::init(JSContext* cx, const DefaultJitOptions& options) {
 }
 #endif
 
-const char* AOTSlotName(AOTSlot slot) {
-  MOZ_ASSERT(slot < AOTSlot::Count);
-  if (slot >= AOTSlot::ABIFn_Begin) {
-    return "ABIFn";
-  }
-  if (slot >= AOTSlot::VMWrapper_Begin) {
-    return "VMWrapper";
-  }
-  switch (slot) {
-#define AOT_SLOT(name, ...) \
-  case AOTSlot::name:       \
-    return #name;
-#include "jit/AOTSlots.tbl"
-#undef AOT_SLOT
-    default:
-      break;
-  }
-  MOZ_CRASH("Unexpected AOT slot");
-}
-
 mozilla::Maybe<AOTSlot> AOTIndirectionTable::findSlot(uintptr_t value) const {
   if (value == 0) {
     return mozilla::Nothing();
@@ -91,24 +64,6 @@ mozilla::Maybe<AOTSlot> AOTIndirectionTable::findSlot(uintptr_t value) const {
     }
   }
   return mozilla::Nothing();
-}
-
-void AOTIndirectionTable::dump() const {
-  for (uint32_t i = 0; i < uint32_t(AOTSlot::Count); i++) {
-    JitSpew(JitSpew_BaselineAOT, "  slot[%u] %-30s = %p", i,
-            AOTSlotName(AOTSlot(i)), reinterpret_cast<void*>(get(AOTSlot(i))));
-  }
-}
-
-AOTSlot AOTIndirectionTable::findSlotOrCrash(uintptr_t value) const {
-  auto slot = findSlot(value);
-  if (!slot) {
-    JitSpew(JitSpew_BaselineAOT, "No AOT slot for %p",
-            reinterpret_cast<void*>(value));
-    dump();
-    MOZ_CRASH("No AOT slot for pointer");
-  }
-  return *slot;
 }
 
 }  // namespace js::jit

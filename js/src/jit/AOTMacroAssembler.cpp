@@ -48,23 +48,6 @@ void MacroAssembler::emitAOTSlotJump(AOTSlot slot, Register scratch) {
 #  endif
 }
 
-void MacroAssembler::emitAOTDispatch(Register opcodeReg, Register tableReg) {
-  if (isAOT()) {
-    // AOT dispatch tables store int32 offsets relative to the table base.
-    BaseIndex entry(tableReg, opcodeReg, TimesFour);
-    load32SignExtendToPtr(entry, opcodeReg);
-    addPtr(tableReg, opcodeReg);
-    jump(opcodeReg);
-  } else {
-    BaseIndex pointer(tableReg, opcodeReg, ScalePointer);
-    branchToComputedAddress(pointer);
-  }
-}
-
-size_t MacroAssembler::aotDispatchTableEntrySize() const {
-  return isAOT() ? sizeof(int32_t) : sizeof(uintptr_t);
-}
-
 void MacroAssembler::emitAOTStoreFrameTableBase(Register passReg,
                                                 Register scratch,
                                                 const Address& dst) {

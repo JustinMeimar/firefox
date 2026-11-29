@@ -87,12 +87,8 @@ BaselineCompilerHandler::BaselineCompilerHandler(MacroAssembler& masm,
       icEntryIndex_(0),
       baseWarmUpThreshold_(snapshot->baseWarmUpThreshold()),
       compileDebugInstrumentation_(snapshot->compileDebugInstrumentation()),
-      ionCompileable_(snapshot->isIonCompileable())
-#ifdef ENABLE_JS_AOT
-      ,
-      isAOT_(masm.isAOT())
-#endif
-{
+      ionCompileable_(snapshot->isIonCompileable()),
+      isAOT_(masm.isAOT()) {
 }
 
 BaselineInterpreterHandler::BaselineInterpreterHandler(MacroAssembler& masm)
@@ -345,7 +341,7 @@ bool BaselineCompiler::compileImpl() {
 
 bool BaselineCompiler::finishCompile(JSContext* cx) {
   Rooted<JSScript*> script(cx, handler.script());
-  bool isRealmIndependentJitCodeShared = handler.realmIndependentJitcode();
+  bool isRealmIndependentJitCodeShared = IsRealmIndependentBaselineCode(script);
 
   UniquePtr<BaselineScript> baselineScript(
       nullptr, JS::DeletePolicy<BaselineScript>(cx->runtime()));
@@ -1701,11 +1697,9 @@ void BaselineCodeGen<Handler>::branch32JitOption(Assembler::Condition cond,
                                                  const uint32_t& option,
                                                  Register scratch, Label* label,
                                                  bool doubled) {
-#ifdef ENABLE_JS_AOT
   if (masm.isAOT()) {
     MOZ_ASSERT(lhs != scratch);
-    masm.emitAOTSlotLoad(masm.aotTable().findSlotOrCrash(uintptr_t(&option)),
-                         scratch);
+    masm.movePtr(ImmPtr(&option), scratch);
     masm.load32(Address(scratch, 0), scratch);
     if (doubled) {
       masm.add32(scratch, scratch);
@@ -1713,7 +1707,6 @@ void BaselineCodeGen<Handler>::branch32JitOption(Assembler::Condition cond,
     masm.branch32(cond, lhs, scratch, label);
     return;
   }
-#endif
   masm.branch32(cond, lhs, Imm32(doubled ? option * 2 : option), label);
 }
 
@@ -1723,11 +1716,9 @@ bool BaselineCodeGen<Handler>::emitTestJitOption(const bool& option,
                                                  const F1& ifSet,
                                                  const F2& ifNotSet,
                                                  Register scratch) {
-#ifdef ENABLE_JS_AOT
   if (masm.isAOT()) {
     Label notSet, done;
-    masm.emitAOTSlotLoad(masm.aotTable().findSlotOrCrash(uintptr_t(&option)),
-                         scratch);
+    masm.movePtr(ImmPtr(&option), scratch);
     masm.branch8(Assembler::Equal, Address(scratch, 0), Imm32(0), &notSet);
     if (!ifSet()) {
       return false;
@@ -1740,7 +1731,6 @@ bool BaselineCodeGen<Handler>::emitTestJitOption(const bool& option,
     masm.bind(&done);
     return true;
   }
-#endif
   return option ? ifSet() : ifNotSet();
 }
 
@@ -7355,25 +7345,17 @@ bool BaselineInterpreterGenerator::emitInterpreterLoop() {
   Label interpretOpAfterDebugTrap;
   masm.bind(&interpretOpAfterDebugTrap);
 
-  auto emitDispatch = [&](Register opcodeReg) -> bool {
+  // Load pc, bytecode op.
+  Register pcReg = LoadBytecodePC(masm, scratch1);
+  masm.load8ZeroExtend(Address(pcReg, 0), scratch1);
+
+  // Jump to table[op].
+  {
     CodeOffset label = masm.moveNearAddressWithPatch(scratch2);
     if (!tableLabels_.append(label)) {
       return false;
     }
-#ifdef ENABLE_JS_AOT
-    masm.emitAOTDispatch(opcodeReg, scratch2);
-#else
-    BaseIndex pointer(scratch2, opcodeReg, ScalePointer);
-    masm.branchToComputedAddress(pointer);
-#endif
-    return true;
-  };
-
-  Register pcReg = LoadBytecodePC(masm, scratch1);
-  masm.load8ZeroExtend(Address(pcReg, 0), scratch1);
-
-  if (!emitDispatch(scratch1)) {
-    return false;
+    masm.branchToDispatchTableEntry(scratch2, scratch1);
   }
 
   // At the end of each op, emit code to bump the pc and jump to the
@@ -7409,9 +7391,11 @@ bool BaselineInterpreterGenerator::emitInterpreterLoop() {
 
     // Load the opcode, jump to table[op].
     masm.load8ZeroExtend(Address(InterpreterPCRegAtDispatch, 0), scratch1);
-    if (!emitDispatch(scratch1)) {
+    CodeOffset label = masm.moveNearAddressWithPatch(scratch2);
+    if (!tableLabels_.append(label)) {
       return false;
     }
+    masm.branchToDispatchTableEntry(scratch2, scratch1);
     return true;
   };
 
@@ -7470,11 +7454,7 @@ bool BaselineInterpreterGenerator::emitInterpreterLoop() {
   }
 
   // Emit the table.
-#ifdef ENABLE_JS_AOT
-  size_t entrySize = masm.aotDispatchTableEntrySize();
-#else
-  size_t entrySize = sizeof(uintptr_t);
-#endif
+  size_t entrySize = masm.dispatchTableEntrySize();
   masm.haltingAlign(entrySize);
 
 #if defined(JS_CODEGEN_ARM) || defined(JS_CODEGEN_ARM64) || \
@@ -7485,8 +7465,8 @@ bool BaselineInterpreterGenerator::emitInterpreterLoop() {
 
   tableOffset_ = masm.currentOffset();
 
-  for (size_t i = 0; i < JSOP_LIMIT; i++) {
-    masm.writeDispatchTableEntry(tableOffset_, i, opLabels[i]);
+  for (const auto& opLabel : opLabels) {
+    masm.writeDispatchTableEntry(tableOffset_, opLabel);
   }
 
   return true;
