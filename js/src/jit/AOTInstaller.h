@@ -36,7 +36,7 @@ class JitZone;
 [[nodiscard]] bool TryInstallAOTBaselineScript(JSContext* cx,
                                                JS::HandleScript script);
 
-[[nodiscard]] bool TryLoadAOTICStubs(JSContext* cx, JitZone* jitZone);
+[[nodiscard]] bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone);
 
 [[nodiscard]] bool InitBaselineFunctionKey(JSScript* script,
                                            uint32_t baseWarmUpThreshold,

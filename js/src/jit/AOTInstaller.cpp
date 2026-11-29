@@ -300,45 +300,34 @@ bool TryInstallAOTBaselineScript(JSContext* cx, JS::HandleScript script) {
 
 // IC stubs
 
-bool TryLoadAOTICStubs(JSContext* cx, JitZone* jitZone) {
+bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone) {
   if (!cx->runtime()->jitRuntime()->aotPolicy().shouldLoad(
           AOTBlobKind::InlineCacheStub)) {
-    return false;
+    return true;
   }
 
   const AOTImage* image = CompatibleAOTImage();
   if (!image) {
-    return false;
+    return true;
   }
 
-  uint32_t loaded = 0;
-  uint32_t attempted = 0;
   for (uint32_t i = 0; i < image->blobCount(); i++) {
     AOTBlobReader reader = image->blobAt(i);
     if (reader.kind() != AOTBlobKind::InlineCacheStub) {
       continue;
     }
-    attempted++;
 
     AOTICStubMetadata md;
-    if (!DecodeKey_InlineCacheStub(reader.key(), &md) ||
-        !DecodeMetadata_InlineCacheStub(reader.metadata(), &md)) {
-      if (cx->isExceptionPending()) {
-        return false;
-      }
-      JitSpew(JitSpew_BaselineAOT, "AOT IC stub decode failed at index %u", i);
-      continue;
-    }
+    MOZ_ALWAYS_TRUE(DecodeKey_InlineCacheStub(reader.key(), &md));
+    MOZ_ALWAYS_TRUE(DecodeMetadata_InlineCacheStub(reader.metadata(), &md));
 
     CacheIRStubInfo* stubInfo = CacheIRStubInfo::NewFromSerialized(
         CacheKind(md.cacheKind), ICStubEngine::Baseline, md.makesGCCalls,
         md.stubDataOffset, md.cacheIRCode.data(), md.cacheIRCode.size(),
         md.fieldTypes.data(), md.fieldTypes.size());
     if (!stubInfo) {
-      if (cx->isExceptionPending()) {
-        return false;
-      }
-      continue;
+      ReportOutOfMemory(cx);
+      return false;
     }
 
     CacheIRStubKey key(stubInfo);
@@ -346,37 +335,21 @@ bool TryLoadAOTICStubs(JSContext* cx, JitZone* jitZone) {
                                   ICStubEngine::Baseline, stubInfo->code(),
                                   stubInfo->codeLength());
 
-    CacheIRStubInfo* existing = nullptr;
-    if (jitZone->getBaselineCacheIRStubCode(lookup, &existing)) {
-      // Ignore an AOT stub when equivalent runtime code already exists.
-      continue;
-    }
-
-    auto codeSpan = reader.code();
+    auto code = reader.code();
     JitCode* jitCode =
-        JitCode::NewStatic(cx, const_cast<uint8_t*>(codeSpan.data()),
-                           uint32_t(codeSpan.size()), CodeKind::Baseline);
+        JitCode::NewStatic(cx, const_cast<uint8_t*>(code.data()),
+                           uint32_t(code.size()), CodeKind::Baseline);
     if (!jitCode) {
       return false;
     }
     jitCode->setLocalTracingSlots(md.localTracingSlots);
 
     if (!jitZone->putBaselineCacheIRStubCode(lookup, key, jitCode)) {
-      // The cache takes ownership only after a successful insertion. The
-      // temporary key retains ownership on failure.
-      if (cx->isExceptionPending()) {
-        return false;
-      }
-      continue;
+      ReportOutOfMemory(cx);
+      return false;
     }
-    loaded++;
   }
-
-  if (attempted > 0) {
-    JitSpew(JitSpew_BaselineAOT, "AOT IC stubs loaded=%u attempted=%u", loaded,
-            attempted);
-  }
-  return loaded > 0;
+  return true;
 }
 
 }  // namespace js::jit
