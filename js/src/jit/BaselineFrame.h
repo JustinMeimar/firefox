@@ -220,9 +220,6 @@ class BaselineFrame {
 
  private:
   bool uninlineIsProfilerSamplingEnabled(JSContext* cx);
-#ifdef ENABLE_JS_AOT
-  void initAOTTableBase(JSContext* cx);
-#endif
 
  public:
   // Switch a JIT frame on the stack to Interpreter mode. The caller is
@@ -235,18 +232,14 @@ class BaselineFrame {
     MOZ_ASSERT(!runningInInterpreter());
     flags_ |= RUNNING_IN_INTERPRETER;
     setInterpreterFields(pc);
-#ifdef ENABLE_JS_AOT
     initAOTTableBase(cx);
-#endif
   }
   void switchFromJitToInterpreterAtPrologue(JSContext* cx) {
     MOZ_ASSERT(!uninlineIsProfilerSamplingEnabled(cx));
     MOZ_ASSERT(!runningInInterpreter());
     flags_ |= RUNNING_IN_INTERPRETER;
     setInterpreterFieldsForPrologue(script());
-#ifdef ENABLE_JS_AOT
     initAOTTableBase(cx);
-#endif
   }
 
   // Like switchFromJitToInterpreter, but set the interpreterICEntry_ field to
@@ -261,9 +254,7 @@ class BaselineFrame {
     interpreterScript_ = script();
     interpreterPC_ = pc;
     interpreterICEntry_ = nullptr;
-#ifdef ENABLE_JS_AOT
     initAOTTableBase(cx);
-#endif
   }
 
   bool runningInInterpreter() const { return flags_ & RUNNING_IN_INTERPRETER; }
@@ -359,10 +350,8 @@ class BaselineFrame {
     return *argsObj_;
   }
 
-#ifdef ENABLE_JS_AOT
-  uintptr_t* aotTableBase() const { return aotTableBase_; }
-  void setAOTTableBase(uintptr_t* base) { aotTableBase_ = base; }
-#endif
+  // Static code finds the indirection table through every baseline frame.
+  void initAOTTableBase(JSContext* cx);
 
   bool prevUpToDate() const { return flags_ & PREV_UP_TO_DATE; }
   void setPrevUpToDate() { flags_ |= PREV_UP_TO_DATE; }

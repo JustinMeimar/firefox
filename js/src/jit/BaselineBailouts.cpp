@@ -661,11 +661,7 @@ bool BaselineStackBuilder::buildBaselineFrame() {
     blFrame()->initArgsObjUnchecked(*argsObj);
   }
 
-#ifdef ENABLE_JS_AOT
-  if (JitRuntime* jrt = cx_->runtime()->jitRuntime()) {
-    blFrame()->setAOTTableBase(jrt->aotIndirectionTable().baseAddress());
-  }
-#endif
+  blFrame()->initAOTTableBase(cx_);
 
   return true;
 }
