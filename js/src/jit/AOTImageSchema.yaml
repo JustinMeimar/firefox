@@ -8,26 +8,26 @@
 # generator uses it to create matching metadata structures and serialization
 # helpers. Readers and writers share the same schema.
 #
-# An artifact declares its compilation key and installation metadata. Metadata
-# declares fixed fields and trailing arrays. Both are written as
-# a single "type: member" pair, where member is the path to the corresponding
-# member of the hand written metadata type. Fixed fields use unsigned integer
+# An artifact declares an optional compilation key and its installation
+# metadata. Both are records: fixed fields followed by trailing arrays, each
+# written as a single "type: member" pair, where member is the path to the
+# corresponding member of the hand written C++ type. Fixed fields use scalar
 # types; arrays name their C++ element type.
 #
 # An artifact's kind identifier is its position in the artifacts mapping. Each array
 # contributes a u32 element count, appended to the fixed fields. Alignment
 # padding is inserted so that the serialized form has no implicit padding.
 #
-# Compilation keys begin with common_key_fields, followed by the artifact
-# compilation_key fields in declaration order.
+# The key holds exactly the inputs the generated code depends on that the
+# context does not already cover. An artifact without a key has one variant.
+# The context holds the process wide inputs, recorded once per image.
 #
-# Increment the image format version whenever the binary layout changes.
+# The format version is a hash of the derived layout, so it never needs a
+# manual bump.
 
 format:
   image_magic: 0x49544F41
-  image_version: 5
   blob_file_magic: 0x42544F41
-  blob_file_version: 4
   build_identity_size: 32
   alignment: 16
   text_alignment: 4096
@@ -35,10 +35,17 @@ format:
   link_site_width: 4
 
 records:
-  Header:
+  AOTContext:
+    - u32: cpuFeatures
+    - bool: spectreIndexMasking
+    - bool: spectreObjectMitigations
+    - bool: spectreStringMitigations
+    - bool: lessDebugCode
+    - bool: enableICFramePointers
+    - bool: fullDebugChecks
+  AOTImageHeader:
     - u32: magic
-    - u16: version
-    - u16: reserved
+    - u32: version
     - u32: blobCount
     - u32: buildIdentityOffset
     - u32: buildIdentitySize
@@ -46,36 +53,36 @@ records:
     - u32: textOffset
     - u32: textSize
     - u32: imageSize
-  DirectoryEntry:
+    - AOTContext: context
+  AOTDirectoryEntry:
     - u32: kind
     - u32: probeHash
     - bytes20: identityHash
     - u32: textOffset
     - u32: textSize
     - u32: dataOffset
-    - u32: fieldsSize
-    - u32: arraysSize
     - u32: keySize
+    - u32: metadataSize
   AOTBlobFileHeader:
     - u32: magic
-    - u16: version
-    - u16: reserved
+    - u32: version
     - u32: kind
     - u32: probeHash
     - bytes20: identityHash
-    - u32: fieldsSize
-    - u32: arraysSize
+    - u32: keySize
+    - u32: metadataSize
     - u32: codeSize
     - u32: linkSitesSize
     - u32: slotTableHash
-    - u32: keySize
     - bytes32: buildIdentity
+    - AOTContext: context
   AOTLinkSite:
     - u32: codeOffset
     - u32: slot
 
 array_types:
   uint8_t: {size: 1, alignment: 1}
+  int32_t: {size: 4, alignment: 4}
   uint32_t: {size: 4, alignment: 4}
   js::jit::BaselineInterpreterMetadata::ICReturnOffset: {size: 8, alignment: 4}
   js::jit::RetAddrEntry: {size: 8, alignment: 4}
@@ -83,26 +90,11 @@ array_types:
   js::jit::BaselineScript::DebugTrapEntry: {size: 8, alignment: 4}
   js::jit::ResumeOffsetEntry: {size: 8, alignment: 4}
 
-common_key_fields:
-  - u32: kind
-  - bytes: buildIdentity
-  - u32: cpuFeatures
-  - bool: spectreIndexMasking
-  - bool: spectreObjectMitigations
-  - bool: spectreStringMitigations
-  - bool: lessDebugCode
-  - bool: profiling
-
 artifacts:
   BaselineInterpreter:
     filename_prefix: interp
     doc: |
       Baseline interpreter variant.
-    compilation_key:
-      - bool: disableInlining
-      - bool: baselineJit
-      - bool: baselineBatching
-      - u32: baselineQueueCapacity
     metadata:
       cpp_type: "js::jit::BaselineInterpreterMetadata"
       fields:
@@ -126,29 +118,27 @@ artifacts:
     filename_prefix: blfun
     doc: |
       Per-JSScript baseline JIT code plus the metadata needed to
-      reconstruct a BaselineScript on load. Compilation inputs are
-      serialized by the compilation-key writers.
-    compilation_key:
-      - bool: disableInlining
-      - u32: ionMaxScriptSizeMainThread
-      - u32: ionMaxLocalsAndArgsMainThread
-      - bool: eagerIonCompilation
-      - u32: baseWarmUpThreshold
-      - bool: ionCompileable
-      - bool: debugInstrumentation
-      - u32: immutableFlags
-      - u32: functionFlags
-      - u32: nargs
-      - u32: nfixed
-      - u32: nslots
-      - u32: numICEntries
-      - u32: scopeKind
-      - bool: hasNonSyntacticScope
-      - bool: isFunction
-      - bool: needsArgsObj
-      - bool: argsObjAliasesFormals
-      - u32_array: gcThingKinds
-      - bytes: immutableScriptData
+      reconstruct a BaselineScript on load. The key holds the script
+      state and the Ion warm-up deltas the code embeds.
+    key:
+      cpp_type: "js::jit::BaselineFunctionKey"
+      fields:
+        - bool: ionCompileable
+        - u32: immutableFlags
+        - u32: functionFlags
+        - u32: nargs
+        - u32: nfixed
+        - u32: nslots
+        - u32: numICEntries
+        - u32: scopeKind
+        - bool: hasNonSyntacticScope
+        - bool: isFunction
+        - bool: needsArgsObj
+        - bool: argsObjAliasesFormals
+      arrays:
+        - int32_t: warmUpThresholdDeltas
+        - uint8_t: gcThingKinds
+        - uint8_t: immutableScriptData
     metadata:
       cpp_type: "js::jit::BaselineScriptMetadata"
       fields:
@@ -171,20 +161,16 @@ artifacts:
       the trailing field-type table are used to reconstruct a
       CacheIRStubInfo; the resulting CacheIRStubKey names the static
       text range in the per-zone stub map.
-    compilation_key:
-      - bool: enableICFramePointers
-      - bool: fullDebugChecks
-      - {u32: cacheKind, metadata: cacheKind}
-      - {u32: stubDataOffset, metadata: stubDataOffset}
-      - {bytes: cacheIRCode, metadata: cacheIRCode}
-      - {bytes: fieldTypes, metadata: fieldTypes}
-    metadata:
+    key:
       cpp_type: "js::jit::AOTICStubMetadata"
       fields:
         - u8: cacheKind
-        - u8: makesGCCalls
         - u8: stubDataOffset
-        - u8: localTracingSlots
       arrays:
         - uint8_t: cacheIRCode
         - uint8_t: fieldTypes
+    metadata:
+      cpp_type: "js::jit::AOTICStubMetadata"
+      fields:
+        - bool: makesGCCalls
+        - u8: localTracingSlots

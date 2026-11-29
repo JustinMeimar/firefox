@@ -138,7 +138,7 @@ def _read_image(path, format):
     text_offset = header["textOffset"]
     text_size = header["textSize"]
     image_size = header["imageSize"]
-    if magic != format.IMAGE_MAGIC or version != format.IMAGE_VERSION:
+    if magic != format.IMAGE_MAGIC or version != format.VERSION:
         raise AmberMonkeyError(
             f"Unsupported AOT image header in {path}: magic={magic:#x}, version={version}"
         )
@@ -160,9 +160,9 @@ def _read_image(path, format):
         kind, probe, identity = entry["kind"], entry["probeHash"], entry["identityHash"]
         code_offset, code_size = entry["textOffset"], entry["textSize"]
         data_offset = entry["dataOffset"]
-        fields, arrays, key = entry["fieldsSize"], entry["arraysSize"], entry["keySize"]
+        key, metadata = entry["keySize"], entry["metadataSize"]
         if (
-            data_offset + key + fields + arrays > text_offset
+            data_offset + key + metadata > text_offset
             or text_offset + code_offset + code_size > len(data)
         ):
             raise AmberMonkeyError(f"Malformed AOT image entry {index} in {path}")
@@ -171,8 +171,7 @@ def _read_image(path, format):
             "probe": probe,
             "identity": identity.hex(),
             "key": key,
-            "fields": fields,
-            "arrays": arrays,
+            "metadata": metadata,
             "text_offset": code_offset,
             "text_size": code_size,
         })
@@ -195,39 +194,39 @@ def _format_image_preview(image, limit):
     totals = Counter()
     for entry in image["entries"]:
         totals[(entry["kind"], "count")] += 1
-        for field in ("fields", "arrays", "text_size"):
+        for field in ("key", "metadata", "text_size"):
             totals[(entry["kind"], field)] += entry[field]
 
     lines = [
         f"Image:       {image['path']}",
         f"Image hash:  {image['hash']}",
-        f"Format:      AOTI v{image['version']}",
+        f"Format:      AOTI {image['version']:#010x}",
         f"Build identity: {image['build_identity']}",
         f"Entries:     {len(image['entries'])}",
         f"Image size:  {image['image_size']:,} bytes",
         f"Text:        {image['text_size']:,} bytes at offset {image['text_offset']:,}",
         "",
-        "Kind                         Count  Fields (bytes)  Arrays (bytes)    Text (bytes)",
+        "Kind                         Count     Key (bytes) Metadata (bytes)  Text (bytes)",
     ]
     for kind in sorted({entry["kind"] for entry in image["entries"]}):
         name = image["kind_names"].get(kind, f"Unknown({kind})")
         lines.append(
             f"{name:<28} {totals[(kind, 'count')]:>5} "
-            f"{totals[(kind, 'fields')]:>14,} {totals[(kind, 'arrays')]:>14,} "
+            f"{totals[(kind, 'key')]:>14,} {totals[(kind, 'metadata')]:>14,} "
             f"{totals[(kind, 'text_size')]:>15,}"
         )
     if limit:
         lines.extend([
             "",
             f"First {min(limit, len(image['entries']))} entries:",
-            "#    Kind                   Probe       Identity      Fields (B)  Arrays (B)  Text offset / size (bytes)",
+            "#    Kind                   Probe       Identity         Key (B)    Meta (B)  Text offset / size (bytes)",
         ])
         for index, entry in enumerate(image["entries"][:limit]):
             name = image["kind_names"].get(entry["kind"], f"Unknown({entry['kind']})")
             lines.append(
                 f"{index:<4} {name:<22} {entry['probe']:#010x} "
-                f"{entry['identity'][:12]} {entry['fields']:>10,} "
-                f"{entry['arrays']:>10,} {entry['text_offset']:>11,} / "
+                f"{entry['identity'][:12]} {entry['key']:>10,} "
+                f"{entry['metadata']:>10,} {entry['text_offset']:>11,} / "
                 f"{entry['text_size']:,}"
             )
     return "\n".join(lines)

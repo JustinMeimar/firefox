@@ -9,11 +9,12 @@
 
 #ifdef ENABLE_JS_AOT
 
-#  include "mozilla/Array.h"
 #  include "mozilla/Assertions.h"
 #  include "mozilla/Maybe.h"
 #  include "mozilla/Span.h"
 
+#  include <algorithm>
+#  include <array>
 #  include <cstdint>
 #  include <cstring>
 #  include <type_traits>
@@ -21,6 +22,7 @@
 #  include "jit/AOTImageFormatGenerated.h"
 #  include "js/AllocPolicy.h"
 #  include "js/Vector.h"
+#  include "util/Memory.h"
 
 namespace js::jit {
 
@@ -36,9 +38,9 @@ namespace js::jit {
 //   +---------------------------------------------------+
 //   | BuildIdentity bytes  (header.buildIdentitySize)   |
 //   +---------------------------------------------------+
-//   | AOTBlobDirectoryEntry[header.blobCount]           |
+//   | AOTDirectoryEntry[header.blobCount]               |
 //   +---------------------------------------------------+
-//   | Per-blob { key, fields POD, arrays } sections     |
+//   | Per-blob { key, aligned metadata } sections       |
 //   +---------------------------------------------------+
 //   | [padding to page alignment]                       |
 //   +---------------------------------------------------+
@@ -52,52 +54,58 @@ namespace js::jit {
 // The loader validates the header and build identity before exposing artifacts.
 // The builder emits a finalized image from recorded artifacts.
 
-class AOTImage;
-class AOTBlobReader;
-
-// Reads the serialized fields and arrays for one artifact in order.
+// Views one artifact's key, metadata and code. The metadata starts at the
+// first aligned offset after the key.
 class AOTBlobReader {
   friend class AOTImage;
 
-  AOTBlobReader(const image::DirectoryEntry* entry, const uint8_t* imageBase,
+  AOTBlobReader(const AOTDirectoryEntry* entry, const uint8_t* imageBase,
                 const uint8_t* textBase)
       : entry_(entry),
-        code_(textBase + entry->textOffset, entry->textSize),
-        key_(imageBase + entry->dataOffset, entry->keySize),
-        fields_(imageBase + entry->dataOffset + entry->keySize),
-        arraysCursor_(fields_ + entry->fieldsSize),
-        arraysEnd_(arraysCursor_ + entry->arraysSize) {}
+        data_(imageBase + entry->dataOffset),
+        code_(textBase + entry->textOffset, entry->textSize) {}
 
  public:
-  mozilla::Span<const uint8_t> key() const { return key_; }
-  bool arraysComplete() const { return arraysCursor_ == arraysEnd_; }
   AOTBlobKind kind() const { return AOTBlobKind(entry_->kind); }
-  const image::DirectoryEntry* entry() const { return entry_; }
-  uint32_t fieldsSize() const { return entry_->fieldsSize; }
-  mozilla::Span<const uint8_t> code() const { return code_; }
-  mozilla::Span<const uint8_t> identityHash() const {
-    return {entry_->identityHash, sizeof(entry_->identityHash)};
+  const AOTDirectoryEntry* entry() const { return entry_; }
+  mozilla::Span<const uint8_t> key() const { return {data_, entry_->keySize}; }
+  mozilla::Span<const uint8_t> metadata() const {
+    return {data_ + AlignBytes(entry_->keySize, image::Alignment),
+            entry_->metadataSize};
   }
+  mozilla::Span<const uint8_t> code() const { return code_; }
+
+ private:
+  const AOTDirectoryEntry* entry_;
+  const uint8_t* data_;
+  mozilla::Span<const uint8_t> code_;
+};
+
+// Reads one serialized record: a fixed fields POD followed by its arrays.
+class AOTRecordReader {
+ public:
+  explicit AOTRecordReader(mozilla::Span<const uint8_t> bytes)
+      : cursor_(bytes.data()), end_(bytes.data() + bytes.size()) {}
 
   template <typename T>
-  T readFields() {
-    static_assert(std::is_trivially_copyable_v<T>,
-                  "AOT fields POD must be trivially copyable");
-    MOZ_ASSERT(fieldsSize() == sizeof(T));
-    T out;
-    memcpy(&out, fields_, sizeof(T));
-    return out;
+  [[nodiscard]] bool readFields(T* out) {
+    static_assert(std::is_trivially_copyable_v<T>);
+    if (sizeof(T) > size_t(end_ - cursor_)) {
+      return false;
+    }
+    memcpy(out, cursor_, sizeof(T));
+    cursor_ += sizeof(T);
+    return true;
   }
 
   template <typename T>
   [[nodiscard]] bool readArray(uint32_t count, mozilla::Span<const T>* out) {
-    static_assert(std::is_trivially_copyable_v<T>,
-                  "AOT array elements must be trivially copyable");
-    if (count > size_t(arraysEnd_ - arraysCursor_) / sizeof(T)) {
+    static_assert(std::is_trivially_copyable_v<T>);
+    if (count > size_t(end_ - cursor_) / sizeof(T)) {
       return false;
     }
-    *out = {reinterpret_cast<const T*>(arraysCursor_), count};
-    arraysCursor_ += count * sizeof(T);
+    *out = {reinterpret_cast<const T*>(cursor_), count};
+    cursor_ += count * sizeof(T);
     return true;
   }
 
@@ -108,21 +116,52 @@ class AOTBlobReader {
            out->append(values.data(), values.size());
   }
 
+  bool complete() const { return cursor_ == end_; }
+
  private:
-  const image::DirectoryEntry* entry_;
-  mozilla::Span<const uint8_t> code_;
-  mozilla::Span<const uint8_t> key_;
-  const uint8_t* fields_;
-  const uint8_t* arraysCursor_;
-  const uint8_t* arraysEnd_;
+  const uint8_t* cursor_;
+  const uint8_t* end_;
 };
 
-// Owns the wire fields and borrows arrays until synchronous publication
-// finishes.
+// Owns the wire fields and borrows the arrays of the value it encodes, which
+// must outlive it.
 template <typename Fields, size_t N>
-struct AOTEncodedMetadata {
+struct AOTEncodedRecord {
+  static constexpr size_t PartCount = N + 1;
+
   Fields fields;
-  mozilla::Array<mozilla::Span<const uint8_t>, N> arrays;
+  std::array<mozilla::Span<const uint8_t>, N> arrays;
+
+  template <typename F>
+  void forEachPart(F f) const {
+    f(mozilla::AsBytes(mozilla::Span(&fields, 1)));
+    for (mozilla::Span<const uint8_t> array : arrays) {
+      f(array);
+    }
+  }
+
+  bool matches(mozilla::Span<const uint8_t> stored) const {
+    bool equal = true;
+    forEachPart([&](mozilla::Span<const uint8_t> part) {
+      equal = equal && part.size() <= stored.size() &&
+              std::equal(part.begin(), part.end(), stored.begin());
+      if (equal) {
+        stored = stored.From(part.size());
+      }
+    });
+    return equal && stored.IsEmpty();
+  }
+};
+
+// The record of an artifact kind with a single variant.
+struct AOTEmptyRecord {
+  static constexpr size_t PartCount = 0;
+
+  template <typename F>
+  void forEachPart(F f) const {}
+  bool matches(mozilla::Span<const uint8_t> stored) const {
+    return stored.IsEmpty();
+  }
 };
 
 // Provides a read only view of an image embedded in the binary.
@@ -132,9 +171,10 @@ class AOTImage {
   // symbols.
   static const AOTImage* embedded();
 
-  const image::Header* header() const {
-    return reinterpret_cast<const image::Header*>(base_);
+  const AOTImageHeader* header() const {
+    return reinterpret_cast<const AOTImageHeader*>(base_);
   }
+  const AOTContext& context() const { return header()->context; }
   mozilla::Span<const uint8_t> buildIdentity() const {
     return {base_ + header()->buildIdentityOffset, header()->buildIdentitySize};
   }
@@ -149,8 +189,8 @@ class AOTImage {
                          base_ + header()->textOffset);
   }
 
-  const image::DirectoryEntry* directory() const {
-    return reinterpret_cast<const image::DirectoryEntry*>(
+  const AOTDirectoryEntry* directory() const {
+    return reinterpret_cast<const AOTDirectoryEntry*>(
         base_ + header()->directoryOffset);
   }
 
@@ -166,14 +206,34 @@ class AOTImage {
 // compiler's buffers or embedded image must outlive this view.
 struct AOTICStubMetadata {
   uint8_t cacheKind = 0;
-  uint8_t makesGCCalls = 0;
+  bool makesGCCalls = false;
   uint8_t stubDataOffset = 0;
   uint8_t localTracingSlots = 0;
   mozilla::Span<const uint8_t> cacheIRCode;
   mozilla::Span<const uint8_t> fieldTypes;
 };
 
+// The script state and warm-up thresholds a baseline function's code embeds.
+struct BaselineFunctionKey {
+  bool ionCompileable = false;
+  uint32_t immutableFlags = 0;
+  uint32_t functionFlags = 0;
+  uint32_t nargs = 0;
+  uint32_t nfixed = 0;
+  uint32_t nslots = 0;
+  uint32_t numICEntries = 0;
+  uint32_t scopeKind = 0;
+  bool hasNonSyntacticScope = false;
+  bool isFunction = false;
+  bool needsArgsObj = false;
+  bool argsObjAliasesFormals = false;
+  Vector<int32_t, 8, SystemAllocPolicy> warmUpThresholdDeltas;
+  Vector<uint8_t, 32, SystemAllocPolicy> gcThingKinds;
+  mozilla::Span<const uint8_t> immutableScriptData;
+};
+
 mozilla::Span<const uint8_t> CurrentAOTBuildIdentity();
+AOTContext CurrentAOTContext();
 
 }  // namespace js::jit
 

@@ -10,20 +10,34 @@
 
 #  include <cstring>
 
+#  include "jit/JitOptions.h"
 #  include "jit/JitSpewer.h"
+#  include "wasm/WasmCompile.h"
 
 // Symbols exported by the image shim, which embeds either a recorded image or
 // the empty placeholder the build generates into the objdir.
 extern "C" {
 extern const uint8_t aot_image_start[];
 extern const uint8_t aot_image_end[];
-extern const uint8_t aot_build_identity[32];
+extern const uint8_t aot_build_identity[js::jit::image::BuildIdentitySize];
 }
 
 namespace js::jit {
 
 mozilla::Span<const uint8_t> CurrentAOTBuildIdentity() {
   return aot_build_identity;
+}
+
+AOTContext CurrentAOTContext() {
+  return {
+      .cpuFeatures = wasm::ObservedCPUFeatures(),
+      .spectreIndexMasking = JitOptions.spectreIndexMasking,
+      .spectreObjectMitigations = JitOptions.spectreObjectMitigations,
+      .spectreStringMitigations = JitOptions.spectreStringMitigations,
+      .lessDebugCode = JitOptions.lessDebugCode,
+      .enableICFramePointers = JitOptions.enableICFramePointers,
+      .fullDebugChecks = JitOptions.fullDebugChecks,
+  };
 }
 
 const AOTImage* AOTImage::embedded() {
@@ -42,40 +56,41 @@ const AOTImage* AOTImage::embedded() {
 
 mozilla::Maybe<AOTImage> AOTImage::fromBytes(
     mozilla::Span<const uint8_t> bytes) {
-  if (bytes.size() < sizeof(image::Header) ||
-      uintptr_t(bytes.data()) % alignof(image::Header)) {
+  if (bytes.size() < sizeof(AOTImageHeader) ||
+      uintptr_t(bytes.data()) % alignof(AOTImageHeader)) {
     return mozilla::Nothing();
   }
   AOTImage img(bytes);
-  const image::Header* h = img.header();
-  if (h->magic != image::Magic || h->version != image::Version) {
+  const AOTImageHeader* h = img.header();
+  if (h->magic != image::ImageMagic || h->version != image::Version) {
     return mozilla::Nothing();
   }
-  if (h->reserved || h->imageSize > bytes.size() ||
-      h->buildIdentityOffset != sizeof(image::Header) ||
+  if (h->imageSize > bytes.size() ||
+      h->buildIdentityOffset != sizeof(AOTImageHeader) ||
       h->buildIdentitySize != image::BuildIdentitySize ||
       uint64_t(h->buildIdentityOffset) + h->buildIdentitySize >
           h->directoryOffset ||
       h->directoryOffset % image::Alignment ||
       uint64_t(h->directoryOffset) +
-              uint64_t(h->blobCount) * sizeof(image::DirectoryEntry) >
+              uint64_t(h->blobCount) * sizeof(AOTDirectoryEntry) >
           h->textOffset ||
       h->textOffset % image::TextAlignment ||
       uint64_t(h->textOffset) + h->textSize != h->imageSize) {
     return mozilla::Nothing();
   }
   uint64_t dataStart = uint64_t(h->directoryOffset) +
-                       uint64_t(h->blobCount) * sizeof(image::DirectoryEntry);
+                       uint64_t(h->blobCount) * sizeof(AOTDirectoryEntry);
   if (h->blobCount && memcmp(img.buildIdentity().data(), aot_build_identity,
                              image::BuildIdentitySize) != 0) {
     return mozilla::Nothing();
   }
   for (uint32_t i = 0; i < h->blobCount; i++) {
     const auto& entry = img.directory()[i];
-    if (entry.kind >= AOTBlobKindCount || entry.keySize % 4 ||
+    if (entry.kind >= AOTBlobKindCount ||
         entry.dataOffset % image::Alignment || entry.dataOffset < dataStart ||
-        uint64_t(entry.dataOffset) + entry.keySize + entry.fieldsSize +
-                entry.arraysSize >
+        uint64_t(entry.dataOffset) +
+                AlignBytes(uint64_t(entry.keySize), image::Alignment) +
+                entry.metadataSize >
             h->textOffset ||
         entry.textOffset % image::Alignment ||
         uint64_t(entry.textOffset) + entry.textSize > h->textSize) {

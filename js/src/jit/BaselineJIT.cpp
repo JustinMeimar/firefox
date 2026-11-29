@@ -15,7 +15,7 @@
 #include "gc/GCContext.h"
 #include "gc/PublicIterators.h"
 #ifdef ENABLE_JS_AOT
-#  include "jit/AOTCompilationKey.h"
+#  include "jit/AOTImage.h"
 #  include "jit/AOTInstaller.h"
 #endif
 #include "jit/AutoWritableJitCode.h"
@@ -404,16 +404,9 @@ static bool CaptureAOTBaselineScript(JSContext* cx,
   BaselineSnapshot aotSnapshot(
       script, snapshot.globalLexical(), snapshot.globalThis(),
       snapshot.baseWarmUpThreshold(), snapshot.isIonCompileable(), false);
-  if (cx->runtime()->geckoProfiler().enabled()) {
-    dumpMasm.enableProfilingInstrumentation();
-  }
-  AOTCompilationKey key;
-  WriteAOTContext(key, AOTBlobKind::BaselineFunction, JitOptions,
-                  cx->runtime()->geckoProfiler().enabled());
-  WriteAOTBaselineInputs(key, script, aotSnapshot.baseWarmUpThreshold(),
-                         aotSnapshot.isIonCompileable(),
-                         aotSnapshot.compileDebugInstrumentation());
-  if (!key.complete()) {
+  BaselineFunctionKey key;
+  if (!InitBaselineFunctionKey(script, aotSnapshot.baseWarmUpThreshold(),
+                               aotSnapshot.isIonCompileable(), &key)) {
     ReportOutOfMemory(cx);
     return false;
   }
@@ -438,7 +431,7 @@ static bool CaptureAOTBaselineScript(JSContext* cx,
       return false;
     }
     BaselineScriptMetadata dumpMd = dumpCompiler.extractAOTMetadata();
-    if (!rec->recordBaselineFunction(cx, dumpCode, key.data(),
+    if (!rec->recordBaselineFunction(cx, dumpCode, key,
                                      ComputeBaselineProbeHash(script), dumpMd,
                                      dumpMasm.aotLinkSites())) {
       return false;

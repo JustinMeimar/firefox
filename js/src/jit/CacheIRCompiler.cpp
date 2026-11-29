@@ -1582,9 +1582,6 @@ bool CacheIRWriter::stubDataEqualsIgnoringShapeAndOffset(
 
 bool CacheIRStubKey::match(const CacheIRStubKey& entry,
                            const CacheIRStubKey::Lookup& l) {
-#ifdef ENABLE_JS_AOT
-  if (entry.context != l.context) return false;
-#endif
   if (entry.stubInfo->kind() != l.kind) {
     return false;
   }

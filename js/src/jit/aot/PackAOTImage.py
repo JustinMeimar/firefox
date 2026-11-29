@@ -19,77 +19,33 @@ class Blob:
     def __init__(self, path, format):
         with open(path, "rb") as f:
             data = f.read()
-        if len(data) < 8:
-            raise ValueError(f"{path}: truncated blob file")
-        magic, version = struct.unpack_from("<IH", data)
-        if magic != format.BLOB_FILE_MAGIC:
-            raise ValueError(f"{path}: bad magic {magic:#x}")
-        if version != format.BLOB_FILE_VERSION:
-            raise ValueError(f"{path}: unsupported version {version}; re-record the corpus")
-        if len(data) < format.blob_header.size:
-            raise ValueError(f"{path}: truncated blob file")
+        magic, version = struct.unpack_from("<II", data)
+        if magic != format.BLOB_FILE_MAGIC or version != format.VERSION:
+            raise ValueError(f"{path}: blob format differs from this build; re-record the corpus")
         header = format.blob_header.unpack_from(data)
         self.kind = header["kind"]
         self.probe_hash = header["probeHash"]
         self.identity_hash = header["identityHash"]
-        self.fields_size = header["fieldsSize"]
-        self.arrays_size = header["arraysSize"]
-        self.code_size = header["codeSize"]
-        link_sites_size = header["linkSitesSize"]
         self.slot_table_hash = header["slotTableHash"]
-        self.key_size = header["keySize"]
         self.build_identity = header["buildIdentity"]
-        if link_sites_size % format.link_site.size:
-            raise ValueError(
-                f"{path}: link site table is not a whole number of entries"
-            )
-        expected_size = (
-            format.blob_header.size
-            + self.key_size
-            + self.fields_size
-            + self.arrays_size
-            + self.code_size
-            + link_sites_size
-        )
-        if len(data) != expected_size:
-            raise ValueError(
-                f"{path}: file size is {len(data)} bytes, expected {expected_size}"
-            )
+        self.context = header["context"]
         p = format.blob_header.size
-        self.key = data[p : p + self.key_size]
-        p += self.key_size
-        self.fields = data[p : p + self.fields_size]
-        p += self.fields_size
-        self.arrays = data[p : p + self.arrays_size]
-        p += self.arrays_size
-        self.code = data[p : p + self.code_size]
-        p += self.code_size
-        self.link_sites = []
-        for offset in range(p, p + link_sites_size, format.link_site.size):
-            site = format.link_site.unpack_from(data, offset)
-            self.link_sites.append((site["codeOffset"], site["slot"]))
+        self.key = data[p : p + header["keySize"]]
+        p += header["keySize"]
+        self.metadata = data[p : p + header["metadataSize"]]
+        p += header["metadataSize"]
+        self.code = data[p : p + header["codeSize"]]
+        p += header["codeSize"]
+        self.link_sites = [
+            (site["codeOffset"], site["slot"])
+            for site in (
+                format.link_site.unpack_from(data, offset)
+                for offset in range(p, p + header["linkSitesSize"], format.link_site.size)
+            )
+        ]
+        assert p + header["linkSitesSize"] == len(data), path
+        assert hashlib.sha1(self.key).digest() == self.identity_hash, path
         self.source = path
-        if header["reserved"] or self.kind not in format.kind_names:
-            raise ValueError(f"{path}: unsupported artifact kind or flags")
-        if self.key_size < 4 or self.key_size % 4:
-            raise ValueError(f"{path}: malformed compilation key")
-        if struct.unpack_from("<I", self.key)[0] != self.kind:
-            raise ValueError(f"{path}: key kind differs from artifact kind")
-        if hashlib.sha1(self.key).digest() != self.identity_hash:
-            raise ValueError(f"{path}: compilation key digest mismatch")
-        if not any(self.build_identity):
-            raise ValueError(f"{path}: missing build identity")
-        try:
-            format.validate(self.kind, self.fields, self.arrays, self.key)
-        except ValueError as exc:
-            raise ValueError(f"{path}: {exc}") from exc
-        previous = -format.LINK_SITE_WIDTH
-        for offset, slot in sorted(self.link_sites):
-            if offset < previous + format.LINK_SITE_WIDTH or offset + format.LINK_SITE_WIDTH > self.code_size:
-                raise ValueError(f"{path}: invalid or overlapping link site")
-            if any(self.code[offset:offset + format.LINK_SITE_WIDTH]):
-                raise ValueError(f"{path}: nonzero link displacement")
-            previous = offset
 
 
 def encode_relocs(buf, sites, slot_table_hash, format):
@@ -148,11 +104,10 @@ def pack(blobs, build_identities, out_path, relocs_path, format):
         identity = (blob.kind, blob.identity_hash)
         previous = unique.get(identity)
         if previous and (
-            previous.key != blob.key or previous.fields != blob.fields
-            or previous.arrays != blob.arrays or previous.code != blob.code
+            previous.key != blob.key or previous.metadata != blob.metadata
+            or previous.code != blob.code
             or previous.link_sites != blob.link_sites
             or previous.probe_hash != blob.probe_hash
-            or previous.slot_table_hash != blob.slot_table_hash
         ):
             raise ValueError(f"{blob.source}: conflicting artifact identity")
         unique[identity] = blob
@@ -166,7 +121,12 @@ def pack(blobs, build_identities, out_path, relocs_path, format):
                 f"({b.slot_table_hash:#x} vs {slot_table_hash:#x})"
             )
 
-    buf, sites = build_image(blobs, build_identity, format)
+    context = blobs[0].context if blobs else bytes(format.context.size)
+    for b in blobs:
+        if b.context != context:
+            raise ValueError(f"{b.source}: recorded under different JIT options")
+
+    buf, sites = build_image(blobs, build_identity, context, format)
     Path(relocs_path).write_bytes(encode_relocs(buf, sites, slot_table_hash, format))
     Path(out_path).write_bytes(buf)
 
@@ -177,7 +137,7 @@ def pack(blobs, build_identities, out_path, relocs_path, format):
     )
 
 
-def build_image(blobs, build_identity, format):
+def build_image(blobs, build_identity, context, format):
     assert len(build_identity) == format.BUILD_IDENTITY_SIZE
     build_identity_offset = format.header.size
     directory_offset = align_up(build_identity_offset + format.BUILD_IDENTITY_SIZE, format.ALIGNMENT)
@@ -193,14 +153,16 @@ def build_image(blobs, build_identity, format):
             "probeHash": b.probe_hash,
             "identityHash": b.identity_hash,
             "dataOffset": cursor,
-            "keySize": b.key_size,
-            "fieldsSize": b.fields_size,
-            "arraysSize": b.arrays_size,
+            "keySize": len(b.key),
+            "metadataSize": len(b.metadata),
             "textOffset": text_cursor,
-            "textSize": b.code_size,
+            "textSize": len(b.code),
         }
-        cursor = align_up(cursor + b.key_size + b.fields_size + b.arrays_size, format.ALIGNMENT)
-        text_cursor += b.code_size
+        cursor = align_up(
+            cursor + align_up(len(b.key), format.ALIGNMENT) + len(b.metadata),
+            format.ALIGNMENT,
+        )
+        text_cursor += len(b.code)
         entries.append(e)
 
     data_end = cursor
@@ -213,8 +175,7 @@ def build_image(blobs, build_identity, format):
     format.header.pack_into(
         buf, 0,
         magic=format.IMAGE_MAGIC,
-        version=format.IMAGE_VERSION,
-        reserved=0,
+        version=format.VERSION,
         blobCount=len(blobs),
         buildIdentityOffset=build_identity_offset,
         buildIdentitySize=format.BUILD_IDENTITY_SIZE,
@@ -222,6 +183,7 @@ def build_image(blobs, build_identity, format):
         textOffset=text_offset,
         textSize=text_size,
         imageSize=image_size,
+        context=context,
     )
 
     buf[build_identity_offset : build_identity_offset + format.BUILD_IDENTITY_SIZE] = build_identity
@@ -233,10 +195,9 @@ def build_image(blobs, build_identity, format):
         )
         b = blobs[i]
         p = e["dataOffset"]
-        buf[p : p + b.key_size] = b.key
-        p += b.key_size
-        buf[p : p + e["fieldsSize"]] = b.fields
-        buf[p + e["fieldsSize"] : p + e["fieldsSize"] + e["arraysSize"]] = b.arrays
+        buf[p : p + len(b.key)] = b.key
+        p += align_up(len(b.key), format.ALIGNMENT)
+        buf[p : p + len(b.metadata)] = b.metadata
         t = text_offset + e["textOffset"]
         buf[t : t + e["textSize"]] = b.code
         sites.extend((t + offset, slot) for offset, slot in b.link_sites)

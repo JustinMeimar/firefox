@@ -28,6 +28,7 @@ class BaselineInterpreter;
 struct BaselineInterpreterMetadata;
 struct BaselineScriptMetadata;
 struct AOTICStubMetadata;
+struct BaselineFunctionKey;
 
 // [SMDOC] AOT Artifact Recorder
 // =============================
@@ -52,7 +53,7 @@ class AOTArtifactRecorder {
   // collected. Their offsets are relative to the artifact's own code.
   // Publication errors set failed(); allocation errors return false.
 
-  // Interpreter variants are named from their compilation context.
+  // The image holds a single interpreter.
   [[nodiscard]] bool recordInterpreter(JSContext* cx, JitCode* code,
                                        const BaselineInterpreterMetadata& md,
                                        mozilla::Span<const AOTLinkSite> sites);
@@ -60,7 +61,7 @@ class AOTArtifactRecorder {
   // Baseline function artifacts are named from a hash of the script state that
   // affects compilation.
   [[nodiscard]] bool recordBaselineFunction(
-      JSContext* cx, JitCode* code, mozilla::Span<const uint8_t> key,
+      JSContext* cx, JitCode* code, const BaselineFunctionKey& key,
       uint32_t probeHash, const BaselineScriptMetadata& md,
       mozilla::Span<const AOTLinkSite> sites);
 
@@ -78,12 +79,11 @@ class AOTArtifactRecorder {
                                                     uint32_t* skippedOut);
 
  private:
-  template <typename Metadata, typename Fields, size_t N>
-  [[nodiscard]] bool record(
-      JSContext* cx, JitCode* code, AOTBlobKind kind,
-      mozilla::Span<const uint8_t> key, uint32_t probeHash, const Metadata& md,
-      AOTEncodedMetadata<Fields, N> (*encode)(const Metadata&),
-      mozilla::Span<const AOTLinkSite> sites);
+  template <typename Key, typename Metadata>
+  [[nodiscard]] bool record(JSContext* cx, JitCode* code, AOTBlobKind kind,
+                            uint32_t probeHash, const Key& key,
+                            const Metadata& metadata,
+                            mozilla::Span<const AOTLinkSite> sites);
 
   std::string directory_;
   bool failed_ = false;

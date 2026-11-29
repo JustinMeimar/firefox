@@ -14,6 +14,7 @@
 #  include "mozilla/UniquePtrExtensions.h"
 
 #  include <algorithm>
+#  include <array>
 #  include <cerrno>
 #  include <cstdio>
 #  include <cstdlib>
@@ -24,7 +25,6 @@
 
 #  include "frontend/CompilationStencil.h"
 #  include "gc/Zone.h"
-#  include "jit/AOTCompilationKey.h"
 #  include "jit/AOTImageGenerated.h"
 #  include "jit/BaselineJIT.h"
 #  include "jit/CacheIR.h"
@@ -136,25 +136,35 @@ bool AOTArtifactRecorder::init(JSContext* cx, const char* dir) {
   return true;
 }
 
-template <typename Metadata, typename Fields, size_t N>
-bool AOTArtifactRecorder::record(
-    JSContext* cx, JitCode* code, AOTBlobKind kind,
-    mozilla::Span<const uint8_t> key, uint32_t probeHash, const Metadata& md,
-    AOTEncodedMetadata<Fields, N> (*encode)(const Metadata&),
-    mozilla::Span<const AOTLinkSite> sites) {
+template <typename Key, typename Metadata>
+bool AOTArtifactRecorder::record(JSContext* cx, JitCode* code, AOTBlobKind kind,
+                                 uint32_t probeHash, const Key& key,
+                                 const Metadata& metadata,
+                                 mozilla::Span<const AOTLinkSite> sites) {
   if (failed_) {
     return true;
   }
-  auto blob = encode(md);
-  size_t arraysSize = 0;
-  for (auto array : blob.arrays) {
-    arraysSize += array.size();
-  }
 
+  // The header comes first and the code and link sites last.
+  std::array<mozilla::Span<const uint8_t>, Key::PartCount +
+                                               Metadata::PartCount + 3>
+      parts;
+  size_t partCount = 1;
+  size_t keySize = 0;
+  size_t metadataSize = 0;
   mozilla::SHA1Sum::Hash identity;
   mozilla::SHA1Sum sha;
-  sha.update(key.data(), key.size());
+  key.forEachPart([&](mozilla::Span<const uint8_t> part) {
+    parts[partCount++] = part;
+    keySize += part.size();
+    sha.update(part.data(), part.size());
+  });
   sha.finish(identity);
+  metadata.forEachPart([&](mozilla::Span<const uint8_t> part) {
+    parts[partCount++] = part;
+    metadataSize += part.size();
+  });
+
   char idHex[2 * sizeof(identity) + 1];
   FixedBufferPrinter printer(idHex, sizeof(idHex));
   for (uint8_t byte : identity) {
@@ -176,35 +186,32 @@ bool AOTArtifactRecorder::record(
     fprintf(stderr, "%s: %s%s%s\n", error.message, path.get(),
             error.error ? ": " : "", error.error ? strerror(error.error) : "");
   };
-  if (key.size() > UINT32_MAX || arraysSize > UINT32_MAX ||
+  if (keySize > UINT32_MAX || metadataSize > UINT32_MAX ||
       sites.size() > UINT32_MAX / sizeof(AOTLinkSite)) {
     reportPublicationError({"AOT artifact exceeds format limits"});
     return true;
   }
 
-  AOTBlobFileHeader hdr = {};
-  hdr.magic = BlobFileMagic;
-  hdr.version = BlobFileVersion;
-  hdr.kind = uint32_t(kind);
-  hdr.probeHash = probeHash;
+  AOTBlobFileHeader hdr = {
+      .magic = image::BlobFileMagic,
+      .version = image::Version,
+      .kind = uint32_t(kind),
+      .probeHash = probeHash,
+      .keySize = uint32_t(keySize),
+      .metadataSize = uint32_t(metadataSize),
+      .codeSize = uint32_t(code->instructionsSize()),
+      .linkSitesSize = uint32_t(sites.size() * sizeof(AOTLinkSite)),
+      .slotTableHash = AOTImageLinkHash(),
+      .context = CurrentAOTContext(),
+  };
   memcpy(hdr.identityHash, identity, sizeof(hdr.identityHash));
-  hdr.fieldsSize = sizeof(Fields);
-  hdr.arraysSize = uint32_t(arraysSize);
-  hdr.codeSize = uint32_t(code->instructionsSize());
-  hdr.linkSitesSize = uint32_t(sites.size() * sizeof(AOTLinkSite));
-  hdr.slotTableHash = AOTImageLinkHash();
-  hdr.keySize = uint32_t(key.size());
   memcpy(hdr.buildIdentity, CurrentAOTBuildIdentity().data(),
          sizeof(hdr.buildIdentity));
 
-  mozilla::Span<const uint8_t> parts[N + 5] = {
-      mozilla::AsBytes(mozilla::Span(&hdr, 1)), key,
-      mozilla::AsBytes(mozilla::Span(&blob.fields, 1))};
-  for (size_t i = 0; i < N; i++) {
-    parts[3 + i] = blob.arrays[i];
-  }
-  parts[N + 3] = {code->raw(), code->instructionsSize()};
-  parts[N + 4] = mozilla::AsBytes(sites);
+  parts[0] = mozilla::AsBytes(mozilla::Span(&hdr, 1));
+  parts[partCount++] = {code->raw(), code->instructionsSize()};
+  parts[partCount++] = mozilla::AsBytes(sites);
+  MOZ_ASSERT(partCount == parts.size());
   auto result = PublishArtifact(path.get(), parts);
   if (result.isErr()) {
     reportPublicationError(result.unwrapErr());
@@ -215,23 +222,18 @@ bool AOTArtifactRecorder::record(
 bool AOTArtifactRecorder::recordInterpreter(
     JSContext* cx, JitCode* code, const BaselineInterpreterMetadata& md,
     mozilla::Span<const AOTLinkSite> sites) {
-  AOTCompilationKey key;
-  WriteAOTContext(key, AOTBlobKind::BaselineInterpreter, JitOptions,
-                  cx->runtime()->geckoProfiler().enabled());
-  if (!key.complete()) {
-    ReportOutOfMemory(cx);
-    return false;
-  }
-  return record(cx, code, AOTBlobKind::BaselineInterpreter, key.data(), 0, md,
-                EncodeBlob_BaselineInterpreter, sites);
+  return record(cx, code, AOTBlobKind::BaselineInterpreter, 0,
+                AOTEmptyRecord(), EncodeMetadata_BaselineInterpreter(md),
+                sites);
 }
 
 bool AOTArtifactRecorder::recordBaselineFunction(
-    JSContext* cx, JitCode* code, mozilla::Span<const uint8_t> key,
+    JSContext* cx, JitCode* code, const BaselineFunctionKey& key,
     uint32_t probeHash, const BaselineScriptMetadata& md,
     mozilla::Span<const AOTLinkSite> sites) {
-  return record(cx, code, AOTBlobKind::BaselineFunction, key, probeHash, md,
-                EncodeBlob_BaselineFunction, sites);
+  return record(cx, code, AOTBlobKind::BaselineFunction, probeHash,
+                EncodeKey_BaselineFunction(key),
+                EncodeMetadata_BaselineFunction(md), sites);
 }
 
 bool AOTArtifactRecorder::recordSelfHostedBaselineCorpus(JSContext* cx,
@@ -330,15 +332,9 @@ bool AOTArtifactRecorder::recordSelfHostedBaselineCorpus(JSContext* cx,
 bool AOTArtifactRecorder::recordICStub(JSContext* cx, JitCode* code,
                                        const AOTICStubMetadata& md,
                                        mozilla::Span<const AOTLinkSite> sites) {
-  AOTCompilationKey key;
-  WriteAOTContext(key, AOTBlobKind::InlineCacheStub, JitOptions,
-                  cx->runtime()->geckoProfiler().enabled());
-  WriteAOTICInputs(key, md);
-  if (!key.complete()) {
-    return false;
-  }
-  return record(cx, code, AOTBlobKind::InlineCacheStub, key.data(), 0, md,
-                EncodeBlob_InlineCacheStub, sites);
+  return record(cx, code, AOTBlobKind::InlineCacheStub, 0,
+                EncodeKey_InlineCacheStub(md),
+                EncodeMetadata_InlineCacheStub(md), sites);
 }
 
 }  // namespace js::jit

@@ -269,7 +269,6 @@ if CONFIG["ENABLE_JS_AOT"]:
 
     SOURCES += [
         "AOT.cpp",
-        "AOTCompilationKey.cpp",
         "AOTImage.cpp",
         "AOTInstaller.cpp",
         "AOTMacroAssembler.cpp",

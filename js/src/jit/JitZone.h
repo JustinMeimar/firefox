@@ -23,9 +23,6 @@
 #include "jit/ICStubSpace.h"
 #include "jit/Invalidation.h"
 #include "jit/JitScript.h"
-#ifdef ENABLE_JS_AOT
-#  include "jit/AOTCompilationKey.h"
-#endif
 #include "js/AllocPolicy.h"
 #include "js/GCHashTable.h"
 #include "js/HashTable.h"
@@ -72,9 +69,6 @@ enum class ICStubEngine : uint8_t {
 
 struct CacheIRStubKey : public DefaultHasher<CacheIRStubKey> {
   struct Lookup {
-#ifdef ENABLE_JS_AOT
-    uint32_t context = AOTICContext();
-#endif
     const uint8_t* code;
     uint32_t length;
     HashNumber hash;
@@ -88,24 +82,21 @@ struct CacheIRStubKey : public DefaultHasher<CacheIRStubKey> {
           hash(mozilla::AddToHash(mozilla::HashBytes(code, length),
                                   uint32_t(kind), uint32_t(engine))),
           kind(kind),
-          engine(engine) {
-#ifdef ENABLE_JS_AOT
-      hash = mozilla::AddToHash(hash, context);
-#endif
-    }
+          engine(engine) {}
   };
 
   static HashNumber hash(const Lookup& l) { return l.hash; }
   static bool match(const CacheIRStubKey& entry, const Lookup& l);
 
   UniquePtr<CacheIRStubInfo, JS::FreePolicy> stubInfo;
-#ifdef ENABLE_JS_AOT
-  uint32_t context = AOTICContext();
-#endif
 
   explicit CacheIRStubKey(CacheIRStubInfo* info) : stubInfo(info) {}
-  CacheIRStubKey(CacheIRStubKey&&) = default;
-  CacheIRStubKey& operator=(CacheIRStubKey&&) = default;
+  CacheIRStubKey(CacheIRStubKey&& other)
+      : stubInfo(std::move(other.stubInfo)) {}
+
+  void operator=(CacheIRStubKey&& other) {
+    stubInfo = std::move(other.stubInfo);
+  }
 };
 
 struct BaselineCacheIRStubCodeMapGCPolicy {

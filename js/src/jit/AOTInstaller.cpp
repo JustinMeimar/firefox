@@ -11,7 +11,6 @@
 #  include "mozilla/ScopeExit.h"
 
 #  include "jit/AOT.h"
-#  include "jit/AOTCompilationKey.h"
 #  include "jit/AOTImage.h"
 #  include "jit/AOTImageGenerated.h"
 #  include "jit/BaselineCodeGen.h"
@@ -27,13 +26,18 @@
 #  include "jit/JitScript.h"
 #  include "jit/JitSpewer.h"
 #  include "jit/JitZone.h"
+#  include "vm/BytecodeIterator.h"
+#  include "vm/BytecodeLocation.h"
 #  include "vm/CodeCoverage.h"
 #  include "vm/GeckoProfiler.h"
 #  include "vm/JSContext.h"
 #  include "vm/JSScript.h"
+#  include "vm/Scope.h"
 #  include "vm/SharedStencil.h"
 
 #  include "jit/JitScript-inl.h"
+#  include "vm/BytecodeIterator-inl.h"
+#  include "vm/BytecodeLocation-inl.h"
 #  include "vm/JSScript-inl.h"
 
 namespace js::jit {
@@ -42,14 +46,65 @@ uint32_t ComputeBaselineProbeHash(JSScript* script) {
   return uint32_t(script->sharedData()->hash());
 }
 
-template <typename Matches>
-static mozilla::Maybe<AOTBlobReader> FindAOTArtifact(AOTBlobKind kind,
-                                                     Matches matches) {
+bool InitBaselineFunctionKey(JSScript* script, uint32_t baseWarmUpThreshold,
+                             bool ionCompileable, BaselineFunctionKey* key) {
+  JSFunction* fun = script->function();
+  *key = BaselineFunctionKey{
+      .ionCompileable = ionCompileable,
+      .immutableFlags = uint32_t(script->immutableFlags().toRaw()),
+      .functionFlags = fun ? uint32_t(fun->flags().toRaw()) : 0,
+      .nargs = fun ? uint32_t(fun->nargs()) : 0,
+      .nfixed = uint32_t(script->nfixed()),
+      .nslots = uint32_t(script->nslots()),
+      .numICEntries = uint32_t(script->numICEntries()),
+      .scopeKind = uint32_t(script->outermostScope()->kind()),
+      .hasNonSyntacticScope = script->hasNonSyntacticScope(),
+      .isFunction = !!fun,
+      .needsArgsObj = script->needsArgsObj(),
+      .argsObjAliasesFormals = script->argsObjAliasesFormals(),
+      .immutableScriptData = script->immutableScriptData()->immutableData(),
+  };
+  for (const JS::GCCellPtr& thing : script->gcthings()) {
+    if (!key->gcThingKinds.append(uint8_t(thing.kind()))) {
+      return false;
+    }
+  }
+  if (!ionCompileable) {
+    return true;
+  }
+  auto appendDelta = [&](jsbytecode* pc) {
+    uint32_t threshold = OptimizationInfo::warmUpThresholdForPC(
+        script, pc, baseWarmUpThreshold);
+    return key->warmUpThresholdDeltas.append(
+        int32_t(threshold - baseWarmUpThreshold));
+  };
+  if (!appendDelta(script->code())) {
+    return false;
+  }
+  for (BytecodeLocation loc : AllBytecodesIterable(script)) {
+    if (loc.is(JSOp::LoopHead) && !appendDelta(loc.toRawBytecode())) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// An image recorded under other process wide options serves nothing.
+static const AOTImage* CompatibleAOTImage() {
   const AOTImage* image = AOTImage::embedded();
-  if (image) {
+  return image && image->context() == CurrentAOTContext() ? image : nullptr;
+}
+
+template <typename Key>
+static mozilla::Maybe<AOTBlobReader> FindAOTArtifact(AOTBlobKind kind,
+                                                     uint32_t probeHash,
+                                                     const Key& key) {
+  if (const AOTImage* image = CompatibleAOTImage()) {
     for (uint32_t i = 0; i < image->blobCount(); i++) {
       auto candidate = image->blobAt(i);
-      if (candidate.kind() == kind && matches(candidate)) {
+      if (candidate.kind() == kind &&
+          candidate.entry()->probeHash == probeHash &&
+          key.matches(candidate.key())) {
         return mozilla::Some(candidate);
       }
     }
@@ -64,18 +119,13 @@ bool InstallAOTBaselineInterpreter(JSContext* cx, BaselineInterpreter& interp) {
     return false;
   }
 
-  auto reader = FindAOTArtifact(
-      AOTBlobKind::BaselineInterpreter, [&](const AOTBlobReader& candidate) {
-        AOTCompilationKey key(candidate.key());
-        WriteAOTContext(key, candidate.kind(), JitOptions,
-                        cx->runtime()->geckoProfiler().enabled());
-        return key.complete();
-      });
+  auto reader = FindAOTArtifact(AOTBlobKind::BaselineInterpreter, 0,
+                                AOTEmptyRecord());
   if (!reader) {
     return false;
   }
   BaselineInterpreterMetadata md;
-  if (!DecodeBlob_BaselineInterpreter(*reader, &md)) {
+  if (!DecodeMetadata_BaselineInterpreter(reader->metadata(), &md)) {
     return false;
   }
 
@@ -127,22 +177,18 @@ bool TryInstallAOTBaselineScript(JSContext* cx, JS::HandleScript script) {
     return false;
   }
 
-  uint32_t probe = ComputeBaselineProbeHash(script);
   uint32_t warmUpThreshold =
       OptimizationInfo::baseWarmUpThresholdForScript(cx, script);
   bool ionCompileable = IsIonEnabled(cx) && CanIonCompileScript(cx, script);
-  auto reader = FindAOTArtifact(
-      AOTBlobKind::BaselineFunction, [&](const AOTBlobReader& candidate) {
-        if (candidate.entry()->probeHash != probe) {
-          return false;
-        }
-        AOTCompilationKey key(candidate.key());
-        WriteAOTContext(key, candidate.kind(), JitOptions,
-                        cx->runtime()->geckoProfiler().enabled());
-        WriteAOTBaselineInputs(key, script, warmUpThreshold, ionCompileable,
-                               false);
-        return key.complete();
-      });
+  BaselineFunctionKey key;
+  if (!InitBaselineFunctionKey(script, warmUpThreshold, ionCompileable, &key)) {
+    ReportOutOfMemory(cx);
+    return false;
+  }
+  auto reader =
+      FindAOTArtifact(AOTBlobKind::BaselineFunction,
+                      ComputeBaselineProbeHash(script),
+                      EncodeKey_BaselineFunction(key));
   if (!reader) {
     return false;
   }
@@ -161,7 +207,7 @@ bool TryInstallAOTBaselineScript(JSContext* cx, JS::HandleScript script) {
   }
 
   BaselineScriptMetadata md;
-  if (!DecodeBlob_BaselineFunction(*reader, &md)) {
+  if (!DecodeMetadata_BaselineFunction(reader->metadata(), &md)) {
     JitSpew(JitSpew_BaselineAOT,
             "AOT baseline function decode failed for %s:%u",
             script->filename() ? script->filename() : "<null>",
@@ -260,7 +306,7 @@ bool TryLoadAOTICStubs(JSContext* cx, JitZone* jitZone) {
     return false;
   }
 
-  const AOTImage* image = AOTImage::embedded();
+  const AOTImage* image = CompatibleAOTImage();
   if (!image) {
     return false;
   }
@@ -275,7 +321,8 @@ bool TryLoadAOTICStubs(JSContext* cx, JitZone* jitZone) {
     attempted++;
 
     AOTICStubMetadata md;
-    if (!DecodeBlob_InlineCacheStub(reader, &md)) {
+    if (!DecodeKey_InlineCacheStub(reader.key(), &md) ||
+        !DecodeMetadata_InlineCacheStub(reader.metadata(), &md)) {
       if (cx->isExceptionPending()) {
         return false;
       }
@@ -283,15 +330,8 @@ bool TryLoadAOTICStubs(JSContext* cx, JitZone* jitZone) {
       continue;
     }
 
-    AOTCompilationKey keyInputs(reader.key());
-    WriteAOTContext(keyInputs, reader.kind(), JitOptions, false);
-    WriteAOTICInputs(keyInputs, md);
-    if (!keyInputs.complete()) {
-      continue;
-    }
-
     CacheIRStubInfo* stubInfo = CacheIRStubInfo::NewFromSerialized(
-        CacheKind(md.cacheKind), ICStubEngine::Baseline, md.makesGCCalls != 0,
+        CacheKind(md.cacheKind), ICStubEngine::Baseline, md.makesGCCalls,
         md.stubDataOffset, md.cacheIRCode.data(), md.cacheIRCode.size(),
         md.fieldTypes.data(), md.fieldTypes.size());
     if (!stubInfo) {

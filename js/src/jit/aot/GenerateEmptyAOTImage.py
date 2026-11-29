@@ -13,7 +13,7 @@ from PackAOTImage import build_image, encode_relocs
 
 
 def empty_image(format):
-    buf, _ = build_image([], bytes(format.BUILD_IDENTITY_SIZE), format)
+    buf, _ = build_image([], bytes(format.BUILD_IDENTITY_SIZE), bytes(format.context.size), format)
     return buf
 
 

@@ -22,6 +22,7 @@ class JSScript;
 namespace js::jit {
 
 class BaselineInterpreter;
+struct BaselineFunctionKey;
 class JitZone;
 
 // [SMDOC] AOT Installer
@@ -36,6 +37,11 @@ class JitZone;
                                                JS::HandleScript script);
 
 [[nodiscard]] bool TryLoadAOTICStubs(JSContext* cx, JitZone* jitZone);
+
+[[nodiscard]] bool InitBaselineFunctionKey(JSScript* script,
+                                           uint32_t baseWarmUpThreshold,
+                                           bool ionCompileable,
+                                           BaselineFunctionKey* key);
 
 // Fast prefilter for baseline function lookups. Colliding scripts are
 // disambiguated by exact compilation inputs on the load path.
