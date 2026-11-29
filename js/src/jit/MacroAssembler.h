@@ -5201,6 +5201,7 @@ class MacroAssembler : public MacroAssemblerSpecific {
   void loadCurrentZone(Register dest);
   void loadZoneAddress(size_t offset, Register dest);
   void loadZoneField(size_t offset, Register dest);
+  void loadJitZone(Register dest);
   gc::Heap initialHeapForAllocation(JS::TraceKind kind);
   void branchIfNurseryAllocDisabled(JS::TraceKind kind, Register scratch,
                                     Label* fail);

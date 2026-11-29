@@ -2807,6 +2807,14 @@ void MacroAssembler::loadZoneField(size_t offset, Register dest) {
   }
 }
 
+void MacroAssembler::loadJitZone(Register dest) {
+  if (maybeRealm_) {
+    movePtr(ImmPtr(realm()->zone()->jitZone()), dest);
+  } else {
+    loadZoneField(Zone::offsetOfJitZone(), dest);
+  }
+}
+
 void MacroAssembler::branchIfProfilingDisabled(Label* label) {
   if (maybeRealm_) {
     if (!runtime()->geckoProfiler().enabled()) {
