@@ -13,6 +13,9 @@ from pathlib import Path
 
 from AOTImageFormat import AOTImageFormat, align_up
 
+# Beside the build's generated image files, which copy from here when present.
+PACKED_DIR = "packed"
+
 
 # A corpus or build the user can fix. Anything the recorder of the same build
 # guarantees is asserted instead.

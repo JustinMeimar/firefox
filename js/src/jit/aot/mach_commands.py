@@ -16,7 +16,7 @@ from AOTImageFormat import AOTImageFormat
 from mach.decorators import Command, CommandArgument, SubCommand
 from mach.registrar import Registrar
 from mozbuild.base import BuildEnvironmentNotFoundException
-from PackAOTImage import AmberMonkeyError, iter_corpus, pack
+from PackAOTImage import PACKED_DIR, AmberMonkeyError, iter_corpus, pack
 
 COMMAND = "ambermonkey"
 
@@ -42,8 +42,8 @@ def _paths(command_context):
         "objdir": objdir,
         "format": image_dir / "AOTImageFormat.inc",
         "identities": image_dir / "build-identities",
-        "image": image_dir / "AOTImage.inc",
-        "relocs": image_dir / "AOTImageRelocs.inc",
+        "image": image_dir / PACKED_DIR / "AOTImage.inc",
+        "relocs": image_dir / PACKED_DIR / "AOTImageRelocs.inc",
         "shell": _executable_path(objdir, "js"),
         "firefox": _executable_path(objdir, "firefox"),
     }
@@ -327,21 +327,19 @@ def ambermonkey(command_context):
 @SubCommand(
     "ambermonkey",
     "clean",
-    description="Remove the generated AOT image; the next build embeds an empty image.",
+    description="Remove the packed AOT image; the next build embeds an empty image.",
 )
 @_reporting_errors
 def ambermonkey_clean(command_context):
     paths = _paths(command_context)
     _validate_configuration(command_context, paths)
-    for name in ("image", "relocs"):
-        output = paths[name]
-        output.unlink(missing_ok=True)
-        (output.parent / ".deps" / f"{output.name}.stub").unlink(missing_ok=True)
+    paths["image"].unlink(missing_ok=True)
+    paths["relocs"].unlink(missing_ok=True)
     command_context.log(
         logging.INFO,
         COMMAND,
         {},
-        f"Removed generated AOT image from {paths['image'].parent}.\n"
+        f"Removed packed AOT image from {paths['image'].parent}.\n"
         "Rebuild before recording a fresh corpus. Recorded corpora are preserved.",
     )
     return 0
@@ -414,7 +412,7 @@ def ambermonkey_pack(command_context, corpus):
 @CommandArgument(
     "--image",
     default=None,
-    help="Image to inspect (default: the selected objdir's AOTImage.inc).",
+    help="Image to inspect (default: the selected objdir's packed image).",
 )
 @CommandArgument(
     "--limit",

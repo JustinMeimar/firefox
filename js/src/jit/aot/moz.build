@@ -14,20 +14,20 @@ GeneratedFile(
     inputs=["../AOTImageSchema.yaml"],
 )
 
-# The shim needs the image and its relocation list sitting next to it at
-# compile time. Using a .inc suffix (rather than .bin) puts these
-# GeneratedFiles in mozbuild's pre-compile tier, so they exist before the shim
-# is compiled.
+# The shim embeds the image and its relocation list from beside it, copied
+# from the packed directory when mach ambermonkey pack has filled it. Using a
+# .inc suffix (rather than .bin) puts these GeneratedFiles in mozbuild's
+# pre-compile tier, so they exist before the shim is compiled.
 GeneratedFile(
     "AOTImage.inc",
-    script="GenerateEmptyAOTImage.py",
+    script="SelectAOTImage.py",
     entry_point="main",
     inputs=["!AOTImageFormat.inc"],
 )
 
 GeneratedFile(
     "AOTImageRelocs.inc",
-    script="GenerateEmptyAOTImage.py",
+    script="SelectAOTImage.py",
     entry_point="main_relocs",
     inputs=["!AOTImageFormat.inc"],
 )
