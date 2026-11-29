@@ -550,7 +550,7 @@ def ambermonkey_test(command_context):
         jit_test = (
             Path(command_context.topsrcdir) / "js" / "src" / "jit-test" / "jit_test.py"
         )
-        with tempfile.TemporaryDirectory(prefix="ambermonkey-corpus-", dir="/tmp") as corpus:
+        with tempfile.TemporaryDirectory(prefix="ambermonkey-corpus-") as corpus:
             _run_test_stage(
                 command_context,
                 "recording builtins",
