@@ -16,9 +16,6 @@
 #include "jit/CacheIRWriter.h"
 #include "jit/InlineScriptTree.h"
 #include "jit/Ion.h"  // TooManyFormalArguments
-#ifdef ENABLE_JS_AOT
-#  include "jit/JitRuntime.h"
-#endif
 #include "jit/StubFolding.h"
 
 #include "vm/BytecodeLocation-inl.h"
@@ -29,13 +26,6 @@ namespace js {
 namespace jit {
 
 bool DoTrialInlining(JSContext* cx, BaselineFrame* frame) {
-#ifdef ENABLE_JS_AOT
-  // Without Ion nothing consumes the inlining result.
-  if (!cx->runtime()->jitRuntime()->aotPolicy().allowsCompilation()) {
-    return true;
-  }
-#endif
-
   RootedScript script(cx, frame->script());
   ICScript* icScript = frame->icScript();
   bool isRecursive = icScript->depth() > 0;
