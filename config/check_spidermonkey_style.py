@@ -72,7 +72,7 @@ included_inclnames_to_ignore = set([
     "jit/ABIFunctionTypeGenerated.h",  # generated in $OBJDIR"
     "jit/AOTImageFormatGenerated.h",  # generated in $OBJDIR
     "jit/AOTImageGenerated.h",  # generated in $OBJDIR
-    "jit/aot/AOTImageRelocs.inc",  # generated in $OBJDIR
+    "jit/aot/AOTImageDigest.inc",  # generated in $OBJDIR
     "jit/AtomicOperationsGenerated.h",  # generated in $OBJDIR
     "jit/CacheIROpsGenerated.h",  # generated in $OBJDIR
     "jit/CacheIRAOTGenerated.h",  # generated in $OBJDIR
@@ -137,7 +137,7 @@ oddly_ordered_inclnames = set([
     "gc/StatsPhasesGenerated.h",  # Included in the body of gc/Statistics.h
     "gc/StatsPhasesGenerated.inc",  # Included in the body of gc/Statistics.cpp
     # Included in the body of jit/aot/AOTImageIncbin.cpp
-    "jit/aot/AOTImageRelocs.inc",
+    "jit/aot/AOTImageDigest.inc",
     "psapi.h",  # Must be included after "util/WindowsWrapper.h" on Windows
     "machine/endian.h",  # Must be included after <sys/types.h> on BSD
     "process.h",  # Windows-specific

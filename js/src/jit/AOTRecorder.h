@@ -49,21 +49,19 @@ class AOTArtifactRecorder {
   const std::string& directory() const { return directory_; }
   bool failed() const { return failed_; }
 
-  // Link site offsets are relative to the artifact's code. Failing to publish
-  // a file is sticky rather than an error; only OOM returns false.
+  // Failing to publish a file is sticky rather than an error; only OOM returns
+  // false.
 
   [[nodiscard]] bool recordInterpreter(JSContext* cx, JitCode* code,
-                                       const BaselineInterpreterMetadata& md,
-                                       mozilla::Span<const AOTLinkSite> sites);
+                                       const BaselineInterpreterMetadata& md);
 
-  [[nodiscard]] bool recordBaselineFunction(
-      JSContext* cx, JitCode* code, const BaselineFunctionKey& key,
-      uint32_t probeHash, const BaselineScriptMetadata& md,
-      mozilla::Span<const AOTLinkSite> sites);
+  [[nodiscard]] bool recordBaselineFunction(JSContext* cx, JitCode* code,
+                                            const BaselineFunctionKey& key,
+                                            uint32_t probeHash,
+                                            const BaselineScriptMetadata& md);
 
   [[nodiscard]] bool recordICStub(JSContext* cx, JitCode* code,
-                                  const AOTICStubMetadata& md,
-                                  mozilla::Span<const AOTLinkSite> sites);
+                                  const AOTICStubMetadata& md);
 
   // Delazifies and baseline compiles every self hosted function.
   [[nodiscard]] bool recordSelfHostedBaselineCorpus(JSContext* cx);
@@ -72,8 +70,7 @@ class AOTArtifactRecorder {
   template <typename Key, typename Metadata>
   [[nodiscard]] bool record(JSContext* cx, JitCode* code, AOTBlobKind kind,
                             uint32_t probeHash, const Key& key,
-                            const Metadata& metadata,
-                            mozilla::Span<const AOTLinkSite> sites);
+                            const Metadata& metadata);
 
   std::string directory_;
   bool failed_ = false;

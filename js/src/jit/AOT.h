@@ -9,11 +9,9 @@
 
 #ifdef ENABLE_JS_AOT
 #  include "mozilla/Assertions.h"
-#  include "mozilla/HashFunctions.h"
 #  include "mozilla/Maybe.h"
 
 #  include <cstdint>
-#  include <iterator>
 #  include <type_traits>
 
 #  include "jstypes.h"
@@ -45,28 +43,18 @@ extern const double MathRandomScaleInv;
 // count is not known at compile time.
 static constexpr uint32_t AOTMaxVMWrappers = 512;
 
-// Only the shape of the ABI function list matters here, so the entries are
-// never named or evaluated; that keeps the declarations behind them out of
-// this header. The array size fixes the ABIFn slot range and is the same
-// count the image shim's link table binds against.
-inline constexpr bool kAOTABIFnLinkable[] = {
-#  define AOT_ABIFN(fp) true,
-#  define AOT_ABIFN_NOLINK(fp) false,
-#  define AOT_ABIFN_TYPED(fp, ...) true,
+inline constexpr uint32_t kAOTABIFnCount = 0
+#  define AOT_ABIFN(fp) +1
+#  define AOT_ABIFN_TYPED(fp, ...) +1
 #  include "jit/AOTABIFns.tbl"
 #  undef AOT_ABIFN_TYPED
-#  undef AOT_ABIFN_NOLINK
 #  undef AOT_ABIFN
-};
-
-inline constexpr uint32_t kAOTABIFnCount = std::size(kAOTABIFnLinkable);
+    ;
 
 enum class AOTSlot : uint32_t {
 #  define AOT_SLOT(name, ...) name,
 #  define AOT_ATOM_SLOT AOT_SLOT
-#  define AOT_LINK_SLOT AOT_SLOT
 #  include "jit/AOTSlots.tbl"
-#  undef AOT_LINK_SLOT
 #  undef AOT_ATOM_SLOT
 #  undef AOT_SLOT
   NamedSlot_End,
@@ -89,67 +77,6 @@ inline AOTSlot AOTSlotForVMWrapper(uint32_t id) {
 constexpr AOTSlot AOTSlotForABIFn(uint32_t idx) {
   MOZ_ASSERT(idx < kAOTABIFnCount);
   return AOTSlot(uint32_t(AOTSlot::ABIFn_Begin) + idx);
-}
-
-constexpr bool IsNamedAOTLinkSlot(AOTSlot slot) {
-  switch (slot) {
-#  define AOT_SLOT(name, ...)
-#  define AOT_ATOM_SLOT(name, ...)
-#  define AOT_LINK_SLOT(name, ...) case AOTSlot::name:
-#  include "jit/AOTSlots.tbl"
-#  undef AOT_LINK_SLOT
-#  undef AOT_ATOM_SLOT
-#  undef AOT_SLOT
-    return true;
-    default:
-      return false;
-  }
-}
-
-// True when the slot's value is fixed at link time, so generated code can
-// reference it with a relocation the static linker resolves rather than an
-// indirection table load.
-bool IsAOTLinkSlot(AOTSlot slot);
-
-constexpr mozilla::HashNumber AOTHashName(const char* name) {
-  mozilla::HashNumber hash = 0;
-  for (; *name; name++) {
-    hash = mozilla::AddToHash(hash, *name);
-  }
-  return hash;
-}
-
-// Identifies the slot numbering this build compiles against. Link sites name
-// slots by index, so an image recorded against a different numbering would
-// bind to the wrong symbol. Hashing the effective slot list rather than the
-// table source also covers conditionally compiled entries, which shift every
-// following index. The region boundaries go in too, because moving a region
-// renumbers everything after it without changing any name.
-constexpr mozilla::HashNumber AOTSlotTableHash() {
-  const char* const names[] = {
-#  define AOT_SLOT(name, ...) #name,
-#  define AOT_ATOM_SLOT(name, ...) "@value-root:" #name,
-#  define AOT_LINK_SLOT(name, ...) "&" #name,
-#  include "jit/AOTSlots.tbl"
-#  undef AOT_LINK_SLOT
-#  undef AOT_ATOM_SLOT
-#  undef AOT_SLOT
-  };
-  mozilla::HashNumber h = 0;
-  for (const char* n : names) {
-    h = mozilla::AddToHash(h, AOTHashName(n));
-  }
-  const uint32_t layout[] = {uint32_t(AOTSlot::NamedSlot_Begin),
-                             uint32_t(AOTSlot::NamedSlot_End),
-                             uint32_t(AOTSlot::VMWrapper_Begin),
-                             uint32_t(AOTSlot::VMWrapper_End),
-                             uint32_t(AOTSlot::ABIFn_Begin),
-                             uint32_t(AOTSlot::ABIFn_End),
-                             uint32_t(AOTSlot::Count)};
-  for (uint32_t v : layout) {
-    h = mozilla::AddToHash(h, v);
-  }
-  return h;
 }
 
 const char* AOTSlotName(AOTSlot slot);
@@ -201,11 +128,9 @@ class AOTIndirectionTable {
   uintptr_t slots_[uint32_t(AOTSlot::Count)] = {};
   struct AtomRoots {
 #  define AOT_SLOT(name, ...)
-#  define AOT_LINK_SLOT(name, ...)
 #  define AOT_ATOM_SLOT(name, ...) HeapPtr<Value> name;
 #  include "jit/AOTSlots.tbl"
 #  undef AOT_ATOM_SLOT
-#  undef AOT_LINK_SLOT
 #  undef AOT_SLOT
   } atoms_;
 };

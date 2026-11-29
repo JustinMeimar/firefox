@@ -96,7 +96,6 @@
 
 #ifdef ENABLE_JS_AOT
 #  include "jit/ABIFunctionList-inl.h"
-#  include "jit/AOTABIFns-inl.h"
 #endif
 #include "gc/GC-inl.h"
 #include "gc/StableCellHasher-inl.h"
@@ -158,11 +157,9 @@ bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
   };
 
 #  define AOT_ABIFN(fp) setABI(fp);
-#  define AOT_ABIFN_NOLINK(fp) setABI(fp);
 #  define AOT_ABIFN_TYPED(fp, ...) setABI(static_cast<__VA_ARGS__>(fp));
 #  include "jit/AOTABIFns.tbl"
 #  undef AOT_ABIFN_TYPED
-#  undef AOT_ABIFN_NOLINK
 #  undef AOT_ABIFN
 
   MOZ_RELEASE_ASSERT(abiIdx == kAOTABIFnCount);
@@ -170,9 +167,7 @@ bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
 #  define AOT_SLOT(name, expr) \
     aotIndirectionTable_.setPointer(AOTSlot::name, expr);
 #  define AOT_ATOM_SLOT(name, ...)
-#  define AOT_LINK_SLOT AOT_SLOT
 #  include "jit/AOTSlots.tbl"
-#  undef AOT_LINK_SLOT
 #  undef AOT_ATOM_SLOT
 #  undef AOT_SLOT
 

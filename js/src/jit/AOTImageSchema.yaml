@@ -32,7 +32,6 @@ format:
   alignment: 16
   text_alignment: 4096
   code_alignment: 16
-  link_site_width: 4
 
 records:
   AOTContext:
@@ -63,7 +62,6 @@ records:
     - u32: dataOffset
     - u32: keySize
     - u32: metadataSize
-    - u32: linkSiteCount
   AOTBlobFileHeader:
     - u32: magic
     - u32: version
@@ -73,13 +71,8 @@ records:
     - u32: keySize
     - u32: metadataSize
     - u32: codeSize
-    - u32: linkSitesSize
-    - u32: slotTableHash
     - bytes32: buildIdentity
     - AOTContext: context
-  AOTLinkSite:
-    - u32: codeOffset
-    - u32: slot
 
 array_types:
   uint8_t: {size: 1, alignment: 1}

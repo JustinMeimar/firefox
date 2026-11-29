@@ -20,12 +20,6 @@
 #include "vm/Runtime.h"
 #include "vm/StringType.h"
 
-#if defined(JS_CODEGEN_X64)
-#  include "jit/x64/Assembler-x64.h"
-#endif
-
-#include "jit/AOTABIFns-inl.h"
-
 namespace js::jit {
 
 #ifdef ENABLE_JS_AOT
@@ -79,29 +73,13 @@ const char* AOTSlotName(AOTSlot slot) {
   case AOTSlot::name:       \
     return #name;
 #define AOT_ATOM_SLOT AOT_SLOT
-#define AOT_LINK_SLOT AOT_SLOT
 #include "jit/AOTSlots.tbl"
-#undef AOT_LINK_SLOT
 #undef AOT_ATOM_SLOT
 #undef AOT_SLOT
     default:
       break;
   }
   MOZ_CRASH("Unexpected AOT slot");
-}
-
-bool IsAOTLinkSlot(AOTSlot slot) {
-  if (IsNamedAOTLinkSlot(slot)) {
-    return true;
-  }
-#ifdef JS_CODEGEN_X64
-  uint32_t s = uint32_t(slot);
-  if (s >= uint32_t(AOTSlot::ABIFn_Begin) && s < uint32_t(AOTSlot::ABIFn_End)) {
-    uint32_t idx = s - uint32_t(AOTSlot::ABIFn_Begin);
-    return idx < kAOTABIFnCount && kAOTABIFnLinkable[idx];
-  }
-#endif
-  return false;
 }
 
 mozilla::Maybe<AOTSlot> AOTIndirectionTable::findSlot(uintptr_t value) const {
@@ -119,24 +97,20 @@ mozilla::Maybe<AOTSlot> AOTIndirectionTable::findSlot(uintptr_t value) const {
 
 void AOTIndirectionTable::initAtoms(JSContext* cx) {
 #define AOT_SLOT(name, ...)
-#define AOT_LINK_SLOT(name, ...)
 #define AOT_ATOM_SLOT(name, expr)  \
   atoms_.name = StringValue(expr); \
   set(AOTSlot::name, uintptr_t(atoms_.name.unbarrieredAddress()));
 #include "jit/AOTSlots.tbl"
 #undef AOT_ATOM_SLOT
-#undef AOT_LINK_SLOT
 #undef AOT_SLOT
 }
 
 void AOTIndirectionTable::trace(JSTracer* trc) {
 #define AOT_SLOT(name, ...)
-#define AOT_LINK_SLOT(name, ...)
 #define AOT_ATOM_SLOT(name, ...) \
   TraceRoot(trc, atoms_.name.unbarrieredAddress(), "aot-" #name);
 #include "jit/AOTSlots.tbl"
 #undef AOT_ATOM_SLOT
-#undef AOT_LINK_SLOT
 #undef AOT_SLOT
 }
 
@@ -146,7 +120,6 @@ mozilla::Maybe<AOTSlot> AOTIndirectionTable::findAtomSlot(
     return mozilla::Nothing();
   }
 #define AOT_SLOT(name, ...)
-#define AOT_LINK_SLOT(name, ...)
 #define AOT_ATOM_SLOT(name, ...)                          \
   if (atoms_.name.get().isString() &&                     \
       uintptr_t(atoms_.name.get().toString()) == value) { \
@@ -154,7 +127,6 @@ mozilla::Maybe<AOTSlot> AOTIndirectionTable::findAtomSlot(
   }
 #include "jit/AOTSlots.tbl"
 #undef AOT_ATOM_SLOT
-#undef AOT_LINK_SLOT
 #undef AOT_SLOT
   return mozilla::Nothing();
 }

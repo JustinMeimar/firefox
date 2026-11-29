@@ -40,7 +40,7 @@ namespace js::jit {
 //   +---------------------------------------------------+
 //   | AOTDirectoryEntry[header.blobCount]               |
 //   +---------------------------------------------------+
-//   | Per-blob { key, metadata, link sites } sections   |
+//   | Per-blob { key, metadata } sections               |
 //   +---------------------------------------------------+
 //   | [padding to page alignment]                       |
 //   +---------------------------------------------------+
@@ -54,8 +54,8 @@ namespace js::jit {
 // The loader validates the header and build identity before exposing artifacts.
 // The builder emits a finalized image from recorded artifacts.
 
-// Views one artifact's key, metadata, link sites and code. Each section after
-// the key starts at the next aligned offset.
+// Views one artifact's key, metadata and code. The metadata starts at the
+// next aligned offset after the key.
 class AOTBlobReader {
   friend class AOTImage;
 
@@ -72,23 +72,13 @@ class AOTBlobReader {
   mozilla::Span<const uint8_t> metadata() const {
     return {data_ + MetadataOffset(*entry_), entry_->metadataSize};
   }
-  mozilla::Span<const AOTLinkSite> linkSites() const {
-    auto* sites =
-        reinterpret_cast<const AOTLinkSite*>(data_ + LinkSitesOffset(*entry_));
-    return {sites, entry_->linkSiteCount};
-  }
   mozilla::Span<const uint8_t> code() const { return code_; }
 
   static uint64_t MetadataOffset(const AOTDirectoryEntry& entry) {
     return AlignBytes(uint64_t(entry.keySize), image::Alignment);
   }
-  static uint64_t LinkSitesOffset(const AOTDirectoryEntry& entry) {
-    return MetadataOffset(entry) +
-           AlignBytes(uint64_t(entry.metadataSize), image::Alignment);
-  }
   static uint64_t DataSize(const AOTDirectoryEntry& entry) {
-    return LinkSitesOffset(entry) +
-           uint64_t(entry.linkSiteCount) * sizeof(AOTLinkSite);
+    return MetadataOffset(entry) + entry.metadataSize;
   }
 
  private:

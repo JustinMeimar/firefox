@@ -431,9 +431,8 @@ static bool CaptureAOTBaselineScript(JSContext* cx,
       return false;
     }
     BaselineScriptMetadata dumpMd = dumpCompiler.extractAOTMetadata();
-    if (!rec->recordBaselineFunction(cx, dumpCode, key,
-                                     ComputeBaselineProbeHash(script), dumpMd,
-                                     dumpMasm.aotLinkSites())) {
+    if (!rec->recordBaselineFunction(
+            cx, dumpCode, key, ComputeBaselineProbeHash(script), dumpMd)) {
       return false;
     }
   }
@@ -1605,8 +1604,7 @@ bool JitRuntime::captureAOTBaselineInterpreter(JSContext* cx) {
   if (AOTArtifactRecorder* recorder =
           cx->runtime()->jitRuntime()->aotRecorder()) {
     if (!recorder->recordInterpreter(cx, capturedInterpreter.code(),
-                                     capturedInterpreter.metadata(),
-                                     masm.aotLinkSites())) {
+                                     capturedInterpreter.metadata())) {
       return false;
     }
   }

@@ -44,7 +44,6 @@
 #  include "vm/JSScript.h"
 #  include "vm/Runtime.h"
 
-#  include "jit/AOTABIFns-inl.h"
 #  include "jit/JitScript-inl.h"
 #  include "vm/JSObject-inl.h"
 #  include "vm/JSScript-inl.h"
@@ -138,15 +137,14 @@ bool AOTArtifactRecorder::init(JSContext* cx, const char* dir) {
 template <typename Key, typename Metadata>
 bool AOTArtifactRecorder::record(JSContext* cx, JitCode* code, AOTBlobKind kind,
                                  uint32_t probeHash, const Key& key,
-                                 const Metadata& metadata,
-                                 mozilla::Span<const AOTLinkSite> sites) {
+                                 const Metadata& metadata) {
   if (failed_) {
     return true;
   }
 
-  // The header comes first and the code and link sites last.
-  std::array<mozilla::Span<const uint8_t>, Key::PartCount +
-                                               Metadata::PartCount + 3>
+  // The header comes first and the code last.
+  std::array<mozilla::Span<const uint8_t>,
+             Key::PartCount + Metadata::PartCount + 2>
       parts;
   size_t partCount = 1;
   size_t keySize = 0;
@@ -185,8 +183,7 @@ bool AOTArtifactRecorder::record(JSContext* cx, JitCode* code, AOTBlobKind kind,
     fprintf(stderr, "%s: %s%s%s\n", error.message, path.get(),
             error.error ? ": " : "", error.error ? strerror(error.error) : "");
   };
-  if (keySize > UINT32_MAX || metadataSize > UINT32_MAX ||
-      sites.size() > UINT32_MAX / sizeof(AOTLinkSite)) {
+  if (keySize > UINT32_MAX || metadataSize > UINT32_MAX) {
     reportPublicationError({"AOT artifact exceeds format limits"});
     return true;
   }
@@ -199,8 +196,6 @@ bool AOTArtifactRecorder::record(JSContext* cx, JitCode* code, AOTBlobKind kind,
       .keySize = uint32_t(keySize),
       .metadataSize = uint32_t(metadataSize),
       .codeSize = uint32_t(code->instructionsSize()),
-      .linkSitesSize = uint32_t(sites.size() * sizeof(AOTLinkSite)),
-      .slotTableHash = AOTImageLinkHash(),
       .context = CurrentAOTContext(),
   };
   memcpy(hdr.identityHash, identity, sizeof(hdr.identityHash));
@@ -209,7 +204,6 @@ bool AOTArtifactRecorder::record(JSContext* cx, JitCode* code, AOTBlobKind kind,
 
   parts[0] = mozilla::AsBytes(mozilla::Span(&hdr, 1));
   parts[partCount++] = {code->raw(), code->instructionsSize()};
-  parts[partCount++] = mozilla::AsBytes(sites);
   MOZ_ASSERT(partCount == parts.size());
   auto result = PublishArtifact(path.get(), parts);
   if (result.isErr()) {
@@ -219,20 +213,17 @@ bool AOTArtifactRecorder::record(JSContext* cx, JitCode* code, AOTBlobKind kind,
 }
 
 bool AOTArtifactRecorder::recordInterpreter(
-    JSContext* cx, JitCode* code, const BaselineInterpreterMetadata& md,
-    mozilla::Span<const AOTLinkSite> sites) {
+    JSContext* cx, JitCode* code, const BaselineInterpreterMetadata& md) {
   return record(cx, code, AOTBlobKind::BaselineInterpreter, 0,
-                AOTEmptyRecord(), EncodeMetadata_BaselineInterpreter(md),
-                sites);
+                AOTEmptyRecord(), EncodeMetadata_BaselineInterpreter(md));
 }
 
 bool AOTArtifactRecorder::recordBaselineFunction(
     JSContext* cx, JitCode* code, const BaselineFunctionKey& key,
-    uint32_t probeHash, const BaselineScriptMetadata& md,
-    mozilla::Span<const AOTLinkSite> sites) {
+    uint32_t probeHash, const BaselineScriptMetadata& md) {
   return record(cx, code, AOTBlobKind::BaselineFunction, probeHash,
                 EncodeKey_BaselineFunction(key),
-                EncodeMetadata_BaselineFunction(md), sites);
+                EncodeMetadata_BaselineFunction(md));
 }
 
 bool AOTArtifactRecorder::recordSelfHostedBaselineCorpus(JSContext* cx) {
@@ -326,11 +317,10 @@ bool AOTArtifactRecorder::recordSelfHostedBaselineCorpus(JSContext* cx) {
 }
 
 bool AOTArtifactRecorder::recordICStub(JSContext* cx, JitCode* code,
-                                       const AOTICStubMetadata& md,
-                                       mozilla::Span<const AOTLinkSite> sites) {
+                                       const AOTICStubMetadata& md) {
   return record(cx, code, AOTBlobKind::InlineCacheStub, 0,
                 EncodeKey_InlineCacheStub(md),
-                EncodeMetadata_InlineCacheStub(md), sites);
+                EncodeMetadata_InlineCacheStub(md));
 }
 
 }  // namespace js::jit

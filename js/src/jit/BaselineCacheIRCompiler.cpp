@@ -2147,8 +2147,7 @@ static bool LookupOrCompileStub(JSContext* cx, CacheKind kind,
             .cacheIRCode = {writer.codeStart(), writer.codeLength()},
             .fieldTypes = fieldTypes,
         };
-        if (!rec->recordICStub(cx, dumpCode, md,
-                               dumpComp.masmForAOT().aotLinkSites())) {
+        if (!rec->recordICStub(cx, dumpCode, md)) {
           return false;
         }
       }

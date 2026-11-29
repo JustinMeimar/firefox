@@ -32,7 +32,6 @@ class AOTImageFormat:
         self.header = WireRecord(records["AOTImageHeader"])
         self.directory_entry = WireRecord(records["AOTDirectoryEntry"])
         self.blob_header = WireRecord(records["AOTBlobFileHeader"])
-        self.link_site = WireRecord(records["AOTLinkSite"])
         self.kind_names = {i: blob["name"] for i, blob in enumerate(description["blobs"])}
 
     @classmethod

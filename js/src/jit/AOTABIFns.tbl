@@ -5,15 +5,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 // ABI functions supported by AOT, in the order that fixes each function's
-// indirection slot index. Both the runtime table population and the image
-// shim's relocation symbols expand this list in one pass, so a recorded index
-// cannot drift away from the function it was captured against.
-//
-// AOT_ABIFN entries name a definition the static linker resolves, letting
-// recorded code call it directly. AOT_ABIFN_NOLINK entries have no such
-// address: they are either preemptible or selected from definitions that are
-// private to another translation unit, so they keep the table load.
-// AOT_ABIFN_TYPED disambiguates an overload set.
+// indirection slot index. AOT_ABIFN_TYPED disambiguates an overload set.
 
 #if JS_GC_PROBES
 AOT_ABIFN(js::jit::TraceCreateObject)
@@ -141,13 +133,13 @@ AOT_ABIFN(js::WeakMapObject::hasObject)
 AOT_ABIFN(js::WeakSetObject::hasObject)
 
 #if defined(JS_CODEGEN_ARM)
-AOT_ABIFN_NOLINK(__aeabi_idivmod)
-AOT_ABIFN_NOLINK(__aeabi_uidivmod)
+AOT_ABIFN(__aeabi_idivmod)
+AOT_ABIFN(__aeabi_uidivmod)
 #endif
-AOT_ABIFN_NOLINK(mozilla::SIMD::memchr16)
-AOT_ABIFN_NOLINK(mozilla::SIMD::memchr2x16)
-AOT_ABIFN_NOLINK(mozilla::SIMD::memchr2x8)
-AOT_ABIFN_NOLINK(mozilla::SIMD::memchr8)
+AOT_ABIFN(mozilla::SIMD::memchr16)
+AOT_ABIFN(mozilla::SIMD::memchr2x16)
+AOT_ABIFN(mozilla::SIMD::memchr2x8)
+AOT_ABIFN(mozilla::SIMD::memchr8)
 
 AOT_ABIFN_TYPED(JS::ToInt32, int32_t (*)(double))
 AOT_ABIFN_TYPED(js::jit::RoundFloat16ToFloat32, float (*)(int32_t))
@@ -184,13 +176,13 @@ AOT_ABIFN(js::math_floor_impl)
 AOT_ABIFN(js::math_ceil_impl)
 AOT_ABIFN(js::math_round_impl)
 
-#define AOT_ABIFN_ATOMICS_GROUP(fn)                     \
-  AOT_ABIFN_NOLINK(js::jit::fn(Scalar::Int8))           \
-  AOT_ABIFN_NOLINK(js::jit::fn(Scalar::Uint8))          \
-  AOT_ABIFN_NOLINK(js::jit::fn(Scalar::Int16))          \
-  AOT_ABIFN_NOLINK(js::jit::fn(Scalar::Uint16))         \
-  AOT_ABIFN_NOLINK(js::jit::fn(Scalar::Int32))          \
-  AOT_ABIFN_NOLINK(js::jit::fn(Scalar::Uint32))
+#define AOT_ABIFN_ATOMICS_GROUP(fn)       \
+  AOT_ABIFN(js::jit::fn(Scalar::Int8))   \
+  AOT_ABIFN(js::jit::fn(Scalar::Uint8))  \
+  AOT_ABIFN(js::jit::fn(Scalar::Int16))  \
+  AOT_ABIFN(js::jit::fn(Scalar::Uint16)) \
+  AOT_ABIFN(js::jit::fn(Scalar::Int32))  \
+  AOT_ABIFN(js::jit::fn(Scalar::Uint32))
 AOT_ABIFN_ATOMICS_GROUP(AtomicsCompareExchange)
 AOT_ABIFN_ATOMICS_GROUP(AtomicsExchange)
 AOT_ABIFN_ATOMICS_GROUP(AtomicsAdd)
@@ -203,7 +195,7 @@ AOT_ABIFN_ATOMICS_GROUP(AtomicsXor)
 AOT_ABIFN(js::ArrayConstructor)
 
 #define AOT_ABIFN_TA_CTOR(_, T, N) \
-  AOT_ABIFN_NOLINK(js::TypedArrayConstructorNative(Scalar::N))
+  AOT_ABIFN(js::TypedArrayConstructorNative(Scalar::N))
 JS_FOR_EACH_TYPED_ARRAY(AOT_ABIFN_TA_CTOR)
 #undef AOT_ABIFN_TA_CTOR
 

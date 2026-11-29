@@ -27,14 +27,6 @@ void MacroAssembler::emitAOTSlotLoad(AOTSlot slot, Register dest) {
   MacroAssemblerSpecific::loadPtr(Address(dest, slotOff), dest);
 }
 
-void MacroAssembler::emitAOTAddress(AOTSlot slot, Register dest) {
-  if (IsAOTLinkSlot(slot)) {
-    emitAOTLinkAddress(slot, dest);
-  } else {
-    emitAOTSlotLoad(slot, dest);
-  }
-}
-
 void MacroAssembler::emitAOTSlotCall(AOTSlot slot, Register scratch) {
 #  if defined(JS_CODEGEN_X64) || defined(JS_CODEGEN_X86)
   emitAOTLoadTableBase(scratch);
@@ -54,34 +46,6 @@ void MacroAssembler::emitAOTSlotJump(AOTSlot slot, Register scratch) {
   emitAOTSlotLoad(slot, scratch);
   MacroAssemblerSpecific::jump(scratch);
 #  endif
-}
-
-// The encoders return the offset just past the instruction, so its
-// displacement occupies the four bytes before that.
-static uint32_t DisplacementOffset(CodeOffset afterInstruction) {
-  MOZ_ASSERT(afterInstruction.offset() >= sizeof(int32_t));
-  return uint32_t(afterInstruction.offset()) - sizeof(int32_t);
-}
-
-void MacroAssembler::emitAOTLinkAddress(AOTSlot slot, Register dest) {
-  MOZ_ASSERT(IsAOTLinkSlot(slot));
-  CodeOffset off = Assembler::leaRipRelative(dest);
-  propagateOOM(aotLinkSites_.append(
-      AOTLinkSite{DisplacementOffset(off), uint32_t(slot)}));
-}
-
-void MacroAssembler::emitAOTLinkCall(AOTSlot slot) {
-  MOZ_ASSERT(IsAOTLinkSlot(slot));
-  CodeOffset off = Assembler::callWithPatch();
-  propagateOOM(aotLinkSites_.append(
-      AOTLinkSite{DisplacementOffset(off), uint32_t(slot)}));
-}
-
-void MacroAssembler::emitAOTLinkLoad(AOTSlot slot, Register dest) {
-  MOZ_ASSERT(IsAOTLinkSlot(slot));
-  CodeOffset off = Assembler::loadRipRelativeInt64(dest);
-  propagateOOM(aotLinkSites_.append(
-      AOTLinkSite{DisplacementOffset(off), uint32_t(slot)}));
 }
 
 void MacroAssembler::emitAOTDispatch(Register opcodeReg, Register tableReg) {

@@ -14,9 +14,9 @@ GeneratedFile(
     inputs=["../AOTImageSchema.yaml"],
 )
 
-# The shim embeds the image and its relocation list from beside it, copied
-# from the packed directory when mach ambermonkey pack has filled it. Using a
-# .inc suffix (rather than .bin) puts these GeneratedFiles in mozbuild's
+# The shim embeds the image and its digest from beside it, selected from the
+# packed directory when mach ambermonkey pack has filled it. Using a .inc
+# suffix (rather than .bin) puts these GeneratedFiles in mozbuild's
 # pre-compile tier, so they exist before the shim is compiled.
 GeneratedFile(
     "AOTImage.inc",
@@ -26,9 +26,9 @@ GeneratedFile(
 )
 
 GeneratedFile(
-    "AOTImageRelocs.inc",
+    "AOTImageDigest.inc",
     script="SelectAOTImage.py",
-    entry_point="main_relocs",
+    entry_point="main_digest",
     inputs=["!AOTImageFormat.inc"],
 )
 
@@ -36,7 +36,6 @@ SOURCES += [
     "AOTImageIncbin.cpp",
 ]
 
-# Both the preprocessor and the assembler search for the generated files
-# relative to the object directory. Engine headers are spelled relative to the
-# js/src root, two levels up.
-LOCAL_INCLUDES += ["!.", "!../..", "../.."]
+# The assembler finds the image beside the shim, and the preprocessor spells
+# the digest relative to the js/src root, two levels up.
+LOCAL_INCLUDES += ["!.", "!../.."]

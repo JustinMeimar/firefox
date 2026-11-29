@@ -717,10 +717,6 @@ void MacroAssembler::call(ImmPtr target) {
 #ifdef ENABLE_JS_AOT
   if (MOZ_UNLIKELY(isAOT())) {
     if (auto slot = aotTable().findSlot(uintptr_t(target.value))) {
-      if (IsAOTLinkSlot(*slot)) {
-        emitAOTLinkCall(*slot);
-        return;
-      }
       ScratchRegisterScope scratch(*this);
       emitAOTSlotCall(*slot, scratch);
       return;

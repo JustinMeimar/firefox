@@ -43,7 +43,6 @@ def _paths(command_context):
         "format": image_dir / "AOTImageFormat.inc",
         "identities": image_dir / "build-identities",
         "image": image_dir / PACKED_DIR / "AOTImage.inc",
-        "relocs": image_dir / PACKED_DIR / "AOTImageRelocs.inc",
         "shell": _executable_path(objdir, "js"),
         "firefox": _executable_path(objdir, "firefox"),
     }
@@ -256,7 +255,6 @@ def _pack(command_context, corpus):
         blobs,
         sorted(paths["identities"].glob("*.bin")),
         paths["image"],
-        paths["relocs"],
         format,
     )
     return {
@@ -334,7 +332,6 @@ def ambermonkey_clean(command_context):
     paths = _paths(command_context)
     _validate_configuration(command_context, paths)
     paths["image"].unlink(missing_ok=True)
-    paths["relocs"].unlink(missing_ok=True)
     command_context.log(
         logging.INFO,
         COMMAND,
@@ -441,7 +438,7 @@ def ambermonkey_show_image(command_context, image=None, limit=12):
 def ambermonkey_relink(command_context):
     paths = _paths(command_context)
     _validate_build(command_context, paths)
-    if not paths["image"].is_file() or not paths["relocs"].is_file():
+    if not paths["image"].is_file():
         raise AmberMonkeyError(
             "No packed objdir image found; run `./mach ambermonkey pack --corpus PATH` first."
         )

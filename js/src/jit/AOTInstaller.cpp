@@ -27,7 +27,6 @@
 #  include "jit/JitSpewer.h"
 #  include "jit/JitZone.h"
 #  include "jit/Linker.h"
-#  include "jit/x86-shared/Patching-x86-shared.h"
 #  include "vm/BytecodeIterator.h"
 #  include "vm/BytecodeLocation.h"
 #  include "vm/CodeCoverage.h"
@@ -117,10 +116,6 @@ static mozilla::Maybe<AOTBlobReader> FindAOTArtifact(AOTBlobKind kind,
   return mozilla::Nothing();
 }
 
-static bool IsLinkCall(const uint8_t* field) {
-  return field[-1] == X86Encoding::OP_CALL_rel32;
-}
-
 static mozilla::Maybe<AOTBlobReader> FindAOTArtifactAt(const uint8_t* code) {
   const AOTImage* image = CompatibleAOTImage();
   MOZ_ASSERT(image);
@@ -196,52 +191,6 @@ bool InstallAOTBaselineInterpreter(JSContext* cx, BaselineInterpreter& interp) {
   return true;
 }
 
-using AOTLinkIslands = Vector<CodeOffset, 0, SystemAllocPolicy>;
-
-// Link sites reach symbols in the binary with a 32 bit displacement, which
-// executable memory may be too far away to use. Each one is redirected to an
-// island appended to the copy: an address that a lea becomes a load of, or a
-// jump that a call lands on.
-static bool AppendAOTCodeCopy(MacroAssembler& masm, const AOTBlobReader& reader,
-                              AOTLinkIslands& islands) {
-  auto code = reader.code();
-  if (!masm.appendRawCode(code.data(), code.size()) ||
-      !islands.reserve(reader.linkSites().size())) {
-    return false;
-  }
-  for (const AOTLinkSite& site : reader.linkSites()) {
-    const uint8_t* field = code.data() + site.codeOffset;
-    void* target = X86Encoding::GetRel32Target(
-        const_cast<uint8_t*>(field + sizeof(int32_t)));
-    if (IsLinkCall(field)) {
-      islands.infallibleAppend(CodeOffset(masm.currentOffset()));
-      masm.jump(ImmPtr(target));
-    } else {
-      MOZ_RELEASE_ASSERT(field[-2] == X86Encoding::OP_LEA);
-      masm.haltingAlign(sizeof(void*));
-      islands.infallibleAppend(CodeOffset(masm.currentOffset()));
-      if (!masm.appendRawCode(reinterpret_cast<const uint8_t*>(&target),
-                              sizeof(target))) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-static void RelinkAOTCodeCopy(JitCode* copy, const AOTBlobReader& reader,
-                              const AOTLinkIslands& islands) {
-  for (size_t i = 0; i < islands.length(); i++) {
-    uint32_t offset = reader.linkSites()[i].codeOffset;
-    uint8_t* field = copy->raw() + offset;
-    if (!IsLinkCall(reader.code().data() + offset)) {
-      field[-2] = X86Encoding::OP_MOV_GvEv;
-    }
-    X86Encoding::SetRel32(field + sizeof(int32_t),
-                          copy->raw() + islands[i].offset());
-  }
-}
-
 bool InstallAOTBaselineInterpreterCopy(JSContext* cx,
                                        BaselineInterpreter& interp) {
   auto reader = FindAOTArtifactAt(interp.codeRaw());
@@ -252,8 +201,8 @@ bool InstallAOTBaselineInterpreterCopy(JSContext* cx,
     TempAllocator temp(&cx->tempLifoAlloc());
     StackMacroAssembler masm(cx, temp);
     AutoCreatedBy acb(masm, "InstallAOTBaselineInterpreterCopy");
-    AOTLinkIslands islands;
-    if (!AppendAOTCodeCopy(masm, *reader, islands)) {
+    auto code = reader->code();
+    if (!masm.appendRawCode(code.data(), code.size())) {
       return false;
     }
     Linker linker(masm);
@@ -261,15 +210,13 @@ bool InstallAOTBaselineInterpreterCopy(JSContext* cx,
     if (!copy) {
       return false;
     }
-    RelinkAOTCodeCopy(copy, *reader, islands);
   }
   return InstallBaselineInterpreterCode(cx, interp, *reader, copy);
 }
 
 bool InstallAOTBaselineScriptCopy(JSContext* cx, JSScript* script) {
   BaselineScript* baselineScript = script->baselineScript();
-  auto reader = FindAOTArtifactAt(baselineScript->method()->raw());
-  MOZ_RELEASE_ASSERT(reader);
+  JitCode* method = baselineScript->method();
 
   AutoRealm ar(cx, script);
   mozilla::Maybe<JitContext> jctx;
@@ -281,8 +228,7 @@ bool InstallAOTBaselineScriptCopy(JSContext* cx, JSScript* script) {
   AutoCreatedBy acb(masm, "InstallAOTBaselineScriptCopy");
   Label start;
   masm.bind(&start);
-  AOTLinkIslands islands;
-  if (!AppendAOTCodeCopy(masm, *reader, islands)) {
+  if (!masm.appendRawCode(method->raw(), method->instructionsSize())) {
     return false;
   }
   masm.haltingAlign(CodeAlignment);
@@ -297,7 +243,6 @@ bool InstallAOTBaselineScriptCopy(JSContext* cx, JSScript* script) {
   if (!copy) {
     return false;
   }
-  RelinkAOTCodeCopy(copy, *reader, islands);
   baselineScript->replaceStaticMethod(copy, copy->raw() + preamble.offset());
   script->updateJitCodeRaw(cx->runtime());
   return true;

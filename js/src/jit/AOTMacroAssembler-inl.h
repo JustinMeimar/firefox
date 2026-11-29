@@ -40,7 +40,7 @@ inline void MacroAssembler::movePtr(ImmPtr imm, Register dest) {
   if (MOZ_UNLIKELY(isAOT())) {
     uintptr_t val = uintptr_t(imm.value);
     if (auto slot = aotTable().findSlot(val)) {
-      emitAOTAddress(*slot, dest);
+      emitAOTSlotLoad(*slot, dest);
       return;
     }
     AssertAOTPointerIsBakeable(val, "movePtr(ImmPtr)");
@@ -70,12 +70,8 @@ inline void MacroAssembler::loadPtr(AbsoluteAddress addr, Register dest) {
   if (MOZ_UNLIKELY(isAOT())) {
     uintptr_t val = uintptr_t(addr.addr);
     if (auto slot = aotTable().findSlot(val)) {
-      if (IsAOTLinkSlot(*slot)) {
-        emitAOTLinkLoad(*slot, dest);
-      } else {
-        emitAOTSlotLoad(*slot, dest);
-        MacroAssemblerSpecific::loadPtr(Address(dest, 0), dest);
-      }
+      emitAOTSlotLoad(*slot, dest);
+      MacroAssemblerSpecific::loadPtr(Address(dest, 0), dest);
       return;
     }
     AssertAOTPointerIsBakeable(val, "loadPtr(AbsoluteAddress)");
@@ -89,7 +85,7 @@ inline void MacroAssembler::storePtr(ImmPtr imm, const Address& address) {
     uintptr_t val = uintptr_t(imm.value);
     if (auto slot = aotTable().findSlot(val)) {
       ScratchRegisterScope scratch(*this);
-      emitAOTAddress(*slot, scratch);
+      emitAOTSlotLoad(*slot, scratch);
       MacroAssemblerSpecific::storePtr(scratch, address);
       return;
     }
@@ -104,7 +100,7 @@ inline void MacroAssembler::storePtr(Register src, AbsoluteAddress address) {
     uintptr_t val = uintptr_t(address.addr);
     if (auto slot = aotTable().findSlot(val)) {
       ScratchRegisterScope scratch(*this);
-      emitAOTAddress(*slot, scratch);
+      emitAOTSlotLoad(*slot, scratch);
       MacroAssemblerSpecific::storePtr(src, Address(scratch, 0));
       return;
     }
