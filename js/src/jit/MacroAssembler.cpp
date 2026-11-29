@@ -3025,18 +3025,9 @@ void MacroAssembler::tryFastAtomize(Register str, Register scratch,
   jump(&done);
   bind(&notAtomRef);
 
-#ifdef ENABLE_JS_AOT
-  if (isAOT()) {
-    movePtr(ImmPtr(runtime()->addressOfStringToAtomCache()), scratch);
-    computeEffectiveAddress(
-        Address(scratch, StringToAtomCache::offsetOfLastLookups()), scratch);
-  } else
-#endif
-  {
-    uintptr_t cachePtr = uintptr_t(runtime()->addressOfStringToAtomCache());
-    void* offset = (void*)(cachePtr + StringToAtomCache::offsetOfLastLookups());
-    movePtr(ImmPtr(offset), scratch);
-  }
+  uintptr_t cachePtr = uintptr_t(runtime()->addressOfStringToAtomCache());
+  void* offset = (void*)(cachePtr + StringToAtomCache::offsetOfLastLookups());
+  movePtr(ImmPtr(offset), scratch);
 
   static_assert(StringToAtomCache::NumLastLookups == 2);
   size_t stringOffset = StringToAtomCache::LastLookup::offsetOfString();
