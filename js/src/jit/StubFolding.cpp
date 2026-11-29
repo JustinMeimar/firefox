@@ -18,11 +18,9 @@
 #include "jit/ShapeList.h"
 
 #ifdef ENABLE_JS_AOT
-#  include "gc/Zone.h"
+#  include "jit/AOTInstaller.h"
 #  include "jit/JitRuntime.h"
-#  include "jit/JitZone.h"
 #  include "vm/JSContext.h"
-#  include "vm/Runtime.h"
 #endif
 
 #include "vm/List-inl.h"
@@ -443,16 +441,10 @@ static bool TryFoldingGuardShapes(JSContext* cx, ICFallbackStub* fallback,
 #ifdef ENABLE_JS_AOT
   // Without compilation the folded stub must come from the image. Check
   // before discarding the stubs it would replace.
-  if (!cx->runtime()->jitRuntime()->aotPolicy().allowsCompilation()) {
-    CacheIRStubKey::Lookup lookup(cacheKind, ICStubEngine::Baseline,
-                                  writer.codeStart(), writer.codeLength());
-    JitZone* atomsJitZone = cx->runtime()->atomsZone()->jitZone();
-    CacheIRStubInfo* peekInfo = nullptr;
-    JitCode* candidate =
-        atomsJitZone->getBaselineCacheIRStubCode(lookup, &peekInfo);
-    if (!candidate || !candidate->isStaticCode()) {
-      return true;
-    }
+  CacheIRStubInfo* imageStubInfo;
+  if (!cx->runtime()->jitRuntime()->aotPolicy().allowsCompilation() &&
+      !LookupAOTICStub(cx, cacheKind, writer, &imageStubInfo)) {
+    return true;
   }
 #endif
 

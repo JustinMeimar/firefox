@@ -24,6 +24,7 @@
 #include "frontend/CompilationStencil.h"
 #include "gc/Zone.h"
 #include "jit/AOTImageGenerated.h"
+#include "jit/BaselineCacheIRCompiler.h"
 #include "jit/BaselineJIT.h"
 #include "jit/CacheIR.h"
 #include "jit/JitCode.h"
@@ -319,6 +320,48 @@ bool AOTArtifactRecorder::recordICStub(JSContext* cx, JitCode* code,
   return record(cx, code, AOTBlobKind::InlineCacheStub, 0,
                 EncodeKey_InlineCacheStub(md),
                 EncodeMetadata_InlineCacheStub(md));
+}
+
+bool CaptureAOTICStub(JSContext* cx, CacheKind kind,
+                      const CacheIRWriter& writer, uint32_t stubDataOffset) {
+  JitRuntime* jrt = cx->runtime()->jitRuntime();
+  if (!jrt->aotPolicy().shouldCapture(AOTBlobKind::InlineCacheStub)) {
+    return true;
+  }
+
+  TempAllocator temp(&cx->tempLifoAlloc());
+  BaselineCacheIRCompiler compiler(cx, temp, writer, stubDataOffset,
+                                   &jrt->aotIndirectionTable());
+  if (!compiler.init(kind)) {
+    return false;
+  }
+  JitCode* code = compiler.compile();
+  if (!code) {
+    return false;
+  }
+  JitSpew(JitSpew_BaselineAOT, "baseline IC AOT capture ok: kind=%s bytes=%zu",
+          CacheKindNames[uint8_t(kind)], size_t(code->instructionsSize()));
+
+  AOTArtifactRecorder* recorder = jrt->aotRecorder();
+  if (!recorder) {
+    return true;
+  }
+  Vector<uint8_t, 0, SystemAllocPolicy> fieldTypes;
+  if (!fieldTypes.reserve(writer.numStubFields())) {
+    return false;
+  }
+  for (uint32_t i = 0; i < writer.numStubFields(); i++) {
+    fieldTypes.infallibleAppend(uint8_t(writer.stubFieldType(i)));
+  }
+  AOTICStubMetadata md = {
+      .cacheKind = uint8_t(kind),
+      .makesGCCalls = compiler.makesGCCalls(),
+      .stubDataOffset = uint8_t(stubDataOffset),
+      .localTracingSlots = code->localTracingSlots(),
+      .cacheIRCode = {writer.codeStart(), writer.codeLength()},
+      .fieldTypes = fieldTypes,
+  };
+  return recorder->recordICStub(cx, code, md);
 }
 
 }  // namespace js::jit

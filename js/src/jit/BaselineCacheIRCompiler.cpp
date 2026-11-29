@@ -8,7 +8,7 @@
 
 #include "gc/GC.h"
 #ifdef ENABLE_JS_AOT
-#  include "jit/AOTImage.h"
+#  include "jit/AOTInstaller.h"
 #  include "jit/AOTRecorder.h"
 #endif
 #include "jit/CacheIR.h"
@@ -2063,51 +2063,15 @@ static bool LookupOrCompileStub(JSContext* cx, CacheKind kind,
   CacheIRStubKey::Lookup lookup(kind, ICStubEngine::Baseline,
                                 writer.codeStart(), writer.codeLength());
 
-  stubInfo = nullptr;
-  code = nullptr;
+  code = jitZone->getBaselineCacheIRStubCode(lookup, &stubInfo);
 
 #ifdef ENABLE_JS_AOT
-  if (cx->runtime()->jitRuntime()->aotPolicy().shouldLoad(AOTBlobKind::InlineCacheStub)) {
-    JitZone* atomsJitZone = cx->runtime()->atomsZone()->jitZone();
-    MOZ_ASSERT(atomsJitZone);
-
-    JitCode* candidate =
-        atomsJitZone->getBaselineCacheIRStubCode(lookup, &stubInfo);
-    bool hit = candidate && candidate->isStaticCode();
-    if (hit) {
-      hit = stubInfo->stubDataSize() == writer.stubDataSize();
-      for (uint32_t i = 0; hit && i < writer.numStubFields(); i++) {
-        hit = stubInfo->fieldType(i) == writer.stubFieldType(i);
-      }
-      if (hit) {
-        hit = stubInfo->fieldType(writer.numStubFields()) ==
-              StubField::Type::Limit;
-      }
-    }
-    code = hit ? candidate : nullptr;
-    if (!hit) {
-      stubInfo = nullptr;
-    }
-
-    if (hit) {
-      MOZ_RELEASE_ASSERT(stubInfo);
-    } else if (cx->runtime()->jitRuntime()->aotPolicy().missBehavior() ==
-               AOTMissBehavior::Fail) {
-      MOZ_CRASH_UNSAFE_PRINTF("AOT IC miss: kind=%s hash=%u",
-                              CacheKindNames[uint8_t(kind)],
-                              unsigned(CacheIRStubKey::hash(lookup)));
-    }
-  }
-#endif
-
   if (!code) {
-    code = jitZone->getBaselineCacheIRStubCode(lookup, &stubInfo);
-  }
-
-#ifdef ENABLE_JS_AOT
-  if (!code && !cx->runtime()->jitRuntime()->aotPolicy().allowsCompilation()) {
-    stubInfo = nullptr;
-    return true;
+    code = LoadAOTICStub(cx, kind, writer, &stubInfo);
+    if (!code &&
+        !cx->runtime()->jitRuntime()->aotPolicy().allowsCompilation()) {
+      return true;
+    }
   }
 #endif
 
@@ -2115,52 +2079,15 @@ static bool LookupOrCompileStub(JSContext* cx, CacheKind kind,
     // We have to generate stub code.
     TempAllocator temp(&cx->tempLifoAlloc());
     JitContext jctx(cx);
+#ifdef ENABLE_JS_AOT
+    if (!CaptureAOTICStub(cx, kind, writer, StubDataOffset)) {
+      return false;
+    }
+#endif
     BaselineCacheIRCompiler comp(cx, temp, writer, StubDataOffset);
     if (!comp.init(kind)) {
       return false;
     }
-
-#ifdef ENABLE_JS_AOT
-    // A second compilation through the indirection table, recorded or
-    // discarded once every pointer is known to have a slot.
-    if (cx->runtime()->jitRuntime()->aotPolicy().shouldCapture(
-            AOTBlobKind::InlineCacheStub)) {
-      TempAllocator dumpTemp(&cx->tempLifoAlloc());
-      BaselineCacheIRCompiler dumpComp(cx, dumpTemp, writer, StubDataOffset,
-          &cx->runtime()->jitRuntime()->aotIndirectionTable());
-      if (!dumpComp.init(kind)) {
-        return false;
-      }
-      JitCode* dumpCode = dumpComp.compile();
-      if (!dumpCode) {
-        return false;
-      }
-      JitSpew(
-          JitSpew_BaselineAOT, "baseline IC AOT capture ok: kind=%s bytes=%zu",
-          CacheKindNames[uint8_t(kind)], size_t(dumpCode->instructionsSize()));
-      if (AOTArtifactRecorder* rec =
-              cx->runtime()->jitRuntime()->aotRecorder()) {
-        Vector<uint8_t, 0, SystemAllocPolicy> fieldTypes;
-        if (!fieldTypes.reserve(writer.numStubFields())) {
-          return false;
-        }
-        for (uint32_t i = 0; i < writer.numStubFields(); i++) {
-          fieldTypes.infallibleAppend(uint8_t(writer.stubFieldType(i)));
-        }
-        AOTICStubMetadata md = {
-            .cacheKind = uint8_t(kind),
-            .makesGCCalls = dumpComp.makesGCCalls(),
-            .stubDataOffset = uint8_t(StubDataOffset),
-            .localTracingSlots = dumpCode->localTracingSlots(),
-            .cacheIRCode = {writer.codeStart(), writer.codeLength()},
-            .fieldTypes = fieldTypes,
-        };
-        if (!rec->recordICStub(cx, dumpCode, md)) {
-          return false;
-        }
-      }
-    }
-#endif
 
     code = comp.compile();
     if (!code) {

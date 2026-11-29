@@ -27,6 +27,8 @@ struct BaselineInterpreterMetadata;
 struct BaselineScriptMetadata;
 struct AOTICStubMetadata;
 struct BaselineFunctionKey;
+enum class CacheKind : uint8_t;
+class CacheIRWriter;
 
 // [SMDOC] AOT Artifact Recorder
 // =============================
@@ -74,6 +76,13 @@ class AOTArtifactRecorder {
   bool failed_ = false;
   bool selfHostedComplete_ = false;
 };
+
+// When the policy captures stubs, compiles the stub again through the
+// indirection table and records it. Compiling validates the stub even when
+// nothing is recorded.
+[[nodiscard]] bool CaptureAOTICStub(JSContext* cx, CacheKind kind,
+                                    const CacheIRWriter& writer,
+                                    uint32_t stubDataOffset);
 
 }  // namespace js::jit
 

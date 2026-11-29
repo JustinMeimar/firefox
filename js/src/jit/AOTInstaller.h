@@ -21,6 +21,10 @@ namespace js::jit {
 
 class BaselineInterpreter;
 struct BaselineFunctionKey;
+enum class CacheKind : uint8_t;
+class CacheIRStubInfo;
+class CacheIRWriter;
+class JitCode;
 class JitZone;
 
 // [SMDOC] AOT Installer
@@ -46,6 +50,17 @@ class JitZone;
                                                JS::HandleScript script);
 
 [[nodiscard]] bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone);
+
+// The image's stub for the writer's CacheIR, provided its stub fields have the
+// same types.
+JitCode* LookupAOTICStub(JSContext* cx, CacheKind kind,
+                         const CacheIRWriter& writer,
+                         CacheIRStubInfo** stubInfo);
+
+// Looks up the stub when the policy loads stubs, crashing on a miss when the
+// policy fails on misses.
+JitCode* LoadAOTICStub(JSContext* cx, CacheKind kind,
+                       const CacheIRWriter& writer, CacheIRStubInfo** stubInfo);
 
 [[nodiscard]] bool InitBaselineFunctionKey(JSScript* script,
                                            uint32_t baseWarmUpThreshold,

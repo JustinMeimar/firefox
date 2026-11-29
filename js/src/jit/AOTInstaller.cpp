@@ -434,4 +434,50 @@ bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone) {
   return true;
 }
 
+static bool StubFieldsMatch(const CacheIRStubInfo* stubInfo,
+                            const CacheIRWriter& writer) {
+  if (stubInfo->stubDataSize() != writer.stubDataSize()) {
+    return false;
+  }
+  uint32_t numFields = writer.numStubFields();
+  for (uint32_t i = 0; i < numFields; i++) {
+    if (stubInfo->fieldType(i) != writer.stubFieldType(i)) {
+      return false;
+    }
+  }
+  return stubInfo->fieldType(numFields) == StubField::Type::Limit;
+}
+
+JitCode* LookupAOTICStub(JSContext* cx, CacheKind kind,
+                         const CacheIRWriter& writer,
+                         CacheIRStubInfo** stubInfo) {
+  CacheIRStubKey::Lookup lookup(kind, ICStubEngine::Baseline,
+                                writer.codeStart(), writer.codeLength());
+  JitZone* atomsJitZone = cx->runtime()->atomsZone()->jitZone();
+  JitCode* code = atomsJitZone->getBaselineCacheIRStubCode(lookup, stubInfo);
+  if (code && code->isStaticCode() && StubFieldsMatch(*stubInfo, writer)) {
+    return code;
+  }
+  *stubInfo = nullptr;
+  return nullptr;
+}
+
+JitCode* LoadAOTICStub(JSContext* cx, CacheKind kind,
+                       const CacheIRWriter& writer,
+                       CacheIRStubInfo** stubInfo) {
+  const AOTPolicy& policy = cx->runtime()->jitRuntime()->aotPolicy();
+  if (!policy.shouldLoad(AOTBlobKind::InlineCacheStub)) {
+    return nullptr;
+  }
+  JitCode* code = LookupAOTICStub(cx, kind, writer, stubInfo);
+  if (!code && policy.missBehavior() == AOTMissBehavior::Fail) {
+    CacheIRStubKey::Lookup lookup(kind, ICStubEngine::Baseline,
+                                  writer.codeStart(), writer.codeLength());
+    MOZ_CRASH_UNSAFE_PRINTF("AOT IC miss: kind=%s hash=%u",
+                            CacheKindNames[uint8_t(kind)],
+                            unsigned(CacheIRStubKey::hash(lookup)));
+  }
+  return code;
+}
+
 }  // namespace js::jit
