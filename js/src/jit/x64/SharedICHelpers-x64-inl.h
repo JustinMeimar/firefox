@@ -21,7 +21,6 @@ inline void EmitBaselineTailCallVM(TrampolinePtr target, MacroAssembler& masm,
 
   // We can assume during this that R0 and R1 have been pushed.
   // Store frame size without VMFunction arguments for debug assertions.
-  ScratchRegisterScope scratch(masm);
   masm.movq(FramePointer, scratch);
   masm.subq(StackPointer, scratch);
   masm.subq(Imm32(argSize), scratch);
