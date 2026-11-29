@@ -406,6 +406,7 @@ class JitRuntime {
 
   BaselineInterpreter& baselineInterpreter() { return baselineInterpreter_; }
   void ensurePatchableBaselineInterpreter(JSContext* cx);
+  void ensurePatchableBaselineScripts(JSContext* cx);
   const BaselineInterpreter& baselineInterpreter() const {
     return baselineInterpreter_;
   }

@@ -1386,13 +1386,9 @@ void jit::ToggleBaselineProfiling(JSContext* cx, bool enable) {
   }
 
   jrt->ensurePatchableBaselineInterpreter(cx);
+  jrt->ensurePatchableBaselineScripts(cx);
   jrt->baselineInterpreter().toggleProfilerInstrumentation(enable);
 
-#ifdef ENABLE_JS_AOT
-  Vector<std::pair<BaselineScript*, StaticCodeCopy>, 0, SystemAllocPolicy>
-      copies;
-  AutoEnterOOMUnsafeRegion oomUnsafe;
-#endif
   for (ZonesIter zone(cx->runtime(), SkipAtoms); !zone.done(); zone.next()) {
     if (!zone->jitZone()) {
       continue;
@@ -1404,22 +1400,10 @@ void jit::ToggleBaselineProfiling(JSContext* cx, bool enable) {
         jitScript->ensureProfilerScriptSource(cx, script);
       }
       if (script->hasBaselineScript()) {
-        BaselineScript* baselineScript = script->baselineScript();
-#ifdef ENABLE_JS_AOT
-        if (JitCode* code = baselineScript->method(); code->isStaticCode()) {
-          mozilla::Span<uint8_t> original(code->raw(), code->instructionsSize());
-          if (!InstallAOTBaselineScriptCopy(cx, script) ||
-              !copies.emplaceBack(
-                  baselineScript,
-                  StaticCodeCopy{.original = original,
-                                 .copy = baselineScript->method()->raw()})) {
-            oomUnsafe.crash("ToggleBaselineProfiling");
-          }
-        }
-#endif
         if (enable) {
           EnsureBaselineJitcodeGlobalEntry(cx, script);
         }
+        BaselineScript* baselineScript = script->baselineScript();
         if (baselineScript->isProfilerInstrumentationOn() != enable) {
           AutoWritableJitCode awjc(baselineScript->method());
           baselineScript->toggleProfilerInstrumentation(enable);
@@ -1427,20 +1411,6 @@ void jit::ToggleBaselineProfiling(JSContext* cx, bool enable) {
       }
     });
   }
-#ifdef ENABLE_JS_AOT
-  PatchBaselineFramesForCopies(
-      cx, [&](BaselineFrame* frame) -> const StaticCodeCopy* {
-        if (frame->runningInInterpreter()) {
-          return nullptr;
-        }
-        for (const auto& [baselineScript, copy] : copies) {
-          if (frame->script()->baselineScript() == baselineScript) {
-            return &copy;
-          }
-        }
-        return nullptr;
-      });
-#endif
 }
 
 void BaselineInterpreter::init(JitCode* code,
@@ -1518,5 +1488,52 @@ void JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
       });
     }
   }
+#endif
+}
+
+void JitRuntime::ensurePatchableBaselineScripts(JSContext* cx) {
+#ifdef ENABLE_JS_AOT
+  // Like the interpreter, a script running static code needs a copy of its
+  // own before its instrumentation can be patched.
+  Vector<std::pair<BaselineScript*, StaticCodeCopy>, 0, SystemAllocPolicy>
+      copies;
+  AutoEnterOOMUnsafeRegion oomUnsafe;
+  for (ZonesIter zone(cx->runtime(), SkipAtoms); !zone.done(); zone.next()) {
+    if (!zone->jitZone()) {
+      continue;
+    }
+    zone->jitZone()->forEachJitScript([&](JitScript* jitScript) {
+      JSScript* script = jitScript->owningScript();
+      if (!script->hasBaselineScript()) {
+        return;
+      }
+      BaselineScript* baselineScript = script->baselineScript();
+      JitCode* code = baselineScript->method();
+      if (!code->isStaticCode()) {
+        return;
+      }
+      mozilla::Span<uint8_t> original(code->raw(), code->instructionsSize());
+      if (!InstallAOTBaselineScriptCopy(cx, script) ||
+          !copies.emplaceBack(
+              baselineScript,
+              StaticCodeCopy{.original = original,
+                             .copy = baselineScript->method()->raw()})) {
+        oomUnsafe.crash("ensurePatchableBaselineScripts");
+      }
+    });
+  }
+
+  PatchBaselineFramesForCopies(
+      cx, [&](BaselineFrame* frame) -> const StaticCodeCopy* {
+        if (frame->runningInInterpreter()) {
+          return nullptr;
+        }
+        for (const auto& [baselineScript, copy] : copies) {
+          if (frame->script()->baselineScript() == baselineScript) {
+            return &copy;
+          }
+        }
+        return nullptr;
+      });
 #endif
 }
