@@ -1385,6 +1385,9 @@ void BaselineInterpreterCodeGen::emitStoreAOTFrameTableBase(Register scratch) {
   masm.emitAOTStoreFrameTableBase(AOTInterpPassReg, scratch,
                                   frame.addressOfAOTTableBase());
 }
+#else
+template <typename Handler>
+void BaselineCodeGen<Handler>::emitStoreAOTFrameTableBase(Register scratch) {}
 #endif
 
 template <>
@@ -7128,11 +7131,9 @@ bool BaselineCodeGen<Handler>::emitPrologue() {
   masm.checkStackAlignment();
   masm.subFromStackPtr(Imm32(BaselineFrame::Size()));
 
-#ifdef ENABLE_JS_AOT
   // The profiler and the generator resume prologue may load runtime state
   // through the frame's indirection table, so populate it first.
   emitStoreAOTFrameTableBase(R2.scratchReg());
-#endif
 
   emitProfilerEnterFrame();
 

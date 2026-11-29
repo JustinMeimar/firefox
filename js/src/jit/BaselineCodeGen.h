@@ -306,9 +306,7 @@ class BaselineCodeGen {
   [[nodiscard]] bool emitGeneratorResumePrologueBody();
 
   void emitInitFrameFields(Register nonFunctionEnv);
-#ifdef ENABLE_JS_AOT
   void emitStoreAOTFrameTableBase(Register scratch);
-#endif
   // Sets the frame's DEBUGGEE flag if the script is a debuggee script. This
   // clobbers volatile registers, so emitAfterCall is called on the path that
   // actually calls into C++ to let the caller restore registers.
