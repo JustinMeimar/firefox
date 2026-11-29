@@ -2083,7 +2083,8 @@ static bool LookupOrCompileStub(JSContext* cx, CacheKind kind,
 
     if (hit) {
       MOZ_RELEASE_ASSERT(stubInfo);
-    } else if ((cx->runtime()->jitRuntime()->aotPolicy().missBehavior(AOTBlobKind::InlineCacheStub) == AOTMissBehavior::Fail)) {
+    } else if (cx->runtime()->jitRuntime()->aotPolicy().missBehavior() ==
+               AOTMissBehavior::Fail) {
       MOZ_CRASH_UNSAFE_PRINTF("AOT IC miss: kind=%s hash=%u",
                               CacheKindNames[uint8_t(kind)],
                               unsigned(CacheIRStubKey::hash(lookup)));

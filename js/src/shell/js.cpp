@@ -12133,8 +12133,7 @@ auto minVal(T a, Ts... args) {
   if (op->getBoolOption("aot-record-self-hosted")) {
     if (jit::AOTArtifactRecorder* rec =
             cx->runtime()->jitRuntime()->aotRecorder()) {
-      uint32_t compiled = 0, skipped = 0;
-      if (!rec->recordSelfHostedBaselineCorpus(cx, &compiled, &skipped)) {
+      if (!rec->recordSelfHostedBaselineCorpus(cx)) {
         return false;
       }
     } else {
@@ -14354,20 +14353,22 @@ bool SetContextJITOptions(JSContext* cx, const OptionParser& op) {
     jit::JitOptions.useAOTImage = true;
     jit::JitOptions.useAOTIC = mozilla::Some(true);
     jit::JitOptions.useAOTBaseline = mozilla::Some(true);
-    jit::JitOptions.aotSkipBaselineFn = false;
   }
   if (op.getBoolOption("aot-ic")) {
     jit::JitOptions.useAOTIC = mozilla::Some(true);
   }
   if (op.getBoolOption("aot-bl")) {
     jit::JitOptions.useAOTBaseline = mozilla::Some(true);
-    jit::JitOptions.aotSkipBaselineFn = false;
+  }
+  if (op.getBoolOption("aot-enforce") && op.getBoolOption("aot-only")) {
+    fprintf(stderr, "--aot-enforce and --aot-only are mutually exclusive\n");
+    return false;
   }
   if (op.getBoolOption("aot-enforce")) {
-    jit::JitOptions.aotEnforce = true;
+    jit::JitOptions.aotMissBehavior = jit::AOTMissBehavior::Fail;
   }
   if (op.getBoolOption("aot-only")) {
-    jit::JitOptions.aotOnly = true;
+    jit::JitOptions.aotMissBehavior = jit::AOTMissBehavior::StayInTier;
   }
 #endif
 

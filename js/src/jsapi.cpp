@@ -4478,7 +4478,8 @@ JS_PUBLIC_API void JS_SetGlobalJitCompilerOption(JSContext* cx,
     case JSJITCOMPILER_ION_ENABLE:
       if (value == 1) {
 #ifdef ENABLE_JS_AOT
-        if (jit::JitOptions.aotOnly) {
+        if (jit::JitOptions.aotMissBehavior ==
+            jit::AOTMissBehavior::StayInTier) {
           JitSpew(js::jit::JitSpew_IonScripts,
                   "Ignoring Ion enable; --aot-only forces Ion off");
           break;

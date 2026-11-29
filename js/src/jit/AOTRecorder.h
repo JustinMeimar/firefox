@@ -72,11 +72,8 @@ class AOTArtifactRecorder {
                                   mozilla::Span<const AOTLinkSite> sites);
 
   // Records each self hosted function by delazifying it and triggering baseline
-  // compilation. Returns the number of artifacts recorded. An empty result is
-  // valid.
-  [[nodiscard]] bool recordSelfHostedBaselineCorpus(JSContext* cx,
-                                                    uint32_t* compiledOut,
-                                                    uint32_t* skippedOut);
+  // compilation.
+  [[nodiscard]] bool recordSelfHostedBaselineCorpus(JSContext* cx);
 
  private:
   template <typename Key, typename Metadata>

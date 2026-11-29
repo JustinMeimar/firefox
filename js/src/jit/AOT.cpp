@@ -30,31 +30,25 @@ namespace js::jit {
 
 #ifdef ENABLE_JS_AOT
 bool AOTPolicy::init(JSContext* cx, const DefaultJitOptions& options) {
-  if (options.aotOnly && options.aotEnforce) {
-    JS_ReportErrorASCII(cx, "aot-only and aot-enforce are mutually exclusive");
-    return false;
-  }
-  if (options.aotOnly &&
+  bool stayInTier = options.aotMissBehavior == AOTMissBehavior::StayInTier;
+  if (stayInTier &&
       (options.dumpAOTBaseline || !options.aotRecordDir.empty())) {
     JS_ReportErrorASCII(cx,
                         "aot-only cannot be combined with AOT code capture");
     return false;
   }
   bool defaultComponents = options.useAOTImage ||
-      (options.aotOnly && !options.useAOTIC && !options.useAOTBaseline);
+      (stayInTier && !options.useAOTIC && !options.useAOTBaseline);
   if (options.useAOTIC.valueOr(defaultComponents)) {
     load_ += AOTBlobKind::InlineCacheStub;
   }
-  if (options.useAOTBaseline.valueOr(defaultComponents) &&
-      !options.aotSkipBaselineFn) {
+  if (options.useAOTBaseline.valueOr(defaultComponents)) {
     load_ += AOTBlobKind::BaselineFunction;
   }
-  if (options.useAOTImage || options.aotOnly || !load_.isEmpty()) {
+  if (options.useAOTImage || stayInTier || !load_.isEmpty()) {
     load_ += AOTBlobKind::BaselineInterpreter;
   }
-  missBehavior_ = options.aotOnly ? AOTMissBehavior::StayInTier
-                  : options.aotEnforce ? AOTMissBehavior::Fail
-                                       : AOTMissBehavior::Compile;
+  missBehavior_ = options.aotMissBehavior;
   if (options.dumpAOTBlinterp || !options.aotRecordDir.empty()) {
     capture_ += AOTBlobKind::BaselineInterpreter;
   }
@@ -68,7 +62,6 @@ bool AOTPolicy::init(JSContext* cx, const DefaultJitOptions& options) {
       return false;
     }
   }
-  recordSelfHosted_ = options.aotRecordSelfHosted;
   return true;
 }
 #endif

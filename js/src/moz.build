@@ -99,7 +99,6 @@ EXPORTS.js += [
     "../public/AllocationLogging.h",
     "../public/AllocationRecording.h",
     "../public/AllocPolicy.h",
-    "../public/AOTRecording.h",
     "../public/Array.h",
     "../public/ArrayBuffer.h",
     "../public/ArrayBufferMaybeShared.h",

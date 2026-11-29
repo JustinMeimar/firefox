@@ -476,13 +476,11 @@ static MethodStatus BaselineCompileImpl(JSContext* cx, JSScript* script,
         return Method_Error;
       }
     }
-    if (policy.missBehavior(AOTBlobKind::BaselineFunction) ==
-        AOTMissBehavior::Fail) {
+    if (policy.missBehavior() == AOTMissBehavior::Fail) {
       MOZ_CRASH("AOT baseline function miss under --aot-enforce");
     }
   }
-  if (policy.missBehavior(AOTBlobKind::BaselineFunction) ==
-      AOTMissBehavior::StayInTier) {
+  if (policy.missBehavior() == AOTMissBehavior::StayInTier) {
     return Method_CantCompile;
   }
 #endif
@@ -1467,11 +1465,6 @@ bool jit::GenerateBaselineInterpreter(JSContext* cx,
     if (cx->isExceptionPending()) {
       return false;
     }
-    if (!cx->runtime()->jitRuntime()->aotPolicy().allowsCompilation()) {
-      JitSpew(JitSpew_BaselineAOT,
-              "AOT blinterp install failed under --aot-only; "
-              "falling back to runtime codegen for the interpreter blob");
-    }
 #endif
 
     TempAllocator temp(&cx->tempLifoAlloc());
@@ -1525,15 +1518,10 @@ void JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
 #ifdef ENABLE_JS_AOT
 bool JitRuntime::captureAOTBaselineInterpreter(JSContext* cx) {
   if (!IsBaselineInterpreterEnabled() || baselineInterpreter_.code()->isStaticCode() ||
-      !aotPolicy().shouldCapture(AOTBlobKind::BaselineInterpreter) ||
-      interpreterCaptureState_ != AOTCaptureState::Pending) {
+      !aotPolicy().shouldCapture(AOTBlobKind::BaselineInterpreter)) {
     return true;
   }
 
-  interpreterCaptureState_ = AOTCaptureState::Active;
-  auto resetCapture = mozilla::MakeScopeExit([&] {
-    interpreterCaptureState_ = AOTCaptureState::Pending;
-  });
   TempAllocator temp(&cx->tempLifoAlloc());
   StackMacroAssembler masm(cx, temp, &aotIndirectionTable());
   BaselineInterpreterGenerator generator(cx, temp, masm);
@@ -1551,8 +1539,6 @@ bool JitRuntime::captureAOTBaselineInterpreter(JSContext* cx) {
       return false;
     }
   }
-  interpreterCaptureState_ = AOTCaptureState::Complete;
-  resetCapture.release();
   return true;
 }
 #endif

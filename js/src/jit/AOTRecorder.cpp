@@ -34,7 +34,6 @@
 #  include "jit/JitScript.h"
 #  include "jit/JitSpewer.h"
 #  include "jit/JitZone.h"
-#  include "js/AOTRecording.h"
 #  include "js/ErrorReport.h"
 #  include "js/Printer.h"
 #  include "js/Printf.h"
@@ -236,12 +235,7 @@ bool AOTArtifactRecorder::recordBaselineFunction(
                 EncodeMetadata_BaselineFunction(md), sites);
 }
 
-bool AOTArtifactRecorder::recordSelfHostedBaselineCorpus(JSContext* cx,
-                                                         uint32_t* compiledOut,
-                                                         uint32_t* skippedOut) {
-  *compiledOut = 0;
-  *skippedOut = 0;
-
+bool AOTArtifactRecorder::recordSelfHostedBaselineCorpus(JSContext* cx) {
   if (selfHostedComplete_) {
     return true;
   }
@@ -267,12 +261,14 @@ bool AOTArtifactRecorder::recordSelfHostedBaselineCorpus(JSContext* cx,
   // builder.
   AutoSuppressAllocationMetadataBuilder suppressMetadata(cx);
 
+  uint32_t compiled = 0;
+  uint32_t skipped = 0;
   for (JSAtom* rawAtom : names.get()) {
     Rooted<JSAtom*> atom(cx, rawAtom);
     Rooted<PropertyName*> name(cx, atom->asPropertyName());
     auto indexRange = cx->runtime()->getSelfHostedScriptIndexRange(name);
     if (!indexRange) {
-      (*skippedOut)++;
+      skipped++;
       continue;
     }
 
@@ -281,12 +277,12 @@ bool AOTArtifactRecorder::recordSelfHostedBaselineCorpus(JSContext* cx,
                 cx, cx->runtime()->selfHostStencilInput().atomCache,
                 indexRange->start, name));
     if (!fun) {
-      (*skippedOut)++;
+      skipped++;
       cx->clearPendingException();
       continue;
     }
     if (!cx->runtime()->delazifySelfHostedFunction(cx, name, fun)) {
-      (*skippedOut)++;
+      skipped++;
       cx->clearPendingException();
       continue;
     }
@@ -296,7 +292,7 @@ bool AOTArtifactRecorder::recordSelfHostedBaselineCorpus(JSContext* cx,
     Rooted<JSScript*> script(cx, fun->nonLazyScript());
     if (!script || !CanBaselineInterpretScript(script) ||
         !script->canBaselineCompile() || script->hasBaselineScript()) {
-      (*skippedOut)++;
+      skipped++;
       continue;
     }
     if (!cx->zone()->ensureJitZoneExists(cx)) {
@@ -304,7 +300,7 @@ bool AOTArtifactRecorder::recordSelfHostedBaselineCorpus(JSContext* cx,
     }
     AutoKeepJitScripts keepJitScript(cx);
     if (!script->ensureHasJitScript(cx, keepJitScript)) {
-      (*skippedOut)++;
+      skipped++;
       cx->clearPendingException();
       continue;
     }
@@ -316,16 +312,16 @@ bool AOTArtifactRecorder::recordSelfHostedBaselineCorpus(JSContext* cx,
     }
     if (status != Method_Compiled ||
         script->baselineScript()->method()->isStaticCode() || failed()) {
-      (*skippedOut)++;
+      skipped++;
       cx->clearPendingException();
       continue;
     }
-    (*compiledOut)++;
+    compiled++;
   }
 
   selfHostedComplete_ = true;
   JitSpew(JitSpew_BaselineAOT, "AOT self-hosted corpus: recorded=%u skipped=%u",
-          *compiledOut, *skippedOut);
+          compiled, skipped);
   return true;
 }
 
@@ -338,21 +334,5 @@ bool AOTArtifactRecorder::recordICStub(JSContext* cx, JitCode* code,
 }
 
 }  // namespace js::jit
-
-JS_PUBLIC_API bool JS::MaybeRecordAOTSelfHostedBaselineCorpus(JSContext* cx) {
-  js::jit::JitRuntime* jrt = cx->runtime()->jitRuntime();
-  if (!jrt || !jrt->aotPolicy().recordSelfHosted()) {
-    return true;
-  }
-  js::jit::AOTArtifactRecorder* rec = jrt->aotRecorder();
-  if (!rec) {
-    return true;
-  }
-  uint32_t compiled = 0, skipped = 0;
-  if (!rec->recordSelfHostedBaselineCorpus(cx, &compiled, &skipped)) {
-    return false;
-  }
-  return true;
-}
 
 #endif  // ENABLE_JS_AOT

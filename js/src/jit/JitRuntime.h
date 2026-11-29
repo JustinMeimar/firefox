@@ -249,8 +249,6 @@ class JitRuntime {
 #ifdef ENABLE_JS_AOT
   AOTIndirectionTable aotIndirectionTable_;
   WriteOnceData<UniquePtr<const AOTPolicy>> aotPolicy_;
-  enum class AOTCaptureState { Pending, Active, Complete };
-  MainThreadData<AOTCaptureState> interpreterCaptureState_{AOTCaptureState::Pending};
 
  public:
   // Keeps one entry trampoline for each AOT target alive through garbage

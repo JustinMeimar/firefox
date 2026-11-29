@@ -34,6 +34,12 @@ enum class UseMonomorphicInlining : uint8_t {
   Never,
 };
 
+#ifdef ENABLE_JS_AOT
+// What a script or IC does when the AOT image has no artifact for it: generate
+// code at runtime, stay in the interpreter or fallback stub, or crash.
+enum class AOTMissBehavior : uint8_t { Compile, StayInTier, Fail };
+#endif
+
 static inline mozilla::Maybe<IonRegisterAllocator> LookupRegisterAllocator(
     const char* name) {
   if (!strcmp(name, "backtracking")) {
@@ -145,12 +151,6 @@ struct DefaultJitOptions {
   // functions, and inline cache stubs.
   std::string aotRecordDir;
 
-  // When set alongside aotRecordDir, sweep the self-host stencil at JIT
-  // runtime init and record a baseline artifact for every self-hosted
-  // function. Mirrors the shell's --aot-record-self-hosted flag so the
-  // browser can dump the corpus itself instead of relying on shell parity.
-  bool aotRecordSelfHosted;
-
   // Load AOT artifacts from the embedded image at startup. If the image is
   // missing, stale, or invalid, generate code at runtime.
   bool useAOTImage;
@@ -158,18 +158,7 @@ struct DefaultJitOptions {
   mozilla::Maybe<bool> useAOTIC;
   mozilla::Maybe<bool> useAOTBaseline;
 
-  // Treat any lookup miss as fatal when strict AOT mode is enabled. This
-  // ensures CI uses only loaded artifacts.
-  bool aotEnforce;
-
-  // Honor selected AOT artifacts when they hit; on any miss stay in the tier
-  // that requires no per-script or per-IC codegen (baseline interpreter for
-  // scripts, shared IC fallback stub for ICs). Forces ion=false.
-  bool aotOnly;
-
-  // Legacy inverse of useAOTBaseline.
-  bool aotSkipBaselineFn;
-
+  AOTMissBehavior aotMissBehavior = AOTMissBehavior::Compile;
 #endif
 
   // Spectre mitigation flags. Each mitigation has its own flag in order to

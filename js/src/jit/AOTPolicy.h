@@ -10,22 +10,18 @@
 #  include "mozilla/EnumSet.h"
 
 #  include "jit/AOTImageFormatGenerated.h"
+#  include "jit/JitOptions.h"
 #  include "js/UniquePtr.h"
 
 struct JSContext;
 
 namespace js::jit {
 
-struct DefaultJitOptions;
-
-enum class AOTMissBehavior { Compile, StayInTier, Fail };
-
 class AOTPolicy {
   mozilla::EnumSet<AOTBlobKind> load_;
   mozilla::EnumSet<AOTBlobKind> capture_;
   AOTMissBehavior missBehavior_ = AOTMissBehavior::Compile;
   JS::UniqueChars recordDirectory_;
-  bool recordSelfHosted_ = false;
 
  public:
   [[nodiscard]] bool init(JSContext* cx, const DefaultJitOptions& options);
@@ -33,17 +29,11 @@ class AOTPolicy {
   bool shouldLoad(AOTBlobKind kind) const { return load_.contains(kind); }
   bool shouldCapture(AOTBlobKind kind) const { return capture_.contains(kind); }
   bool enabled() const { return !load_.isEmpty() || !capture_.isEmpty(); }
-  AOTMissBehavior missBehavior(AOTBlobKind kind) const {
-    if (kind == AOTBlobKind::BaselineInterpreter) {
-      return AOTMissBehavior::Compile;
-    }
-    return missBehavior_;
-  }
+  AOTMissBehavior missBehavior() const { return missBehavior_; }
   bool allowsCompilation() const {
     return missBehavior_ != AOTMissBehavior::StayInTier;
   }
   const char* recordDirectory() const { return recordDirectory_.get(); }
-  bool recordSelfHosted() const { return recordSelfHosted_; }
 };
 
 }  // namespace js::jit

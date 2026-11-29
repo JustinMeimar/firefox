@@ -30,9 +30,7 @@ namespace jit {
 
 bool DoTrialInlining(JSContext* cx, BaselineFrame* frame) {
 #ifdef ENABLE_JS_AOT
-  // aotOnly forces ion=false, so trial inlining's Inlined marker is never
-  // consumed by Warp. Skip the VM call outright rather than paying for IR
-  // generation and a discard-then-reattach whose result nobody reads.
+  // Without Ion nothing consumes the inlining result.
   if (!cx->runtime()->jitRuntime()->aotPolicy().allowsCompilation()) {
     return true;
   }

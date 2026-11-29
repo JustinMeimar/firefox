@@ -202,15 +202,8 @@ DefaultJitOptions::DefaultJitOptions() {
   if (getenv("JIT_OPTION_useAOTBaseline")) {
     useAOTBaseline = mozilla::Some(overrideDefault("JIT_OPTION_useAOTBaseline", false));
   }
-  SET_DEFAULT(aotEnforce, false);
-  SET_DEFAULT(aotOnly, false);
   if (const char* dir = getenv("JIT_OPTION_aotRecordDir")) {
     aotRecordDir = dir;
-  }
-  SET_DEFAULT(aotSkipBaselineFn, false);
-  SET_DEFAULT(aotRecordSelfHosted, false);
-  if (const char* value = getenv("JIT_OPTION_aotRecordSelfHosted")) {
-    aotRecordSelfHosted = *value && strcmp(value, "0") != 0;
   }
 #endif
 
