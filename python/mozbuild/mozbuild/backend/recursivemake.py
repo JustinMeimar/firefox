@@ -1600,50 +1600,43 @@ class RecursiveMakeBackend(MakeBackend):
         self._compile_graph[build_target]
         self._add_build_order_deps(build_target, obj)
 
-    def _process_linked_libraries(self, obj, backend_file):
-        objs, shared_libs, os_libs, static_libs = self._expand_libs(obj)
-
-        if any(mozpath.basename(o) == "AOTImageIncbin.o" for o in objs) and (
+    def _add_aot_build_identity(self, obj, objs, libs, backend_file):
+        image_obj = self.environment.substs.get("JS_AOT_IMAGE_OBJECT")
+        if not image_obj:
+            return objs
+        image_obj = mozpath.join(self.environment.topobjdir, image_obj)
+        if image_obj not in objs or not (
             isinstance(obj, (Program, SharedLibrary))
             or isinstance(obj, StaticLibrary) and obj.no_expand_lib
         ):
-            stem = "AOTBuildIdentity_" + obj.name.replace(".", "_")
-            identity_obj = mozpath.join(obj.objdir, stem + ".o")
-            inputs = [o for o in objs if mozpath.basename(o) != "AOTImageIncbin.o"]
-            inputs.extend(
-                lib.import_path.full_path for lib in chain(static_libs, shared_libs)
-            )
-            inputs.extend(
-                mozpath.join(self.environment.topsrcdir, "js/src/jit", name)
-                for name in (
-                    "aot/AOTImageIncbin.cpp",
-                    "aot/GenerateAOTBuildIdentity.py",
-                    "AOTLinkSyms-inl.h",
-                    "AOTABIFns-inl.h",
-                    "AOTABIFns.tbl",
-                    "AOTSlots.tbl",
-                )
-            )
-            inputs.extend(
-                mozpath.join(mozpath.dirname(o), "backend.mk")
-                for o in objs if mozpath.basename(o) == "AOTImageIncbin.o"
-            )
-            inputs.append(mozpath.join(obj.objdir, "backend.mk"))
-            manifest = stem + ".inputs"
-            with self._write_file(mozpath.join(obj.objdir, manifest)) as output:
-                output.write("\n".join(sorted(inputs)) + "\n")
-            script = "$(topsrcdir)/js/src/jit/aot/GenerateAOTBuildIdentity.py"
-            destination = (
-                "$(DEPTH)/js/src/jit/aot/build-identities/"
-                + obj.relobjdir.replace("/", "_") + "_" + stem + ".bin"
-            )
-            deps = " ".join(os.path.relpath(p, obj.objdir) for p in inputs)
-            backend_file.write(f"{stem}.o: {manifest} {script} {deps}\n")
-            backend_file.write(
-                f"\t$(PYTHON3) {script} {manifest} {stem}.cpp {destination} '$(AR)'\n"
-                f"\t$(CCC) $(OUTOPTION)$@ -c $(COMPILE_CXXFLAGS) {stem}.cpp\n"
-            )
-            objs = list(objs) + [identity_obj]
+            return objs
+
+        stem = "AOTBuildIdentity_" + obj.name.replace(".", "_")
+        inputs = [o for o in objs if o != image_obj]
+        inputs.extend(lib.import_path.full_path for lib in libs)
+        manifest = stem + ".inputs"
+        with self._write_file(mozpath.join(obj.objdir, manifest)) as output:
+            output.write("\n".join(sorted(inputs)) + "\n")
+
+        script = "$(topsrcdir)/js/src/jit/aot/GenerateAOTBuildIdentity.py"
+        destination = (
+            "$(DEPTH)/js/src/jit/aot/build-identities/"
+            + obj.relobjdir.replace("/", "_") + "_" + stem + ".bin"
+        )
+        deps = " ".join(os.path.relpath(p, obj.objdir) for p in inputs)
+        backend_file.write(f"{stem}.o: {manifest} {script} {deps}\n")
+        backend_file.write(
+            f"\t$(PYTHON3) {script} {manifest} {stem}.cpp {destination} '$(AR)'\n"
+            f"\t$(CCC) $(OUTOPTION)$@ -c $(COMPILE_CXXFLAGS) {stem}.cpp\n"
+        )
+        return list(objs) + [mozpath.join(obj.objdir, stem + ".o")]
+
+    def _process_linked_libraries(self, obj, backend_file):
+        objs, shared_libs, os_libs, static_libs = self._expand_libs(obj)
+
+        objs = self._add_aot_build_identity(
+            obj, objs, chain(static_libs, shared_libs), backend_file
+        )
 
         obj_target = obj.name
         if isinstance(obj, (Program, SharedLibrary)):

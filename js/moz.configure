@@ -180,6 +180,13 @@ def js_aot(value, target):
 set_define("ENABLE_JS_AOT", js_aot)
 set_config("ENABLE_JS_AOT", js_aot)
 
+# The object embedding the image. Every binary linking it also links a build
+# identity hashed from its other inputs, which a corpus must match to be packed.
+set_config(
+    "JS_AOT_IMAGE_OBJECT",
+    depends_if(js_aot)(lambda _: "js/src/jit/aot/AOTImageIncbin.o"),
+)
+
 
 # JIT support
 # =======================================================
