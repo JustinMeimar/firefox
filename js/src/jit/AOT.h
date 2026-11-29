@@ -19,7 +19,6 @@
 #  include "gc/Barrier.h"
 #  include "jit/AOTImageFormatGenerated.h"
 #  include "jit/Registers.h"
-#  include "js/experimental/TypedData.h"  // JS_FOR_EACH_TYPED_ARRAY
 
 struct JS_PUBLIC_API JSContext;
 
@@ -43,13 +42,8 @@ extern const double MathRandomScaleInv;
 // count is not known at compile time.
 static constexpr uint32_t AOTMaxVMWrappers = 512;
 
-inline constexpr uint32_t kAOTABIFnCount = 0
-#  define AOT_ABIFN(fp) +1
-#  define AOT_ABIFN_TYPED(fp, ...) +1
-#  include "jit/AOTABIFns.tbl"
-#  undef AOT_ABIFN_TYPED
-#  undef AOT_ABIFN
-    ;
+// Reserved for the ABI functions, so that this header need not count them.
+static constexpr uint32_t AOTMaxABIFunctions = 512;
 
 enum class AOTSlot : uint32_t {
 #  define AOT_SLOT(name, ...) name,
@@ -61,7 +55,7 @@ enum class AOTSlot : uint32_t {
   VMWrapper_Begin = NamedSlot_End,
   VMWrapper_End = VMWrapper_Begin + AOTMaxVMWrappers,
   ABIFn_Begin = VMWrapper_End,
-  ABIFn_End = ABIFn_Begin + kAOTABIFnCount,
+  ABIFn_End = ABIFn_Begin + AOTMaxABIFunctions,
   Count = ABIFn_End,
 
   // Region markers, declared last so they alias entries already numbered
@@ -74,8 +68,8 @@ inline AOTSlot AOTSlotForVMWrapper(uint32_t id) {
   return AOTSlot(uint32_t(AOTSlot::VMWrapper_Begin) + id);
 }
 
-constexpr AOTSlot AOTSlotForABIFn(uint32_t idx) {
-  MOZ_ASSERT(idx < kAOTABIFnCount);
+inline AOTSlot AOTSlotForABIFn(uint32_t idx) {
+  MOZ_ASSERT(idx < AOTMaxABIFunctions);
   return AOTSlot(uint32_t(AOTSlot::ABIFn_Begin) + idx);
 }
 

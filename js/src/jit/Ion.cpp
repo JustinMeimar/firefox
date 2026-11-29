@@ -152,17 +152,42 @@ bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
 
   uint32_t abiIdx = 0;
   auto setABI = [&](auto fp) {
+    MOZ_RELEASE_ASSERT(abiIdx < AOTMaxABIFunctions, "raise AOTMaxABIFunctions");
     aotIndirectionTable_.set(AOTSlotForABIFn(abiIdx++),
                              uintptr_t(JS_FUNC_TO_DATA_PTR(void*, fp)));
   };
 
-#  define AOT_ABIFN(fp) setABI(fp);
-#  define AOT_ABIFN_TYPED(fp, ...) setABI(static_cast<__VA_ARGS__>(fp));
-#  include "jit/AOTABIFns.tbl"
-#  undef AOT_ABIFN_TYPED
-#  undef AOT_ABIFN
+#  define SET_ABI(fp) setABI(fp);
+#  define SET_TYPED_ABI(fp, type) setABI(static_cast<type>(fp));
+  ABIFUNCTION_LIST(SET_ABI)
+  ABIFUNCTION_AND_TYPE_LIST(SET_TYPED_ABI)
+#  undef SET_TYPED_ABI
+#  undef SET_ABI
 
-  MOZ_RELEASE_ASSERT(abiIdx == kAOTABIFnCount);
+  // Targets that code generation computes rather than names.
+  for (uint8_t fun = 0; fun <= uint8_t(UnaryMathFunction::Round); fun++) {
+    setABI(GetUnaryMathFunctionPtr(UnaryMathFunction(fun)));
+  }
+  for (Scalar::Type type : {Scalar::Int8, Scalar::Uint8, Scalar::Int16,
+                            Scalar::Uint16, Scalar::Int32, Scalar::Uint32}) {
+    setABI(AtomicsCompareExchange(type));
+    setABI(AtomicsExchange(type));
+    setABI(AtomicsAdd(type));
+    setABI(AtomicsSub(type));
+    setABI(AtomicsAnd(type));
+    setABI(AtomicsOr(type));
+    setABI(AtomicsXor(type));
+  }
+#  define SET_TYPED_ARRAY_CONSTRUCTOR(_, T, N) \
+    setABI(TypedArrayConstructorNative(Scalar::N));
+  JS_FOR_EACH_TYPED_ARRAY(SET_TYPED_ARRAY_CONSTRUCTOR)
+#  undef SET_TYPED_ARRAY_CONSTRUCTOR
+  setABI(ArrayConstructor);
+  using BigIntCompareFn = bool (*)(BigInt*, BigInt*);
+  setABI(BigIntCompareFn(BigIntEqual<EqualityKind::Equal>));
+  setABI(BigIntCompareFn(BigIntEqual<EqualityKind::NotEqual>));
+  setABI(BigIntCompareFn(BigIntCompare<ComparisonKind::LessThan>));
+  setABI(BigIntCompareFn(BigIntCompare<ComparisonKind::GreaterThanOrEqual>));
 
 #  define AOT_SLOT(name, expr) \
     aotIndirectionTable_.setPointer(AOTSlot::name, expr);
