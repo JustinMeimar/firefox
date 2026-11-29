@@ -37,7 +37,7 @@ def main(manifest, source, destination, ar="ar"):
         add(name)
     identity = digest.digest()
     Path(source).write_text(
-        'extern "C" {\nextern const unsigned char aot_build_identity[32] = {'
+        'extern "C" {\nextern const unsigned char aot_build_identity[] = {'
         + ",".join(str(byte) for byte in identity)
         + "};\n}\n"
     )

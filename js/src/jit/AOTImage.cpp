@@ -24,6 +24,9 @@ extern const uint8_t aot_build_identity[js::jit::image::BuildIdentitySize];
 
 namespace js::jit {
 
+static_assert(sizeof(AOTBlobFileHeader::buildIdentity) ==
+              image::BuildIdentitySize);
+
 mozilla::Span<const uint8_t> CurrentAOTBuildIdentity() {
   return aot_build_identity;
 }
