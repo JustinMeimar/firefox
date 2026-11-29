@@ -14,17 +14,14 @@
 #  include <cstdint>
 #  include <type_traits>
 
-#  include "jstypes.h"
-
-#  include "gc/Barrier.h"
 #  include "jit/AOTImageFormatGenerated.h"
-#  include "jit/Registers.h"
 
-struct JS_PUBLIC_API JSContext;
+namespace js::gc {
+class Cell;
+}
 
 namespace js::jit {
 
-class JitCode;
 class JitRuntime;
 
 extern const double MathRandomScaleInv;
@@ -47,9 +44,7 @@ static constexpr uint32_t AOTMaxABIFunctions = 512;
 
 enum class AOTSlot : uint32_t {
 #  define AOT_SLOT(name, ...) name,
-#  define AOT_ATOM_SLOT AOT_SLOT
 #  include "jit/AOTSlots.tbl"
-#  undef AOT_ATOM_SLOT
 #  undef AOT_SLOT
   NamedSlot_End,
   VMWrapper_Begin = NamedSlot_End,
@@ -83,15 +78,14 @@ class AOTIndirectionTable {
   AOTIndirectionTable(const AOTIndirectionTable&) = delete;
   void operator=(const AOTIndirectionTable&) = delete;
 
-  void trace(JSTracer* trc);
-  void clearRoots() { atoms_ = AtomRoots{}; }
 
  private:
-  void initAtoms(JSContext* cx);
-
   template <typename T>
   void setPointer(AOTSlot slot, T* value) {
-    static_assert(!std::is_base_of_v<gc::Cell, T>);
+    // Permanent atoms are neither collected nor moved.
+    if constexpr (std::is_base_of_v<gc::Cell, T>) {
+      MOZ_RELEASE_ASSERT(value->isPermanentAtom());
+    }
     set(slot, uintptr_t(value));
   }
 
@@ -111,7 +105,6 @@ class AOTIndirectionTable {
   }
 
   mozilla::Maybe<AOTSlot> findSlot(uintptr_t value) const;
-  mozilla::Maybe<AOTSlot> findAtomSlot(uintptr_t value) const;
   AOTSlot findSlotOrCrash(uintptr_t value) const;
   void dump() const;
 
@@ -120,13 +113,6 @@ class AOTIndirectionTable {
 
  private:
   uintptr_t slots_[uint32_t(AOTSlot::Count)] = {};
-  struct AtomRoots {
-#  define AOT_SLOT(name, ...)
-#  define AOT_ATOM_SLOT(name, ...) HeapPtr<Value> name;
-#  include "jit/AOTSlots.tbl"
-#  undef AOT_ATOM_SLOT
-#  undef AOT_SLOT
-  } atoms_;
 };
 
 }  // namespace js::jit

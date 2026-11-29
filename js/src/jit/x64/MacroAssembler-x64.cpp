@@ -1056,10 +1056,10 @@ void MacroAssembler::moveValue(const Value& src, const ValueOperand& dest) {
 
 #ifdef ENABLE_JS_AOT
   if (isAOT()) {
-    auto slot = aotTable().findAtomSlot(uintptr_t(src.toGCThing()));
-    MOZ_RELEASE_ASSERT(slot, "AOT GC values require a runtime binding");
-    emitAOTSlotLoad(*slot, dest.valueReg());
-    loadValue(Address(dest.valueReg(), 0), dest);
+    MOZ_RELEASE_ASSERT(src.isString(),
+                       "AOT GC values require a runtime binding");
+    movePtr(ImmGCPtr(src.toString()), dest.valueReg());
+    tagValue(JSVAL_TYPE_STRING, dest.valueReg(), dest);
     return;
   }
 #endif

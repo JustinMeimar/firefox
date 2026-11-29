@@ -191,12 +191,8 @@ bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
 
 #  define AOT_SLOT(name, expr) \
     aotIndirectionTable_.setPointer(AOTSlot::name, expr);
-#  define AOT_ATOM_SLOT(name, ...)
 #  include "jit/AOTSlots.tbl"
-#  undef AOT_ATOM_SLOT
 #  undef AOT_SLOT
-
-  aotIndirectionTable_.initAtoms(cx);
 
   size_t n = functionWrapperOffsets_.length();
   MOZ_RELEASE_ASSERT(n <= AOTMaxVMWrappers, "raise AOTMaxVMWrappers");
