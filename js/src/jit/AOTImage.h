@@ -29,30 +29,21 @@ namespace js::jit {
 // [SMDOC] AOT Image
 // =================
 //
-// An AOT image is a flat binary produced at build time and mapped when the
-// process starts. It contains a header, a build identity, an artifact
-// directory, serialized metadata, padding, and a page aligned code segment.
+// An AOT image is a flat binary that the packer writes for one build and the
+// build links in. Every section starts at an aligned offset.
 //
 //   +---------------------------------------------------+
-//   | AOTImageHeader     (fixed layout, HeaderSize)     |
-//   +---------------------------------------------------+
-//   | BuildIdentity bytes  (header.buildIdentitySize)   |
+//   | AOTImageHeader                                    |
 //   +---------------------------------------------------+
 //   | AOTDirectoryEntry[header.blobCount]               |
 //   +---------------------------------------------------+
-//   | Per-blob { key, metadata } sections               |
+//   | Per-blob { key, metadata } at entry.dataOffset    |
 //   +---------------------------------------------------+
-//   | [padding to page alignment]                       |
-//   +---------------------------------------------------+
-//   | Text segment  (concatenated code, page-aligned)   |
+//   | Text at header.textOffset, page aligned           |
 //   +---------------------------------------------------+
 //
-// Each artifact contains the metadata required to reconstruct its runtime
-// object. A shared schema defines the serialized layout used by readers and
-// writers.
-//
-// The loader validates the header and build identity before exposing artifacts.
-// The builder emits a finalized image from recorded artifacts.
+// A shared schema defines the serialized layout used by readers and writers.
+// The loader rejects an image packed for another build and trusts the rest.
 
 // Views one artifact's key, metadata and code. The metadata starts at the
 // next aligned offset after the key.
@@ -94,22 +85,19 @@ class AOTRecordReader {
       : cursor_(bytes.data()), end_(bytes.data() + bytes.size()) {}
 
   template <typename T>
-  [[nodiscard]] bool readFields(T* out) {
+  T readFields() {
     static_assert(std::is_trivially_copyable_v<T>);
-    if (sizeof(T) > size_t(end_ - cursor_)) {
-      return false;
-    }
-    memcpy(out, cursor_, sizeof(T));
+    MOZ_RELEASE_ASSERT(sizeof(T) <= size_t(end_ - cursor_));
+    T out;
+    memcpy(&out, cursor_, sizeof(T));
     cursor_ += sizeof(T);
-    return true;
+    return out;
   }
 
   template <typename T>
   [[nodiscard]] bool readArray(uint32_t count, mozilla::Span<const T>* out) {
     static_assert(std::is_trivially_copyable_v<T>);
-    if (count > size_t(end_ - cursor_) / sizeof(T)) {
-      return false;
-    }
+    MOZ_RELEASE_ASSERT(count <= size_t(end_ - cursor_) / sizeof(T));
     *out = {reinterpret_cast<const T*>(cursor_), count};
     cursor_ += count * sizeof(T);
     return true;
@@ -180,9 +168,6 @@ class AOTImage {
     return reinterpret_cast<const AOTImageHeader*>(base_);
   }
   const AOTContext& context() const { return header()->context; }
-  mozilla::Span<const uint8_t> buildIdentity() const {
-    return {base_ + header()->buildIdentityOffset, header()->buildIdentitySize};
-  }
   mozilla::Span<const uint8_t> text() const {
     return {base_ + header()->textOffset, header()->textSize};
   }
@@ -195,8 +180,8 @@ class AOTImage {
   }
 
   const AOTDirectoryEntry* directory() const {
-    return reinterpret_cast<const AOTDirectoryEntry*>(
-        base_ + header()->directoryOffset);
+    return reinterpret_cast<const AOTDirectoryEntry*>(base_ +
+                                                      sizeof(AOTImageHeader));
   }
 
  private:

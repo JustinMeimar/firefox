@@ -16,7 +16,7 @@ from AOTImageFormat import AOTImageFormat
 from mach.decorators import Command, CommandArgument, SubCommand
 from mach.registrar import Registrar
 from mozbuild.base import BuildEnvironmentNotFoundException
-from PackAOTImage import PACKED_DIR, AmberMonkeyError, iter_corpus, pack
+from PackAOTImage import PACKED_DIR, AmberMonkeyError, iter_corpus, pack, read_image
 
 COMMAND = "ambermonkey"
 
@@ -104,68 +104,17 @@ def _corpus_hash(corpus, paths):
 
 
 def _read_image(path, format):
-    path = _resolve_path(path)
     data = path.read_bytes()
-    if len(data) < format.header.size:
-        raise AmberMonkeyError(f"AOT image is truncated: {path}")
-    header = format.header.unpack_from(data)
-    magic = header["magic"]
-    version = header["version"]
-    count = header["blobCount"]
-    build_identity_offset = header["buildIdentityOffset"]
-    build_identity_size = header["buildIdentitySize"]
-    directory_offset = header["directoryOffset"]
-    text_offset = header["textOffset"]
-    text_size = header["textSize"]
-    image_size = header["imageSize"]
-    if magic != format.IMAGE_MAGIC or version != format.VERSION:
-        raise AmberMonkeyError(
-            f"Unsupported AOT image header in {path}: magic={magic:#x}, version={version}"
-        )
-    directory_end = directory_offset + count * format.directory_entry.size
-    if (
-        image_size != len(data)
-        or build_identity_size != format.BUILD_IDENTITY_SIZE
-        or build_identity_offset + build_identity_size > len(data)
-        or directory_end > text_offset
-        or text_offset + text_size > len(data)
-    ):
-        raise AmberMonkeyError(f"Malformed AOT image layout in {path}")
-
-    entries = []
-    for index in range(count):
-        entry = format.directory_entry.unpack_from(
-            data, directory_offset + index * format.directory_entry.size
-        )
-        kind, probe, identity = entry["kind"], entry["probeHash"], entry["identityHash"]
-        code_offset, code_size = entry["textOffset"], entry["textSize"]
-        data_offset = entry["dataOffset"]
-        key, metadata = entry["keySize"], entry["metadataSize"]
-        if (
-            data_offset + key + metadata > text_offset
-            or text_offset + code_offset + code_size > len(data)
-        ):
-            raise AmberMonkeyError(f"Malformed AOT image entry {index} in {path}")
-        entries.append({
-            "kind": kind,
-            "probe": probe,
-            "identity": identity.hex(),
-            "key": key,
-            "metadata": metadata,
-            "text_offset": code_offset,
-            "text_size": code_size,
-        })
+    header, entries = read_image(data, format)
     return {
         "path": path,
         "kind_names": format.kind_names,
         "hash": hashlib.sha256(data).hexdigest(),
-        "version": version,
-        "build_identity": data[
-            build_identity_offset : build_identity_offset + build_identity_size
-        ].hex(),
-        "image_size": image_size,
-        "text_offset": text_offset,
-        "text_size": text_size,
+        "version": header["version"],
+        "build_identity": header["buildIdentity"].hex(),
+        "image_size": len(data),
+        "text_offset": header["textOffset"],
+        "text_size": header["textSize"],
         "entries": entries,
     }
 
@@ -174,7 +123,7 @@ def _format_image_preview(image, limit):
     totals = Counter()
     for entry in image["entries"]:
         totals[(entry["kind"], "count")] += 1
-        for field in ("key", "metadata", "text_size"):
+        for field in ("keySize", "metadataSize", "textSize"):
             totals[(entry["kind"], field)] += entry[field]
 
     lines = [
@@ -189,11 +138,11 @@ def _format_image_preview(image, limit):
         "Kind                         Count     Key (bytes) Metadata (bytes)  Text (bytes)",
     ]
     for kind in sorted({entry["kind"] for entry in image["entries"]}):
-        name = image["kind_names"].get(kind, f"Unknown({kind})")
+        name = image["kind_names"][kind]
         lines.append(
             f"{name:<28} {totals[(kind, 'count')]:>5} "
-            f"{totals[(kind, 'key')]:>14,} {totals[(kind, 'metadata')]:>14,} "
-            f"{totals[(kind, 'text_size')]:>15,}"
+            f"{totals[(kind, 'keySize')]:>14,} {totals[(kind, 'metadataSize')]:>14,} "
+            f"{totals[(kind, 'textSize')]:>15,}"
         )
     if limit:
         lines.extend([
@@ -202,12 +151,12 @@ def _format_image_preview(image, limit):
             "#    Kind                   Probe       Identity         Key (B)    Meta (B)  Text offset / size (bytes)",
         ])
         for index, entry in enumerate(image["entries"][:limit]):
-            name = image["kind_names"].get(entry["kind"], f"Unknown({entry['kind']})")
+            name = image["kind_names"][entry["kind"]]
             lines.append(
-                f"{index:<4} {name:<22} {entry['probe']:#010x} "
-                f"{entry['identity'][:12]} {entry['key']:>10,} "
-                f"{entry['metadata']:>10,} {entry['text_offset']:>11,} / "
-                f"{entry['text_size']:,}"
+                f"{index:<4} {name:<22} {entry['probeHash']:#010x} "
+                f"{entry['identityHash'].hex()[:12]} {entry['keySize']:>10,} "
+                f"{entry['metadataSize']:>10,} {entry['textOffset']:>11,} / "
+                f"{entry['textSize']:,}"
             )
     return "\n".join(lines)
 

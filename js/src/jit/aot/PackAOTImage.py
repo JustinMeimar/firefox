@@ -82,10 +82,11 @@ def pack(blobs, build_identities, out_path, format):
     )
 
 
+# The C++ reader is AOTImage, which documents the layout.
 def build_image(blobs, build_identity, context, format):
     assert len(build_identity) == format.BUILD_IDENTITY_SIZE
-    build_identity_offset = format.header.size
-    directory_offset = align_up(build_identity_offset + format.BUILD_IDENTITY_SIZE, format.ALIGNMENT)
+    assert format.header.size % format.ALIGNMENT == 0
+    directory_offset = format.header.size
     data_start = align_up(directory_offset + format.directory_entry.size * len(blobs), format.ALIGNMENT)
 
     entries = []
@@ -115,25 +116,19 @@ def build_image(blobs, build_identity, context, format):
     data_end = cursor
     text_offset = align_up(data_end, format.TEXT_ALIGNMENT)
     text_size = align_up(text_cursor, format.CODE_ALIGNMENT)
-    image_size = text_offset + text_size
 
-    buf = bytearray(image_size)
+    buf = bytearray(text_offset + text_size)
 
     format.header.pack_into(
         buf, 0,
         magic=format.IMAGE_MAGIC,
         version=format.VERSION,
         blobCount=len(blobs),
-        buildIdentityOffset=build_identity_offset,
-        buildIdentitySize=format.BUILD_IDENTITY_SIZE,
-        directoryOffset=directory_offset,
         textOffset=text_offset,
         textSize=text_size,
-        imageSize=image_size,
+        buildIdentity=build_identity,
         context=context,
     )
-
-    buf[build_identity_offset : build_identity_offset + format.BUILD_IDENTITY_SIZE] = build_identity
 
     for i, e in enumerate(entries):
         format.directory_entry.pack_into(
@@ -148,6 +143,17 @@ def build_image(blobs, build_identity, context, format):
         buf[t : t + e["textSize"]] = b.code
 
     return buf
+
+
+def read_image(data, format):
+    header = format.header.unpack_from(data)
+    assert header["magic"] == format.IMAGE_MAGIC and header["version"] == format.VERSION
+    assert header["textOffset"] + header["textSize"] == len(data)
+    entries = [
+        format.directory_entry.unpack_from(data, format.header.size + i * format.directory_entry.size)
+        for i in range(header["blobCount"])
+    ]
+    return header, entries
 
 
 def main(argv):

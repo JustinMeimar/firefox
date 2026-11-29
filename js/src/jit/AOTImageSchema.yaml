@@ -46,12 +46,9 @@ records:
     - u32: magic
     - u32: version
     - u32: blobCount
-    - u32: buildIdentityOffset
-    - u32: buildIdentitySize
-    - u32: directoryOffset
     - u32: textOffset
     - u32: textSize
-    - u32: imageSize
+    - bytes32: buildIdentity
     - AOTContext: context
   AOTDirectoryEntry:
     - u32: kind

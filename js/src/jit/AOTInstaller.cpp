@@ -136,6 +136,7 @@ static bool InstallBaselineInterpreterCode(JSContext* cx,
                                            JitCode* code) {
   BaselineInterpreterMetadata md;
   if (!DecodeMetadata_BaselineInterpreter(reader.metadata(), &md)) {
+    ReportOutOfMemory(cx);
     return false;
   }
 
@@ -283,10 +284,7 @@ bool TryInstallAOTBaselineScript(JSContext* cx, JS::HandleScript script) {
 
   BaselineScriptMetadata md;
   if (!DecodeMetadata_BaselineFunction(reader->metadata(), &md)) {
-    JitSpew(JitSpew_BaselineAOT,
-            "AOT baseline function decode failed for %s:%u",
-            script->filename() ? script->filename() : "<null>",
-            unsigned(script->lineno()));
+    ReportOutOfMemory(cx);
     return false;
   }
 

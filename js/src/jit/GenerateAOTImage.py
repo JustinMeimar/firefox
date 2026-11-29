@@ -235,26 +235,28 @@ def emit_encode(record):
     return lines
 
 
+# Decoding fails only when copying an array runs out of memory.
 def emit_decode(record):
     lines = [
         f"[[nodiscard]] inline bool Decode{record['role']}_{record['kind']}(",
         f"    mozilla::Span<const uint8_t> bytes, {record['cpp_type']}* value) {{",
         "  AOTRecordReader reader(bytes);",
-        f"  {record['fields_type']} fields;",
-        "  if (!reader.readFields(&fields)) {",
-        "    return false;",
-        "  }",
+        f"  auto fields = reader.readFields<{record['fields_type']}>();",
     ]
     for f in record["fields"]:
         if "element" not in f:
             lines.append(f"  value->{f['path']} = fields.{f['name']};")
     reads = [
-        f"reader.readArray(fields.{a['name']}Count, &value->{a['path']})"
+        f"!reader.readArray(fields.{a['name']}Count, &value->{a['path']})"
         for a in record["arrays"]
     ]
-    reads.append("reader.complete()")
-    lines.append("  return " + " &&\n         ".join(reads) + ";")
-    lines.append("}")
+    if reads:
+        lines += [
+            "  if (" + " ||\n      ".join(reads) + ") {",
+            "    return false;",
+            "  }",
+        ]
+    lines += ["  MOZ_RELEASE_ASSERT(reader.complete());", "  return true;", "}"]
     return lines
 
 
