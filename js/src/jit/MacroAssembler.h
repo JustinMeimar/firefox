@@ -6132,20 +6132,14 @@ class MacroAssembler : public MacroAssemblerSpecific {
 
   using MacroAssemblerSpecific::storePtr;
   inline void storePtr(ImmPtr imm, const Address& address);
-#ifndef JS_CODEGEN_RISCV64
   inline void storePtr(Register src, AbsoluteAddress address);
-#endif
 
   using MacroAssemblerSpecific::loadPtr;
-#ifndef JS_CODEGEN_RISCV64
   inline void loadPtr(AbsoluteAddress addr, Register dest);
-#endif
 
   using MacroAssemblerSpecific::jump;
   inline void jump(TrampolinePtr code);
   inline void jump(JitCode* code);
-
-  inline void loadRuntime(Register reg);
   inline void movePtr(TrampolinePtr ptr, Register dest);
 #else
   void movePtr(TrampolinePtr ptr, Register dest) {

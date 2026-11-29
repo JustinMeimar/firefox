@@ -26,10 +26,6 @@ static inline void AssertAOTPointerIsBakeable(uintptr_t value,
   }
 }
 
-inline void MacroAssembler::loadRuntime(Register reg) {
-  movePtr(ImmPtr(runtime()), reg);
-}
-
 inline void MacroAssembler::movePtr(TrampolinePtr ptr, Register dest) {
   movePtr(ImmPtr(ptr.value), dest);
 }
@@ -59,7 +55,6 @@ inline void MacroAssembler::movePtr(ImmGCPtr imm, Register dest) {
   MacroAssemblerSpecific::movePtr(imm, dest);
 }
 
-#ifndef JS_CODEGEN_RISCV64
 inline void MacroAssembler::loadPtr(AbsoluteAddress addr, Register dest) {
   if (MOZ_UNLIKELY(isAOT())) {
     uintptr_t val = uintptr_t(addr.addr);
@@ -72,7 +67,6 @@ inline void MacroAssembler::loadPtr(AbsoluteAddress addr, Register dest) {
   }
   MacroAssemblerSpecific::loadPtr(addr, dest);
 }
-#endif
 
 inline void MacroAssembler::storePtr(ImmPtr imm, const Address& address) {
   if (MOZ_UNLIKELY(isAOT())) {
@@ -88,7 +82,6 @@ inline void MacroAssembler::storePtr(ImmPtr imm, const Address& address) {
   MacroAssemblerSpecific::storePtr(imm, address);
 }
 
-#ifndef JS_CODEGEN_RISCV64
 inline void MacroAssembler::storePtr(Register src, AbsoluteAddress address) {
   if (MOZ_UNLIKELY(isAOT())) {
     uintptr_t val = uintptr_t(address.addr);
@@ -102,7 +95,6 @@ inline void MacroAssembler::storePtr(Register src, AbsoluteAddress address) {
   }
   MacroAssemblerSpecific::storePtr(src, address);
 }
-#endif
 
 inline void MacroAssembler::jump(TrampolinePtr code) {
   if (MOZ_UNLIKELY(isAOT())) {

@@ -2872,28 +2872,11 @@ void MacroAssembler::loadRealmFuse(RealmFuses::FuseIndex index, Register dest) {
 
 void MacroAssembler::loadRuntimeFuse(RuntimeFuses::FuseIndex index,
                                      Register dest) {
-#ifdef ENABLE_JS_AOT
-  if (isAOT()) {
-    loadRuntime(dest);
-    loadPtr(Address(dest, JSRuntime::offsetOfRuntimeFuse(index)), dest);
-    return;
-  }
-#endif
   loadPtr(AbsoluteAddress(runtime()->addressOfRuntimeFuse(index)), dest);
 }
 
 void MacroAssembler::guardRuntimeFuse(RuntimeFuses::FuseIndex index,
                                       Label* fail) {
-#ifdef ENABLE_JS_AOT
-  if (isAOT()) {
-    ScratchRegisterScope scratch(*this);
-    loadRuntime(scratch);
-    branchPtr(Assembler::NotEqual,
-              Address(scratch, JSRuntime::offsetOfRuntimeFuse(index)),
-              ImmWord(0), fail);
-    return;
-  }
-#endif
   AbsoluteAddress addr(runtime()->addressOfRuntimeFuse(index));
   branchPtr(Assembler::NotEqual, addr, ImmWord(0), fail);
 }

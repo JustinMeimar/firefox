@@ -157,6 +157,11 @@ bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
   for (uint32_t offset : functionWrapperOffsets_) {
     aotIndirectionTable_.append(uintptr_t(trampolineCode(offset).value));
   }
+  RuntimeFuses& fuses = rt->runtimeFuses.ref();
+  for (size_t i = 0; i < size_t(RuntimeFuses::FuseIndex::LastFuseIndex); i++) {
+    GuardFuse* fuse = fuses.getFuseByIndex(RuntimeFuses::FuseIndex(i));
+    aotIndirectionTable_.append(uintptr_t(fuse->fuseRef()));
+  }
 
   return true;
 }
