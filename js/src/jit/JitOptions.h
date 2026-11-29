@@ -137,24 +137,10 @@ struct DefaultJitOptions {
   uint32_t wasmBatchBaselineThreshold;
   uint32_t wasmBatchIonThreshold;
 #ifdef ENABLE_JS_AOT
-  // Capture and validate the baseline interpreter, then log a summary without
-  // saving the emitted code.
   bool dumpAOTBlinterp;
-
-  // Before generating runtime baseline code, run an AOT capture pass to
-  // validate that every pointer has an indirection slot. Discard the captured
-  // bytes.
   bool dumpAOTBaseline;
-
-  // When a recording directory is configured, each capture writes one artifact
-  // file there. Recording also enables capture of the interpreter, baseline
-  // functions, and inline cache stubs.
   std::string aotRecordDir;
-
-  // Load AOT artifacts from the embedded image at startup. If the image is
-  // missing, stale, or invalid, generate code at runtime.
   bool useAOTImage;
-
   mozilla::Maybe<bool> useAOTIC;
   mozilla::Maybe<bool> useAOTBaseline;
 

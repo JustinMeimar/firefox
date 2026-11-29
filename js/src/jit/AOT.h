@@ -108,9 +108,7 @@ constexpr bool IsNamedAOTLinkSlot(AOTSlot slot) {
 
 // True when the slot's value is fixed at link time, so generated code can
 // reference it with a relocation the static linker resolves rather than an
-// indirection table load. The image shim must carry a specialization for every
-// such slot. Out of line because the ABI function half of the answer comes
-// from a table too heavy to pull into every macro assembler consumer.
+// indirection table load.
 bool IsAOTLinkSlot(AOTSlot slot);
 
 constexpr mozilla::HashNumber AOTHashName(const char* name) {

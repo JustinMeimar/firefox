@@ -12,8 +12,6 @@
 // at namespace scope. The symbol must also be hidden: an exported one may be
 // interposed, so its address is not fixed until load time and the link fails.
 
-// TODO(Justin): Reorganize the order of different slot types, currently messy.
-
 // Runtime
 
 AOT_SLOT(JSRuntimePtr,           rt)

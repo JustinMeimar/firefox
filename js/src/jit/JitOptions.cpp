@@ -305,10 +305,8 @@ DefaultJitOptions::DefaultJitOptions() {
   SET_DEFAULT(ionMaxLocalsAndArgsMainThread, 256);
 
 #ifdef ENABLE_JS_AOT
-  // Match browser prefs so AOT artifacts recorded under browser defaults load
-  // in the shell without --spectre-mitigations=on. These three are baked into
-  // blinterp/baseline/IC bytes and are part of each artifact's compilation
-  // context.
+  // Generated code depends on these, so match the browser defaults that
+  // images are recorded under.
   SET_DEFAULT(spectreIndexMasking, true);
   SET_DEFAULT(spectreObjectMitigations, true);
   SET_DEFAULT(spectreStringMitigations, true);

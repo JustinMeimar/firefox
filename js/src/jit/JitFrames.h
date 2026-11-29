@@ -945,10 +945,7 @@ class BaselineStubFrameLayout : public CommonFrameLayout {
   // +-------------------------------------------+
   //
   // StubPtr is always present (but can be null; see generateDebugTrapHandler).
-  // AOTTableBase is only present in AOT builds; pushed by
-  // EmitBaselineEnterStubFrame so AOT-emitted stub code can reach the
-  // indirection table with one load instead of going through the baseline
-  // frame.
+  // AOTTableBase lets stub code reach the indirection table with one load.
   // InlinedICScript is only present if the HasInlinedICScript flag is set in
   // the callee's frame descriptor (not shown in this diagram). Alternatively,
   // we support up to 255 locally traced values (with the count stored in

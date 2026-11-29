@@ -47,17 +47,13 @@ enum class ICAttachResult {
   TooLarge,
   OOM,
 #ifdef ENABLE_JS_AOT
-  // No AOT artifact for this IC shape and --aot-only forbids runtime codegen;
-  // caller should leave the existing IC chain intact and rely on the shared
-  // fallback stub for this site.
+  // The image has no stub and the policy forbids compiling one.
   AOTMissSkipped,
 #endif
 };
 
-// An AOT miss is authoritative under --aot-only: the corpus lookup is the
-// only source we consult, so failing it is not the kind of failure that
-// should push the IC toward Megamorphic and then Generic. Treat it as
-// "handled" so trackNotAttached is not invoked.
+// A missing stub says nothing about the site's polymorphism, so it must not
+// advance the IC state.
 inline bool ICAttachResultIsHandled(ICAttachResult r) {
   if (r == ICAttachResult::Attached) {
     return true;

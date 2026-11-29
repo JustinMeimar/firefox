@@ -2113,10 +2113,10 @@ static bool LookupOrCompileStub(JSContext* cx, CacheKind kind,
     }
 
 #ifdef ENABLE_JS_AOT
-    // A throwaway AOT compilation validates that every pointer can be
-    // represented indirectly. Recording mode saves the captured bytes.
-    // Validation mode discards them.
-    if (cx->runtime()->jitRuntime()->aotPolicy().shouldCapture(AOTBlobKind::InlineCacheStub)) {
+    // A second compilation through the indirection table, recorded or
+    // discarded once every pointer is known to have a slot.
+    if (cx->runtime()->jitRuntime()->aotPolicy().shouldCapture(
+            AOTBlobKind::InlineCacheStub)) {
       TempAllocator dumpTemp(&cx->tempLifoAlloc());
       BaselineCacheIRCompiler dumpComp(cx, dumpTemp, writer, StubDataOffset,
           &cx->runtime()->jitRuntime()->aotIndirectionTable());

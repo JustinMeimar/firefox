@@ -194,10 +194,8 @@ class alignas(uintptr_t) BaselineScript final
   GCPtr<JitCode*> method_{nullptr};
 
 #ifdef ENABLE_JS_AOT
-  // Cached entry pointer for callers that must seed the AOT courier
-  // register before running the (possibly shared) baseline code. For
-  // AOT-installed scripts this is the preamble trampoline; for freshly
-  // compiled scripts it defaults to method_->raw().
+  // Static code is entered through a preamble that supplies the indirection
+  // table. Runtime compiled code is its own entry.
   uint8_t* aotPreambleTrampoline_{nullptr};
 #endif
 
@@ -557,7 +555,6 @@ struct BaselineInterpreterMetadata {
 // Borrows entry tables from the compiler during recording or the embedded image
 // during installation. The owner must outlive this view.
 struct BaselineScriptMetadata {
-  // Direct mirror of BaselineScript's own header fields.
   uint32_t warmUpCheckPrologueOffset = 0;
   uint32_t profilerEnterToggleOffset = 0;
   uint32_t profilerExitToggleOffset = 0;
@@ -565,8 +562,7 @@ struct BaselineScriptMetadata {
   uint8_t disableIon = 0;
   uint8_t uninlineable = 0;
 
-  // Resume offsets are serialized as bytecode and native offset pairs, then
-  // converted back to absolute code addresses during installation.
+  // Resume entries hold native offsets, not addresses.
   mozilla::Span<const RetAddrEntry> retAddrEntries;
   mozilla::Span<const BaselineScript::OSREntry> osrEntries;
   mozilla::Span<const BaselineScript::DebugTrapEntry> debugTrapEntries;

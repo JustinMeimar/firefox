@@ -260,10 +260,7 @@ class JitRuntime {
   Vector<AOTPreambleTrampolineEntry, 0, SystemAllocPolicy>
       aotPreambleTrampolines_;
 
-  // Dedicated slot for the baseline interpreter's preamble trampoline.
-  // Callers reach the AOT interp exclusively through this pointer so
-  // there is no path that can hand out the raw interp entry and bypass
-  // the courier-register seed. Traced via traceAOTPreambleTrampolines.
+  // The static interpreter must only be entered through its preamble.
   JitCode* aotInterpPreambleTrampoline_ = nullptr;
 
   uint8_t* lookupAOTPreambleTrampoline(uint8_t* codeRaw) const {
@@ -397,27 +394,16 @@ class JitRuntime {
                                          Register passReg);
 #endif
 
-  // Stores the baseline interpreter entry point. AOT code enters through a
-  // preamble that initializes the indirection table. Runtime generated code
-  // enters directly.
   uint8_t* baselineInterpreterEntryAddr() const {
 #ifdef ENABLE_JS_AOT
     if (aotInterpPreambleTrampoline_) {
       return aotInterpPreambleTrampoline_->raw();
     }
-    // No assert here: clearAOTPreambleTrampolines() nulls this field during
-    // runtime shutdown while scripts still get updateJitCodeRaw'd. The call
-    // sites that actually use the returned address for entry (EnterJit,
-    // EnterInterpreterEntryTrampoline, updateJitCodeRaw for live scripts)
-    // guard the raw-bytes case themselves via pointsIntoAOTInterpText.
 #endif
     return baselineInterpreter_.codeRaw();
   }
 
 #ifdef ENABLE_JS_AOT
-  // True iff addr lies within the AOT-loaded baseline interpreter's static
-  // .text region. Used by debug asserts that catch entries into the interp
-  // that bypass the preamble trampoline (which seeds AOTInterpPassReg).
   bool pointsIntoAOTInterpText(uint8_t* addr) const {
     JitCode* c = baselineInterpreter_.code();
     if (!c || !c->isStaticCode()) {

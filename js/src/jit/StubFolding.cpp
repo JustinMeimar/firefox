@@ -441,9 +441,8 @@ static bool TryFoldingGuardShapes(JSContext* cx, ICFallbackStub* fallback,
   }
 
 #ifdef ENABLE_JS_AOT
-  // Under --aot-only, peek the corpus before we discard existing stubs. If
-  // the folded variant isn't present we would destroy accumulated ICs to
-  // install nothing.
+  // Without compilation the folded stub must come from the image. Check
+  // before discarding the stubs it would replace.
   if (!cx->runtime()->jitRuntime()->aotPolicy().allowsCompilation()) {
     CacheIRStubKey::Lookup lookup(cacheKind, ICStubEngine::Baseline,
                                   writer.codeStart(), writer.codeLength());

@@ -167,8 +167,7 @@ struct AOTEmptyRecord {
 // Provides a read only view of an image embedded in the binary.
 class AOTImage {
  public:
-  // No embedded image is available when the binary contains no linked image
-  // symbols.
+  // Null when the linked image is empty or invalid.
   static const AOTImage* embedded();
 
   const AOTImageHeader* header() const {

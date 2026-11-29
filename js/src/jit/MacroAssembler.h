@@ -433,14 +433,9 @@ class MacroAssembler : public MacroAssemblerSpecific {
   void emitAOTDispatch(Register opcodeReg, Register tableReg);
   size_t aotDispatchTableEntrySize() const;
 
-  // Seed the current BaselineFrame's AOT table slot from the courier
-  // register set up by generateAOTPreambleTrampoline. Called once at
-  // frame init.
   void emitAOTStoreFrameTableBase(Register passReg, Register scratch,
                                   const Address& dst);
 
-  // Generator resume path: copy the AOT table base from the caller's
-  // BaselineFrame slot into ours.
   void emitAOTCopyFrameTableBaseFromCaller(Register scratch);
 #endif
 

@@ -143,7 +143,6 @@ bool InstallAOTBaselineInterpreter(JSContext* cx, BaselineInterpreter& interp) {
   if (!trampoline) {
     return false;
   }
-  // Register the static interpreter code with the profiler.
   {
     auto profEntry = MakeJitcodeGlobalEntry<BaselineInterpreterEntry>(
         cx, jitCode, jitCode->raw(), jitCode->rawEnd());
@@ -193,8 +192,6 @@ bool TryInstallAOTBaselineScript(JSContext* cx, JS::HandleScript script) {
     return false;
   }
 
-  // The script may not have its baseline metadata initialized when AOT
-  // installation begins. Initialize it before installing the compiled code.
   if (!cx->zone()->ensureJitZoneExists(cx)) {
     return false;
   }
@@ -297,8 +294,6 @@ bool TryInstallAOTBaselineScript(JSContext* cx, JS::HandleScript script) {
           unsigned(script->lineno()), size_t(code.size()));
   return true;
 }
-
-// IC stubs
 
 bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone) {
   if (!cx->runtime()->jitRuntime()->aotPolicy().shouldLoad(

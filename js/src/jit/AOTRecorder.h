@@ -49,30 +49,23 @@ class AOTArtifactRecorder {
   const std::string& directory() const { return directory_; }
   bool failed() const { return failed_; }
 
-  // Each record entry point takes the link sites the capturing assembler
-  // collected. Their offsets are relative to the artifact's own code.
-  // Publication errors set failed(); allocation errors return false.
+  // Link site offsets are relative to the artifact's code. Failing to publish
+  // a file is sticky rather than an error; only OOM returns false.
 
-  // The image holds a single interpreter.
   [[nodiscard]] bool recordInterpreter(JSContext* cx, JitCode* code,
                                        const BaselineInterpreterMetadata& md,
                                        mozilla::Span<const AOTLinkSite> sites);
 
-  // Baseline function artifacts are named from a hash of the script state that
-  // affects compilation.
   [[nodiscard]] bool recordBaselineFunction(
       JSContext* cx, JitCode* code, const BaselineFunctionKey& key,
       uint32_t probeHash, const BaselineScriptMetadata& md,
       mozilla::Span<const AOTLinkSite> sites);
 
-  // Inline cache identities cover the cache kind, encoded operations, and field
-  // types. Artifact file names include the full hash.
   [[nodiscard]] bool recordICStub(JSContext* cx, JitCode* code,
                                   const AOTICStubMetadata& md,
                                   mozilla::Span<const AOTLinkSite> sites);
 
-  // Records each self hosted function by delazifying it and triggering baseline
-  // compilation.
+  // Delazifies and baseline compiles every self hosted function.
   [[nodiscard]] bool recordSelfHostedBaselineCorpus(JSContext* cx);
 
  private:

@@ -289,8 +289,6 @@ class ICCacheIRStub final : public ICStub {
     MOZ_ASSERT_IF(!IsPortableBaselineInterpreterEnabled(), stubCode);
   }
 
-  // Only CacheIR stubs own a JitCode. Fallback stubs share runtime-wide
-  // trampoline code, so this deliberately does not exist on the base class.
 #ifdef ENABLE_JS_AOT
   JitCode* jitCode() { return jitCode_; }
   bool hasJitCode() { return !!jitCode_; }

@@ -471,9 +471,7 @@ class BaselineCompilerHandler {
   }
 
   bool realmIndependentJitcode() const {
-    // AOT code generation must produce code that can be reused by any
-    // compatible script in any realm. The same requirement applies to self
-    // hosted scripts.
+    // Static code serves every realm.
 #ifdef ENABLE_JS_AOT
     if (isAOT_) {
       return true;
@@ -520,9 +518,7 @@ class BaselineCompiler final : private BaselineCompilerCodeGen {
   }
 
 #ifdef ENABLE_JS_AOT
-  // Copies the completed compiler metadata for AOT capture. The capture
-  // compiler is discarded immediately afterward. Returns false if allocation
-  // fails.
+  // The result borrows the compiler's entry tables.
   BaselineScriptMetadata extractAOTMetadata();
 #endif
 

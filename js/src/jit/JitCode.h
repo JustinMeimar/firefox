@@ -81,8 +81,7 @@ class JitCode : public gc::TenuredCellWithNonGCPointer<uint8_t> {
   bool profilerInstrumented_ : 1;  // Whether or not profiling instrumentation
                                    // is on. Used by BaselineScript.
 #ifdef ENABLE_JS_AOT
-  bool isStaticCode_ : 1;  // Set when raw() addresses the static AOT .text
-                           // region (no JitCodeHeader / no ExecutablePool).
+  bool isStaticCode_ : 1;  // Code lives in the image, not an executable pool.
 #endif
   uint8_t localTracingSlots_;
 
@@ -179,8 +178,7 @@ class JitCode : public gc::TenuredCellWithNonGCPointer<uint8_t> {
                       uint32_t headerSize, ExecutablePool* pool, CodeKind kind);
 
 #ifdef ENABLE_JS_AOT
-  // Construct a JitCode that refers directly to static AOT .text. There
-  // is no ExecutablePool or JitCodeHeader backing it.
+  // Wraps code in the image, which has no pool or header.
   [[nodiscard]] static JitCode* NewStatic(JSContext* cx, uint8_t* code,
                                           uint32_t codeSize, CodeKind kind);
 #endif

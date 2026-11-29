@@ -1379,9 +1379,7 @@ class CacheIRStubInfo {
                               const CacheIRWriter& writer);
 
 #ifdef ENABLE_JS_AOT
-  // Reconstructs inline cache metadata from serialized operations and field
-  // types without requiring the original writer. Ownership transfers on
-  // success.
+  // Rebuilds stub info without a writer. The caller owns the result.
   static CacheIRStubInfo* NewFromSerialized(
       CacheKind kind, ICStubEngine engine, bool makesGCCalls,
       uint32_t stubDataOffset, const uint8_t* cacheIRBytes, uint32_t codeLength,

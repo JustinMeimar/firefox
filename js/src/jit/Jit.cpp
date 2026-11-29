@@ -38,10 +38,7 @@ static EnterJitStatus JS_HAZ_JSNATIVE_CALLER EnterJit(JSContext* cx,
 #endif
 
 #ifdef ENABLE_JS_AOT
-  MOZ_ASSERT(!cx->runtime()->jitRuntime()->pointsIntoAOTInterpText(code),
-             "EnterJit target is inside the raw AOT interp .text; expected "
-             "the preamble trampoline. AOTInterpPassReg will be unseeded and "
-             "the frame's aotTableBase_ slot will hold garbage.");
+  MOZ_ASSERT(!cx->runtime()->jitRuntime()->pointsIntoAOTInterpText(code));
 #endif
 
   AutoCheckRecursionLimit recursion(cx);
@@ -196,9 +193,7 @@ static EnterJitStatus JS_HAZ_JSNATIVE_CALLER EnterJit(JSContext* cx,
 bool js::jit::EnterInterpreterEntryTrampoline(uint8_t* code, JSContext* cx,
                                               RunState* state) {
 #ifdef ENABLE_JS_AOT
-  MOZ_ASSERT(
-      !cx->runtime()->jitRuntime()->pointsIntoAOTInterpText(code),
-      "Per-script interp entry trampoline resolved to raw AOT interp bytes");
+  MOZ_ASSERT(!cx->runtime()->jitRuntime()->pointsIntoAOTInterpText(code));
 #endif
   using EnterTrampolineCodePtr = bool (*)(JSContext* cx, RunState*);
   auto funcPtr = JS_DATA_TO_FUNC_PTR(EnterTrampolineCodePtr, code);

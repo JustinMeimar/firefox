@@ -143,7 +143,6 @@ uint32_t JitRuntime::startTrampolineCode(MacroAssembler& masm) {
 }
 
 #ifdef ENABLE_JS_AOT
-// TODO: Move AOT table population to a dedicated source file.
 bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
   if (!ensureDebugTrapHandler(cx, DebugTrapHandlerKind::Interpreter) ||
       !ensureDebugTrapHandler(cx, DebugTrapHandlerKind::Compiler)) {
@@ -152,12 +151,6 @@ bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
 
   JSRuntime* rt = cx->runtime();
 
-  // TODO: Encapsulate table population in dedicated helpers and keep direct
-  // entry mutation private.
-
-  // Order fixes the slot index, and recorded code may name an index either
-  // through the table or through a link site, so the list is append-only and
-  // lives where both this and the image shim can expand it.
   uint32_t abiIdx = 0;
   auto setABI = [&](auto fp) {
     aotIndirectionTable_.set(AOTSlotForABIFn(abiIdx++),
@@ -174,7 +167,6 @@ bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
 
   MOZ_RELEASE_ASSERT(abiIdx == kAOTABIFnCount);
 
-  // TODO: Factor named slot population into its own helper.
 #  define AOT_SLOT(name, expr) \
     aotIndirectionTable_.setPointer(AOTSlot::name, expr);
 #  define AOT_ATOM_SLOT(name, ...)
@@ -186,8 +178,6 @@ bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
 
   aotIndirectionTable_.initAtoms(cx);
 
-  // Populate wrapper entries using offsets recorded while generating
-  // trampolines.
   size_t n = functionWrapperOffsets_.length();
   MOZ_RELEASE_ASSERT(n <= AOTMaxVMWrappers, "raise AOTMaxVMWrappers");
   for (size_t i = 0; i < n; i++) {
@@ -201,8 +191,6 @@ bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
 
 JitCode* JitRuntime::generateAOTPreambleTrampoline(JSContext* cx, void* target,
                                                    Register passReg) {
-  // Emit a small entry trampoline that loads the runtime indirection table
-  // before entering shared static code.
   TempAllocator temp(&cx->tempLifoAlloc());
   StackMacroAssembler masm(cx, temp);
   AutoCreatedBy acb(masm, "JitRuntime::generateAOTPreambleTrampoline");

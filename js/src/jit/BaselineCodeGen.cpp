@@ -7470,9 +7470,7 @@ bool BaselineInterpreterGenerator::emitInterpreterLoop() {
   masm.jump(&bailoutResumePrologue_);
 
   // Emit debug trap handler code (target of patchable call instructions). This
-  // is just a tail call to the debug trap handler trampoline code. Route
-  // through movePtr(ImmPtr) so the AOT intercept can rewrite it into an
-  // AOTSlot load; the JitCode* form of jump() is not intercepted.
+  // is just a tail call to the debug trap handler trampoline code.
   {
     debugTrapHandlerOffset_ = masm.currentOffset();
     JitCode* handlerCode = runtime->jitRuntime()->debugTrapHandler(
@@ -7489,9 +7487,7 @@ bool BaselineInterpreterGenerator::emitInterpreterLoop() {
     }
   }
 
-  // Emit the table. Entry size shrinks to int32 in AOT mode because the
-  // container stores relative offsets from the table base, not raw
-  // pointers.
+  // Emit the table.
 #ifdef ENABLE_JS_AOT
   size_t entrySize = masm.aotDispatchTableEntrySize();
 #else

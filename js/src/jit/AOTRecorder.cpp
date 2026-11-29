@@ -179,7 +179,7 @@ bool AOTArtifactRecorder::record(JSContext* cx, JitCode* code, AOTBlobKind kind,
   }
 
   // IC attachment forbids exceptions, and debug OSR cannot report an error
-  // while rewriting the stack. The shell checks failed_ after execution.
+  // while rewriting the stack, so the failure is reported after execution.
   auto reportPublicationError = [&](ArtifactIOError error) {
     failed_ = true;
     fprintf(stderr, "%s: %s%s%s\n", error.message, path.get(),
