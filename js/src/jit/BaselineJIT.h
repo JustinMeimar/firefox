@@ -310,6 +310,11 @@ class alignas(uintptr_t) BaselineScript final
     return offsetof(BaselineScript, aotPreambleTrampoline_);
   }
   uint8_t* aotPreambleTrampoline() const { return aotPreambleTrampoline_; }
+  void replaceStaticMethod(JitCode* copy, uint8_t* preamble) {
+    MOZ_ASSERT(method_->isStaticCode());
+    method_ = copy;
+    aotPreambleTrampoline_ = preamble;
+  }
   void setAOTPreambleTrampoline(uint8_t* trampoline) {
     MOZ_ASSERT(trampoline);
     aotPreambleTrampoline_ = trampoline;

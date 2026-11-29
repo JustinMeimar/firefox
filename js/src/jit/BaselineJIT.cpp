@@ -1406,6 +1406,43 @@ static void EnsureBaselineJitcodeGlobalEntry(JSContext* cx, JSScript* script) {
   }
 }
 
+#ifdef ENABLE_JS_AOT
+// A copy of static code keeps its layout, so a frame returning into the
+// original returns to the same offset in the copy.
+struct StaticCodeCopy {
+  mozilla::Span<uint8_t> original;
+  uint8_t* copy;
+
+  uint8_t* moved(uint8_t* addr) const {
+    size_t offset = size_t(addr - original.data());
+    return offset < original.size() ? copy + offset : addr;
+  }
+};
+
+// Like debug mode OSR, frames are visited youngest first, so each baseline
+// frame's code is where the frame before it returns.
+template <typename CopyForFrame>
+static void PatchBaselineFramesForCopies(JSContext* cx,
+                                         CopyForFrame copyForFrame) {
+  for (ActivationIterator iter(cx); !iter.done(); ++iter) {
+    if (!iter->isJit()) {
+      continue;
+    }
+    MOZ_ASSERT(!iter->asJit()->lastProfilingCallSite());
+    CommonFrameLayout* prev = nullptr;
+    for (OnlyJSJitFrameIter frames(iter); !frames.done(); ++frames) {
+      const JSJitFrameIter& frame = frames.frame();
+      if (frame.isBaselineJS()) {
+        if (const StaticCodeCopy* copy = copyForFrame(frame.baselineFrame())) {
+          prev->setReturnAddress(copy->moved(prev->returnAddress()));
+        }
+      }
+      prev = frame.current();
+    }
+  }
+}
+#endif
+
 void jit::ToggleBaselineProfiling(JSContext* cx, bool enable) {
   JitRuntime* jrt = cx->runtime()->jitRuntime();
   if (!jrt) {
@@ -1415,6 +1452,11 @@ void jit::ToggleBaselineProfiling(JSContext* cx, bool enable) {
   jrt->ensurePatchableBaselineInterpreter(cx);
   jrt->baselineInterpreter().toggleProfilerInstrumentation(enable);
 
+#ifdef ENABLE_JS_AOT
+  Vector<std::pair<BaselineScript*, StaticCodeCopy>, 0, SystemAllocPolicy>
+      copies;
+  AutoEnterOOMUnsafeRegion oomUnsafe;
+#endif
   for (ZonesIter zone(cx->runtime(), SkipAtoms); !zone.done(); zone.next()) {
     if (!zone->jitZone()) {
       continue;
@@ -1426,18 +1468,43 @@ void jit::ToggleBaselineProfiling(JSContext* cx, bool enable) {
         jitScript->ensureProfilerScriptSource(cx, script);
       }
       if (script->hasBaselineScript()) {
+        BaselineScript* baselineScript = script->baselineScript();
+#ifdef ENABLE_JS_AOT
+        if (JitCode* code = baselineScript->method(); code->isStaticCode()) {
+          mozilla::Span<uint8_t> original(code->raw(), code->instructionsSize());
+          if (!InstallAOTBaselineScriptCopy(cx, script) ||
+              !copies.emplaceBack(
+                  baselineScript,
+                  StaticCodeCopy{.original = original,
+                                 .copy = baselineScript->method()->raw()})) {
+            oomUnsafe.crash("ToggleBaselineProfiling");
+          }
+        }
+#endif
         if (enable) {
           EnsureBaselineJitcodeGlobalEntry(cx, script);
         }
-        BaselineScript* baselineScript = script->baselineScript();
-        if (baselineScript->isProfilerInstrumentationOn() != enable &&
-            !baselineScript->method()->isStaticCode()) {
+        if (baselineScript->isProfilerInstrumentationOn() != enable) {
           AutoWritableJitCode awjc(baselineScript->method());
           baselineScript->toggleProfilerInstrumentation(enable);
         }
       }
     });
   }
+#ifdef ENABLE_JS_AOT
+  PatchBaselineFramesForCopies(
+      cx, [&](BaselineFrame* frame) -> const StaticCodeCopy* {
+        if (frame->runningInInterpreter()) {
+          return nullptr;
+        }
+        for (const auto& [baselineScript, copy] : copies) {
+          if (frame->script()->baselineScript() == baselineScript) {
+            return &copy;
+          }
+        }
+        return nullptr;
+      });
+#endif
 }
 
 void BaselineInterpreter::init(JitCode* code,
@@ -1476,43 +1543,6 @@ bool jit::GenerateBaselineInterpreter(JSContext* cx,
 
   return true;
 }
-
-#ifdef ENABLE_JS_AOT
-// A copy of static code keeps its layout, so a frame returning into the
-// original returns to the same offset in the copy.
-struct StaticCodeCopy {
-  mozilla::Span<uint8_t> original;
-  uint8_t* copy;
-
-  uint8_t* moved(uint8_t* addr) const {
-    size_t offset = size_t(addr - original.data());
-    return offset < original.size() ? copy + offset : addr;
-  }
-};
-
-// Like debug mode OSR, frames are visited youngest first, so each baseline
-// frame's code is where the frame before it returns.
-template <typename CopyForFrame>
-static void PatchBaselineFramesForCopies(JSContext* cx,
-                                         CopyForFrame copyForFrame) {
-  for (ActivationIterator iter(cx); !iter.done(); ++iter) {
-    if (!iter->isJit()) {
-      continue;
-    }
-    MOZ_ASSERT(!iter->asJit()->lastProfilingCallSite());
-    CommonFrameLayout* prev = nullptr;
-    for (OnlyJSJitFrameIter frames(iter); !frames.done(); ++frames) {
-      const JSJitFrameIter& frame = frames.frame();
-      if (frame.isBaselineJS()) {
-        if (const StaticCodeCopy* copy = copyForFrame(frame.baselineFrame())) {
-          prev->setReturnAddress(copy->moved(prev->returnAddress()));
-        }
-      }
-      prev = frame.current();
-    }
-  }
-}
-#endif
 
 void JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
   if (!IsBaselineInterpreterEnabled() ||

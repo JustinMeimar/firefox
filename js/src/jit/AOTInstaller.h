@@ -39,6 +39,11 @@ class JitZone;
 [[nodiscard]] bool InstallAOTBaselineInterpreterCopy(
     JSContext* cx, BaselineInterpreter& interp);
 
+// Like the interpreter copy, for a script running static baseline code. The
+// copy is entered through a preamble of its own.
+[[nodiscard]] bool InstallAOTBaselineScriptCopy(JSContext* cx,
+                                                JSScript* script);
+
 [[nodiscard]] bool TryInstallAOTBaselineScript(JSContext* cx,
                                                JS::HandleScript script);
 
