@@ -38,6 +38,10 @@ namespace {
 // Each fragment restores the previous section so the enclosing function's own
 // instructions cannot land inside the image.
 
+// Compiler caches key on the preprocessed source, which never contains the
+// embedded bytes, so it has to contain their digest.
+#define AOT_IMAGE_DIGEST(digest) asm("# " digest);
+
 // Zero means the build has no recorded image to check.
 #define AOT_IMAGE_SLOT_TABLE_HASH(hash)                      \
   static_assert((hash) == 0 || (hash) == AOTImageLinkHash(), \
@@ -71,6 +75,7 @@ __attribute__((used)) void EmbedAOTImage() {
 #undef AOT_IMAGE_SITE
 #undef AOT_IMAGE_CHUNK
 #undef AOT_IMAGE_SLOT_TABLE_HASH
+#undef AOT_IMAGE_DIGEST
 #undef AOT_IMAGE_POP
 #undef AOT_IMAGE_PUSH
 
