@@ -123,13 +123,6 @@ AllocatableGeneralRegisterSet BaselineICAvailableGeneralRegs(size_t numInputs) {
 #endif
   regs.take(ICStubReg);
 
-#ifdef ENABLE_JS_AOT
-  // Reserve the entry register used to initialize baseline frame indirection
-  // state. On x64 it aliases the nonallocatable scratch register, so reserve it
-  // without checking availability.
-  regs.takeUnchecked(AOTFuncPassReg);
-#endif
-
   switch (numInputs) {
     case 0:
       break;
