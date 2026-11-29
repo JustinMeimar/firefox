@@ -102,7 +102,7 @@ bool JitRuntime::initializeAOT(JSContext* cx) {
       return false;
     }
   }
-  return populateAOTIndirectionTable(cx) && captureAOTBaselineInterpreter(cx);
+  return populateAOTIndirectionTable(cx) && CaptureAOTBaselineInterpreter(cx);
 }
 
 bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {

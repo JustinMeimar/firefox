@@ -24,7 +24,10 @@
 #include "frontend/CompilationStencil.h"
 #include "gc/Zone.h"
 #include "jit/AOTImageGenerated.h"
+#include "jit/AOTInstaller.h"
 #include "jit/BaselineCacheIRCompiler.h"
+#include "jit/BaselineCodeGen.h"
+#include "jit/BaselineCompileTask.h"
 #include "jit/BaselineJIT.h"
 #include "jit/CacheIR.h"
 #include "jit/JitCode.h"
@@ -33,6 +36,7 @@
 #include "jit/JitScript.h"
 #include "jit/JitSpewer.h"
 #include "jit/JitZone.h"
+#include "jit/Linker.h"
 #include "js/ErrorReport.h"
 #include "js/Printer.h"
 #include "js/Printf.h"
@@ -46,6 +50,7 @@
 #include "jit/JitScript-inl.h"
 #include "vm/JSObject-inl.h"
 #include "vm/JSScript-inl.h"
+#include "vm/Realm-inl.h"
 
 namespace js::jit {
 
@@ -320,6 +325,85 @@ bool AOTArtifactRecorder::recordICStub(JSContext* cx, JitCode* code,
   return record(cx, code, AOTBlobKind::InlineCacheStub, 0,
                 EncodeKey_InlineCacheStub(md),
                 EncodeMetadata_InlineCacheStub(md));
+}
+
+bool CaptureAOTBaselineInterpreter(JSContext* cx) {
+  JitRuntime* jrt = cx->runtime()->jitRuntime();
+  if (jrt->baselineInterpreter().code()->isStaticCode() ||
+      !jrt->aotPolicy().shouldCapture(AOTBlobKind::BaselineInterpreter)) {
+    return true;
+  }
+
+  TempAllocator temp(&cx->tempLifoAlloc());
+  StackMacroAssembler masm(cx, temp, &jrt->aotIndirectionTable());
+  BaselineInterpreterGenerator generator(cx, temp, masm);
+  BaselineInterpreter interpreter;
+  if (!generator.generate(cx, interpreter)) {
+    return false;
+  }
+  JitSpew(JitSpew_BaselineAOT, "blinterp AOT capture ok: bytes=%zu",
+          size_t(masm.instructionsSize()));
+
+  AOTArtifactRecorder* recorder = jrt->aotRecorder();
+  return !recorder || recorder->recordInterpreter(cx, interpreter.code(),
+                                                  interpreter.metadata());
+}
+
+bool CaptureAOTBaselineScript(JSContext* cx, const BaselineSnapshot& snapshot) {
+  JitRuntime* jrt = cx->runtime()->jitRuntime();
+  if (!jrt->aotPolicy().shouldCapture(AOTBlobKind::BaselineFunction)) {
+    return true;
+  }
+
+  JSScript* script = snapshot.script();
+  bool realmIndependent =
+      JS::Prefs::experimental_self_hosted_cache() && script->selfHosted();
+  mozilla::Maybe<JSAutoNullableRealm> ar;
+  if (realmIndependent) {
+    ar.emplace(cx, nullptr);
+  }
+
+  // Debugger traps embed runtime addresses even when disabled, so shared code
+  // never has debug instrumentation.
+  BaselineSnapshot sharedSnapshot(
+      script, snapshot.globalLexical(), snapshot.globalThis(),
+      snapshot.baseWarmUpThreshold(), snapshot.isIonCompileable(),
+      /* compileDebugInstrumentation = */ false);
+  BaselineFunctionKey key;
+  if (!InitBaselineFunctionKey(script, sharedSnapshot.baseWarmUpThreshold(),
+                               sharedSnapshot.isIonCompileable(), &key)) {
+    ReportOutOfMemory(cx);
+    return false;
+  }
+
+  TempAllocator temp(&cx->tempLifoAlloc());
+  StackMacroAssembler masm(cx, temp, &jrt->aotIndirectionTable());
+  BaselineCompiler compiler(temp, CompileRuntime::get(cx->runtime()), masm,
+                            &sharedSnapshot);
+  if (!compiler.init() || compiler.compileOffThread() != Method_Compiled) {
+    ReportOutOfMemory(cx);
+    return false;
+  }
+  JitSpew(JitSpew_BaselineAOT, "baseline func AOT capture ok: %s:%u bytes=%zu",
+          script->filename() ? script->filename() : "<null>",
+          unsigned(script->lineno()), size_t(masm.instructionsSize()));
+
+  AOTArtifactRecorder* recorder = jrt->aotRecorder();
+  if (!recorder) {
+    return true;
+  }
+  mozilla::Maybe<AutoAllocInAtomsZone> allocInAtomsZone;
+  if (realmIndependent) {
+    allocInAtomsZone.emplace(cx);
+  }
+  Linker linker(masm);
+  JitCode* code = linker.newCode(cx, CodeKind::Baseline);
+  if (!code) {
+    return false;
+  }
+  return recorder->recordBaselineFunction(cx, code, key,
+                                          ComputeBaselineProbeHash(script),
+                                          compiler.extractAOTMetadata());
 }
 
 bool CaptureAOTICStub(JSContext* cx, CacheKind kind,

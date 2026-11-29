@@ -15,8 +15,8 @@
 #include "gc/GCContext.h"
 #include "gc/PublicIterators.h"
 #ifdef ENABLE_JS_AOT
-#  include "jit/AOTImage.h"
 #  include "jit/AOTInstaller.h"
+#  include "jit/AOTRecorder.h"
 #endif
 #include "jit/AutoWritableJitCode.h"
 #include "jit/BaselineCodeGen.h"
@@ -30,9 +30,6 @@
 #include "jit/JitCommon.h"
 #include "jit/JitRuntime.h"
 #include "jit/JitSpewer.h"
-#ifdef ENABLE_JS_AOT
-#  include "jit/Linker.h"
-#endif
 #include "jit/MacroAssembler.h"
 #include "js/friend/StackLimits.h"  // js::AutoCheckRecursionLimit
 #include "vm/Interpreter.h"
@@ -388,58 +385,6 @@ bool jit::DispatchOffThreadBaselineBatch(JSContext* cx) {
   return DispatchOffThreadBaselineBatchImpl(cx, /* isEager = */ false);
 }
 
-#ifdef ENABLE_JS_AOT
-static bool CaptureAOTBaselineScript(JSContext* cx,
-                                     const BaselineSnapshot& snapshot) {
-  JSScript* script = snapshot.script();
-  mozilla::Maybe<JSAutoNullableRealm> ar;
-  if (JS::Prefs::experimental_self_hosted_cache() && script->selfHosted()) {
-    ar.emplace(cx, nullptr);
-  }
-  TempAllocator dumpTemp(&cx->tempLifoAlloc());
-  StackMacroAssembler dumpMasm(
-      cx, dumpTemp, &cx->runtime()->jitRuntime()->aotIndirectionTable());
-  // Even disabled debugger traps embed runtime addresses. Capture the
-  // shareable code while compiling the debug variant for this runtime.
-  BaselineSnapshot aotSnapshot(
-      script, snapshot.globalLexical(), snapshot.globalThis(),
-      snapshot.baseWarmUpThreshold(), snapshot.isIonCompileable(), false);
-  BaselineFunctionKey key;
-  if (!InitBaselineFunctionKey(script, aotSnapshot.baseWarmUpThreshold(),
-                               aotSnapshot.isIonCompileable(), &key)) {
-    ReportOutOfMemory(cx);
-    return false;
-  }
-  BaselineCompiler dumpCompiler(dumpTemp, CompileRuntime::get(cx->runtime()),
-                                dumpMasm, &aotSnapshot);
-  if (!dumpCompiler.init() ||
-      dumpCompiler.compileOffThread() != Method_Compiled) {
-    ReportOutOfMemory(cx);
-    return false;
-  }
-  JitSpew(JitSpew_BaselineAOT, "baseline func AOT capture ok: %s:%u bytes=%zu",
-          script->filename() ? script->filename() : "<null>",
-          unsigned(script->lineno()), size_t(dumpMasm.instructionsSize()));
-  if (AOTArtifactRecorder* rec = cx->runtime()->jitRuntime()->aotRecorder()) {
-    mozilla::Maybe<AutoAllocInAtomsZone> allocInAtomsZone;
-    if (JS::Prefs::experimental_self_hosted_cache() && script->selfHosted()) {
-      allocInAtomsZone.emplace(cx);
-    }
-    Linker linker(dumpMasm);
-    JitCode* dumpCode = linker.newCode(cx, CodeKind::Baseline);
-    if (!dumpCode) {
-      return false;
-    }
-    BaselineScriptMetadata dumpMd = dumpCompiler.extractAOTMetadata();
-    if (!rec->recordBaselineFunction(
-            cx, dumpCode, key, ComputeBaselineProbeHash(script), dumpMd)) {
-      return false;
-    }
-  }
-  return true;
-}
-#endif
-
 static MethodStatus BaselineCompileImpl(JSContext* cx, JSScript* script,
                                         BaselineOptions options,
                                         BaselineCompileBatch* batch) {
@@ -500,8 +445,7 @@ static MethodStatus BaselineCompileImpl(JSContext* cx, JSScript* script,
                             compileDebugInstrumentation);
 
 #ifdef ENABLE_JS_AOT
-  if (policy.shouldCapture(AOTBlobKind::BaselineFunction) &&
-      !CaptureAOTBaselineScript(cx, snapshot)) {
+  if (!CaptureAOTBaselineScript(cx, snapshot)) {
     return Method_Error;
   }
 #endif
@@ -1590,30 +1534,3 @@ void JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
   }
 #endif
 }
-
-#ifdef ENABLE_JS_AOT
-bool JitRuntime::captureAOTBaselineInterpreter(JSContext* cx) {
-  if (!IsBaselineInterpreterEnabled() || baselineInterpreter_.code()->isStaticCode() ||
-      !aotPolicy().shouldCapture(AOTBlobKind::BaselineInterpreter)) {
-    return true;
-  }
-
-  TempAllocator temp(&cx->tempLifoAlloc());
-  StackMacroAssembler masm(cx, temp, &aotIndirectionTable());
-  BaselineInterpreterGenerator generator(cx, temp, masm);
-  BaselineInterpreter capturedInterpreter;
-  if (!generator.generate(cx, capturedInterpreter)) {
-    return false;
-  }
-  JitSpew(JitSpew_BaselineAOT, "blinterp AOT capture ok: bytes=%zu",
-          size_t(masm.instructionsSize()));
-  if (AOTArtifactRecorder* recorder =
-          cx->runtime()->jitRuntime()->aotRecorder()) {
-    if (!recorder->recordInterpreter(cx, capturedInterpreter.code(),
-                                     capturedInterpreter.metadata())) {
-      return false;
-    }
-  }
-  return true;
-}
-#endif

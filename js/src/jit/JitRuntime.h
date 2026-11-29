@@ -253,7 +253,6 @@ class JitRuntime {
 
   [[nodiscard]] bool initializeAOT(JSContext* cx);
   [[nodiscard]] bool populateAOTIndirectionTable(JSContext* cx);
-  [[nodiscard]] bool captureAOTBaselineInterpreter(JSContext* cx);
 #endif
 
   bool generateTrampolines(JSContext* cx);

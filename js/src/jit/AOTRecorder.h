@@ -27,6 +27,7 @@ struct BaselineInterpreterMetadata;
 struct BaselineScriptMetadata;
 struct AOTICStubMetadata;
 struct BaselineFunctionKey;
+class BaselineSnapshot;
 enum class CacheKind : uint8_t;
 class CacheIRWriter;
 
@@ -77,9 +78,12 @@ class AOTArtifactRecorder {
   bool selfHostedComplete_ = false;
 };
 
-// When the policy captures stubs, compiles the stub again through the
-// indirection table and records it. Compiling validates the stub even when
+// When the policy captures a kind of code, these compile it again through the
+// indirection table and record it. Compiling validates the code even when
 // nothing is recorded.
+[[nodiscard]] bool CaptureAOTBaselineInterpreter(JSContext* cx);
+[[nodiscard]] bool CaptureAOTBaselineScript(JSContext* cx,
+                                            const BaselineSnapshot& snapshot);
 [[nodiscard]] bool CaptureAOTICStub(JSContext* cx, CacheKind kind,
                                     const CacheIRWriter& writer,
                                     uint32_t stubDataOffset);
