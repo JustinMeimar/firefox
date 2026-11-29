@@ -178,9 +178,9 @@ static bool InstallBaselineInterpreterCode(JSContext* cx,
 }
 
 bool InstallAOTBaselineInterpreter(JSContext* cx, BaselineInterpreter& interp) {
-  MOZ_ASSERT(cx->runtime()->jitRuntime()->aotPolicy().shouldLoad(
-      AOTBlobKind::BaselineInterpreter));
-  if (cx->runtime()->geckoProfiler().enabled() || coverage::IsLCovEnabled()) {
+  if (!cx->runtime()->jitRuntime()->aotPolicy().shouldLoad(
+          AOTBlobKind::BaselineInterpreter) ||
+      cx->runtime()->geckoProfiler().enabled() || coverage::IsLCovEnabled()) {
     return false;
   }
 
@@ -262,7 +262,8 @@ bool InstallAOTBaselineScriptCopy(JSContext* cx, JSScript* script) {
 
 // Finds the matching baseline function artifact and installs its static code.
 // On failure the script remains unchanged.
-bool TryInstallAOTBaselineScript(JSContext* cx, JS::HandleScript script) {
+static bool TryInstallAOTBaselineScript(JSContext* cx,
+                                        JS::HandleScript script) {
   JitRuntime* jrt = cx->runtime()->jitRuntime();
   if (!jrt->aotPolicy().shouldLoad(AOTBlobKind::BaselineFunction) ||
       jrt->isProfilerInstrumentationEnabled(cx->runtime())) {
@@ -380,6 +381,27 @@ bool TryInstallAOTBaselineScript(JSContext* cx, JS::HandleScript script) {
           script->filename() ? script->filename() : "<null>",
           unsigned(script->lineno()), size_t(code.size()));
   return true;
+}
+
+mozilla::Maybe<MethodStatus> LoadAOTBaselineScript(
+    JSContext* cx, JS::HandleScript script, bool compileDebugInstrumentation) {
+  if (!compileDebugInstrumentation) {
+    if (TryInstallAOTBaselineScript(cx, script)) {
+      return mozilla::Some(Method_Compiled);
+    }
+    if (cx->isExceptionPending()) {
+      return mozilla::Some(Method_Error);
+    }
+  }
+  const AOTPolicy& policy = cx->runtime()->jitRuntime()->aotPolicy();
+  if (policy.shouldLoad(AOTBlobKind::BaselineFunction) &&
+      policy.missBehavior() == AOTMissBehavior::Fail) {
+    MOZ_CRASH("AOT baseline function miss under --aot-enforce");
+  }
+  if (policy.missBehavior() == AOTMissBehavior::StayInTier) {
+    return mozilla::Some(Method_CantCompile);
+  }
+  return mozilla::Nothing();
 }
 
 bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone) {

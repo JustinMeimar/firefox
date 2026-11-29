@@ -410,22 +410,9 @@ static MethodStatus BaselineCompileImpl(JSContext* cx, JSScript* script,
 
   Rooted<JSScript*> rooted(cx, script);
 #ifdef ENABLE_JS_AOT
-  const AOTPolicy& policy = cx->runtime()->jitRuntime()->aotPolicy();
-  if (policy.shouldLoad(AOTBlobKind::BaselineFunction)) {
-    if (!compileDebugInstrumentation) {
-      if (TryInstallAOTBaselineScript(cx, rooted)) {
-        return Method_Compiled;
-      }
-      if (cx->isExceptionPending()) {
-        return Method_Error;
-      }
-    }
-    if (policy.missBehavior() == AOTMissBehavior::Fail) {
-      MOZ_CRASH("AOT baseline function miss under --aot-enforce");
-    }
-  }
-  if (policy.missBehavior() == AOTMissBehavior::StayInTier) {
-    return Method_CantCompile;
+  if (mozilla::Maybe<MethodStatus> status =
+          LoadAOTBaselineScript(cx, rooted, compileDebugInstrumentation)) {
+    return *status;
   }
 #endif
   if (!BaselineCompiler::PrepareToCompile(cx, rooted,
@@ -1475,8 +1462,7 @@ bool jit::GenerateBaselineInterpreter(JSContext* cx,
                                       BaselineInterpreter& interpreter) {
   if (IsBaselineInterpreterEnabled()) {
 #ifdef ENABLE_JS_AOT
-    if (cx->runtime()->jitRuntime()->aotPolicy().shouldLoad(AOTBlobKind::BaselineInterpreter) &&
-        InstallAOTBaselineInterpreter(cx, interpreter)) {
+    if (InstallAOTBaselineInterpreter(cx, interpreter)) {
       return true;
     }
     if (cx->isExceptionPending()) {

@@ -7,10 +7,13 @@
 #ifndef jit_AOTInstaller_h
 #define jit_AOTInstaller_h
 
+#include "mozilla/Maybe.h"
+
 #include <cstdint>
 
 #include "jstypes.h"
 
+#include "jit/JitContext.h"
 #include "js/RootingAPI.h"
 #include "js/TypeDecls.h"
 
@@ -46,8 +49,10 @@ class JitZone;
 [[nodiscard]] bool InstallAOTBaselineScriptCopy(JSContext* cx,
                                                 JSScript* script);
 
-[[nodiscard]] bool TryInstallAOTBaselineScript(JSContext* cx,
-                                               JS::HandleScript script);
+// The status of a baseline compilation the policy settles without compiling,
+// either by installing the image's code or by staying in the interpreter.
+mozilla::Maybe<MethodStatus> LoadAOTBaselineScript(
+    JSContext* cx, JS::HandleScript script, bool compileDebugInstrumentation);
 
 [[nodiscard]] bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone);
 
