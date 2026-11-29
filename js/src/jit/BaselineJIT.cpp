@@ -933,6 +933,9 @@ BaselineScript* BaselineScript::Copy(JSContext* cx, BaselineScript* bs) {
   }
 
   script->setMethod(bs->method());
+#ifdef ENABLE_JS_AOT
+  script->aotPreambleTrampoline_ = bs->aotPreambleTrampoline_;
+#endif
   script->copyRetAddrEntries(bs->retAddrEntries().data());
   script->copyOSREntries(bs->osrEntries().data());
   script->copyDebugTrapEntries(bs->debugTrapEntries().data());
