@@ -39,10 +39,25 @@
 #include "jit/MacroAssembler-inl.h"
 #include "vm/BytecodeIterator-inl.h"
 #include "vm/BytecodeLocation-inl.h"
+#include "vm/JSContext-inl.h"
 #include "vm/JSScript-inl.h"
 #include "vm/Realm-inl.h"
 
 namespace js::jit {
+
+JitCode* JitCode::NewStatic(JSContext* cx, uint8_t* code, uint32_t codeSize,
+                            CodeKind kind) {
+  JitCode* codeObj = cx->newCell<JitCode, NoGC>(code, /* bufferSize = */ 0,
+                                                /* headerSize = */ 0,
+                                                /* pool = */ nullptr, kind);
+  if (!codeObj) {
+    ReportOutOfMemory(cx);
+    return nullptr;
+  }
+  codeObj->isStaticCode_ = true;
+  codeObj->insnSize_ = codeSize;
+  return codeObj;
+}
 
 uint32_t ComputeBaselineProbeHash(JSScript* script) {
   return uint32_t(script->sharedData()->hash());

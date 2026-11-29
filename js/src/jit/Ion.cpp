@@ -617,22 +617,6 @@ template JitCode* JitCode::New<NoGC>(JSContext* cx, uint8_t* code,
                                      uint32_t bufferSize, uint32_t headerSize,
                                      ExecutablePool* pool, CodeKind kind);
 
-#ifdef ENABLE_JS_AOT
-JitCode* JitCode::NewStatic(JSContext* cx, uint8_t* code, uint32_t codeSize,
-                            CodeKind kind) {
-  JitCode* codeObj = cx->newCell<JitCode, NoGC>(code, /* bufferSize = */ 0,
-                                                /* headerSize = */ 0,
-                                                /* pool = */ nullptr, kind);
-  if (!codeObj) {
-    ReportOutOfMemory(cx);
-    return nullptr;
-  }
-  codeObj->isStaticCode_ = true;
-  codeObj->insnSize_ = codeSize;
-  return codeObj;
-}
-#endif
-
 void JitCode::copyFrom(MacroAssembler& masm) {
   // Store the JitCode pointer in the JitCodeHeader so we can recover the
   // gcthing from relocation tables.
@@ -651,13 +635,10 @@ void JitCode::copyFrom(MacroAssembler& masm) {
 }
 
 void JitCode::traceChildren(JSTracer* trc) {
-#ifdef ENABLE_JS_AOT
-  // Static AOT code carries no relocation tables, so there are no
-  // children to trace.
+  // Static code has no relocation tables.
   if (isStaticCode_) {
     return;
   }
-#endif
 
   // Note that we cannot mark invalidated scripts, since we've basically
   // corrupted the code stream by injecting bailouts.
@@ -678,14 +659,11 @@ void JitCode::traceChildren(JSTracer* trc) {
 }
 
 void JitCode::finalize(JS::GCContext* gcx) {
-#ifdef ENABLE_JS_AOT
-  // Static code has no executable pool or allocation header. Its text remains
-  // valid after the wrapper is collected, so skip the usual ownership check.
+  // Static code outlives its wrapper and has no pool to release.
   if (isStaticCode_) {
     setHeaderPtr(nullptr);
     return;
   }
-#endif
 
   // If this jitcode had a bytecode map, either the entry has been removed
   // from the table, or it has been detached (jitcode_ set to null) because
