@@ -248,18 +248,12 @@ class JitRuntime {
 
 #ifdef ENABLE_JS_AOT
   AOTIndirectionTable aotIndirectionTable_;
-  WriteOnceData<UniquePtr<const AOTPolicy>> aotPolicy_;
-
- public:
-  const AOTPolicy& aotPolicy() const { return *aotPolicy_.ref(); }
-  [[nodiscard]] bool captureAOTBaselineInterpreter(JSContext* cx);
-
-  AOTArtifactRecorder* aotRecorder() const { return aotRecorder_.get(); }
-  [[nodiscard]] bool ensureAOTRecorder(JSContext* cx);
-
- private:
+  AOTPolicy aotPolicy_;
   js::UniquePtr<AOTArtifactRecorder> aotRecorder_;
 
+  [[nodiscard]] bool initializeAOT(JSContext* cx);
+  [[nodiscard]] bool populateAOTIndirectionTable(JSContext* cx);
+  [[nodiscard]] bool captureAOTBaselineInterpreter(JSContext* cx);
 #endif
 
   bool generateTrampolines(JSContext* cx);
@@ -355,11 +349,12 @@ class JitRuntime {
   [[nodiscard]] bool initialize(JSContext* cx);
 
 #ifdef ENABLE_JS_AOT
+  const AOTPolicy& aotPolicy() const { return aotPolicy_; }
+  AOTArtifactRecorder* aotRecorder() const { return aotRecorder_.get(); }
   AOTIndirectionTable& aotIndirectionTable() { return aotIndirectionTable_; }
   const AOTIndirectionTable& aotIndirectionTable() const {
     return aotIndirectionTable_;
   }
-  [[nodiscard]] bool populateAOTIndirectionTable(JSContext* cx);
 
   // Creates the entry for static code, which supplies the indirection table
   // in the register that code expects.

@@ -9,9 +9,38 @@
 #include "mozilla/Assertions.h"
 #include "mozilla/Maybe.h"
 
+#include "builtin/Array.h"
+#include "builtin/AtomicsObject.h"
+#include "builtin/DataViewObject.h"
+#include "builtin/MapObject.h"
+#include "builtin/Math.h"
+#include "builtin/WeakMapObject.h"
+#include "builtin/WeakSetObject.h"
 #include "jit/AOTPolicy.h"
+#include "jit/JitRuntime.h"
+#include "jit/Linker.h"
+#include "js/Wrapper.h"
+#include "proxy/DeadObjectProxy.h"
+#include "proxy/DOMProxy.h"
 #include "util/Text.h"
+#include "vm/ArgumentsObject.h"
+#include "vm/ArrayBufferObject.h"
+#include "vm/ArrayObject.h"
+#include "vm/BoundFunctionObject.h"
+#include "vm/DateObject.h"
+#include "vm/DateTime.h"
+#include "vm/EnvironmentObject.h"
+#include "vm/GeneratorObject.h"
+#include "vm/Iteration.h"
 #include "vm/JSContext.h"
+#include "vm/JSFunction.h"
+#include "vm/NativeObject.h"
+#include "vm/PlainObject.h"
+#include "vm/SharedArrayObject.h"
+#include "vm/TypedArrayObject.h"
+
+#include "jit/ABIFunctionList-inl.h"
+#include "jit/MacroAssembler-inl.h"
 
 namespace js::jit {
 
@@ -62,6 +91,99 @@ mozilla::Maybe<AOTSlot> AOTIndirectionTable::findSlot(uintptr_t value) const {
     }
   }
   return mozilla::Nothing();
+}
+
+bool JitRuntime::initializeAOT(JSContext* cx) {
+  if (!aotPolicy_.enabled() || !IsBaselineInterpreterEnabled()) {
+    return true;
+  }
+  if (const char* dir = aotPolicy_.recordDirectory()) {
+    aotRecorder_ = cx->make_unique<AOTArtifactRecorder>();
+    if (!aotRecorder_ || !aotRecorder_->init(cx, dir)) {
+      return false;
+    }
+  }
+  return populateAOTIndirectionTable(cx) && captureAOTBaselineInterpreter(cx);
+}
+
+bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
+  if (!ensureDebugTrapHandler(cx, DebugTrapHandlerKind::Interpreter) ||
+      !ensureDebugTrapHandler(cx, DebugTrapHandlerKind::Compiler)) {
+    return false;
+  }
+
+  JSRuntime* rt = cx->runtime();
+
+  uint32_t abiIdx = 0;
+  auto setABI = [&](auto fp) {
+    MOZ_RELEASE_ASSERT(abiIdx < AOTMaxABIFunctions, "raise AOTMaxABIFunctions");
+    aotIndirectionTable_.set(AOTSlotForABIFn(abiIdx++),
+                             uintptr_t(JS_FUNC_TO_DATA_PTR(void*, fp)));
+  };
+
+#define SET_ABI(fp) setABI(fp);
+#define SET_TYPED_ABI(fp, type) setABI(static_cast<type>(fp));
+  ABIFUNCTION_LIST(SET_ABI)
+  ABIFUNCTION_AND_TYPE_LIST(SET_TYPED_ABI)
+#undef SET_TYPED_ABI
+#undef SET_ABI
+
+  // Targets that code generation computes rather than names.
+  for (uint8_t fun = 0; fun <= uint8_t(UnaryMathFunction::Round); fun++) {
+    setABI(GetUnaryMathFunctionPtr(UnaryMathFunction(fun)));
+  }
+  for (Scalar::Type type : {Scalar::Int8, Scalar::Uint8, Scalar::Int16,
+                            Scalar::Uint16, Scalar::Int32, Scalar::Uint32}) {
+    setABI(AtomicsCompareExchange(type));
+    setABI(AtomicsExchange(type));
+    setABI(AtomicsAdd(type));
+    setABI(AtomicsSub(type));
+    setABI(AtomicsAnd(type));
+    setABI(AtomicsOr(type));
+    setABI(AtomicsXor(type));
+  }
+#define SET_TYPED_ARRAY_CONSTRUCTOR(_, T, N) \
+    setABI(TypedArrayConstructorNative(Scalar::N));
+  JS_FOR_EACH_TYPED_ARRAY(SET_TYPED_ARRAY_CONSTRUCTOR)
+#undef SET_TYPED_ARRAY_CONSTRUCTOR
+  setABI(ArrayConstructor);
+  using BigIntCompareFn = bool (*)(BigInt*, BigInt*);
+  setABI(BigIntCompareFn(BigIntEqual<EqualityKind::Equal>));
+  setABI(BigIntCompareFn(BigIntEqual<EqualityKind::NotEqual>));
+  setABI(BigIntCompareFn(BigIntCompare<ComparisonKind::LessThan>));
+  setABI(BigIntCompareFn(BigIntCompare<ComparisonKind::GreaterThanOrEqual>));
+
+#define AOT_SLOT(name, expr) \
+    aotIndirectionTable_.setPointer(AOTSlot::name, expr);
+#include "jit/AOTSlots.tbl"
+#undef AOT_SLOT
+
+  size_t n = functionWrapperOffsets_.length();
+  MOZ_RELEASE_ASSERT(n <= AOTMaxVMWrappers, "raise AOTMaxVMWrappers");
+  for (size_t i = 0; i < n; i++) {
+    aotIndirectionTable_.set(
+        AOTSlotForVMWrapper(i),
+        uintptr_t(trampolineCode(functionWrapperOffsets_[i]).value));
+  }
+
+  return true;
+}
+
+JitCode* JitRuntime::generateAOTPreamble(JSContext* cx, JitCode* target,
+                                         Register passReg) {
+  mozilla::Maybe<JitContext> jctx;
+  if (!MaybeGetJitContext()) {
+    jctx.emplace(cx);
+  }
+  TempAllocator temp(&cx->tempLifoAlloc());
+  StackMacroAssembler masm(cx, temp);
+  AutoCreatedBy acb(masm, "JitRuntime::generateAOTPreamble");
+
+  masm.movePtr(ImmPtr(aotIndirectionTable_.baseAddress()), passReg);
+  masm.jump(ImmPtr(target->raw()));
+
+  Linker linker(masm);
+  return linker.newCode(cx, CodeKind::Other);
 }
 
 }  // namespace js::jit
