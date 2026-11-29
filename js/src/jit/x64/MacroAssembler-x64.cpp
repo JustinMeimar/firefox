@@ -787,7 +787,7 @@ void MacroAssemblerX64::profilerEnterFrame(Register framePtr,
 }
 
 void MacroAssemblerX64::profilerExitFrame() {
-  jump(asMasm().runtime()->jitRuntime()->getProfilerExitFrameTail());
+  asMasm().jump(asMasm().runtime()->jitRuntime()->getProfilerExitFrameTail());
 }
 
 Assembler::Condition MacroAssemblerX64::testStringTruthy(

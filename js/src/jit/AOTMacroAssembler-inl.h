@@ -119,6 +119,14 @@ inline void MacroAssembler::jump(TrampolinePtr code) {
   MacroAssemblerSpecific::jump(code);
 }
 
+inline void MacroAssembler::jump(JitCode* code) {
+  if (isAOT()) {
+    jump(TrampolinePtr(code->raw()));
+    return;
+  }
+  MacroAssemblerSpecific::jump(code);
+}
+
 }  // namespace js::jit
 
 #endif  // ENABLE_JS_AOT

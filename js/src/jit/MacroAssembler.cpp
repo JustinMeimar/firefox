@@ -2819,20 +2819,6 @@ void MacroAssembler::branchIfProfilingDisabled(Label* label) {
   }
 }
 
-uint32_t MacroAssembler::callVMWrapper(VMFunctionId id, Register scratch) {
-#ifdef ENABLE_JS_AOT
-  if (MOZ_UNLIKELY(isAOT())) {
-    AOTSlot slot = AOTSlotForVMWrapper(uint32_t(id));
-    MOZ_ASSERT(aotTable().get(slot) ==
-               uintptr_t(runtime()->jitRuntime()->getVMWrapper(id).value));
-    AutoProfilerCallInstrumentation profiler(*this);
-    emitAOTSlotCall(slot, scratch);
-    return currentOffset();
-  }
-#endif
-  return callJit(runtime()->jitRuntime()->getVMWrapper(id));
-}
-
 void MacroAssembler::writeDispatchTableEntry(uint32_t tableOffset, size_t index,
                                              const Label& handler) {
   MOZ_ASSERT(handler.bound());

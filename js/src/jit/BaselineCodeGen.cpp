@@ -904,7 +904,9 @@ bool BaselineCodeGen<Handler>::callVMInternal(VMFunctionId id,
   inCall_ = false;
 #endif
 
+  TrampolinePtr code = runtime->jitRuntime()->getVMWrapper(id);
   const VMFunctionData& fun = GetVMFunction(id);
+
   uint32_t argSize = GetVMFunctionArgSize(fun);
 
   // Assert all arguments were pushed.
@@ -923,7 +925,7 @@ bool BaselineCodeGen<Handler>::callVMInternal(VMFunctionId id,
     masm.push(FrameDescriptor(FrameType::BaselineJS));
   }
   // Perform the call.
-  uint32_t callOffset = masm.callVMWrapper(id, R0.scratchReg());
+  uint32_t callOffset = masm.callJit(code);
 
   // Pop arguments from framePushed.
   masm.implicitPop(argSize);
@@ -2197,18 +2199,7 @@ void BaselineCodeGen<Handler>::emitProfilerExitFrame() {
   // jump. Starts off initially disabled.
   Label noInstrument;
   CodeOffset toggleOffset = masm.toggledJump(&noInstrument);
-#ifdef ENABLE_JS_AOT
-  if (masm.isAOT()) {
-    Register ptrReg = R1.scratchReg();
-    masm.movePtr(
-        ImmPtr(runtime->jitRuntime()->getProfilerExitFrameTail().value),
-        ptrReg);
-    masm.jump(ptrReg);
-  } else
-#endif
-  {
-    masm.profilerExitFrame();
-  }
+  masm.profilerExitFrame();
   masm.bind(&noInstrument);
 
   // Store the start offset in the appropriate location.
@@ -7472,19 +7463,10 @@ bool BaselineInterpreterGenerator::emitInterpreterLoop() {
   // Emit debug trap handler code (target of patchable call instructions). This
   // is just a tail call to the debug trap handler trampoline code.
   {
-    debugTrapHandlerOffset_ = masm.currentOffset();
     JitCode* handlerCode = runtime->jitRuntime()->debugTrapHandler(
         DebugTrapHandlerKind::Interpreter);
-#ifdef ENABLE_JS_AOT
-    if (masm.isAOT()) {
-      Register ptrReg = R1.scratchReg();
-      masm.movePtr(ImmPtr(handlerCode->raw()), ptrReg);
-      masm.jump(ptrReg);
-    } else
-#endif
-    {
-      masm.jump(handlerCode);
-    }
+    debugTrapHandlerOffset_ = masm.currentOffset();
+    masm.jump(handlerCode);
   }
 
   // Emit the table.

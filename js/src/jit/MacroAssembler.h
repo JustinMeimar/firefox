@@ -424,7 +424,6 @@ class MacroAssembler : public MacroAssemblerSpecific {
   void emitAOTCopyFrameTableBaseFromCaller(Register scratch);
 #endif
 
-  uint32_t callVMWrapper(VMFunctionId id, Register scratch);
   void writeDispatchTableEntry(uint32_t tableOffset, size_t index,
                                const Label& handler);
 
@@ -6146,6 +6145,7 @@ class MacroAssembler : public MacroAssemblerSpecific {
 
   using MacroAssemblerSpecific::jump;
   inline void jump(TrampolinePtr code);
+  inline void jump(JitCode* code);
 
   inline void loadRuntime(Register reg);
   inline void movePtr(TrampolinePtr ptr, Register dest);

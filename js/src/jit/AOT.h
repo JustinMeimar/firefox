@@ -34,12 +34,8 @@ extern const double MathRandomScaleInv;
 // pointers. Baseline and stub frames each store the table address used by
 // generated code.
 
-// The wrapper range is a fixed reservation because a trampoline is only
-// generated for a wrapper the first time something calls it, so the runtime
-// count is not known at compile time.
+// Fixed reservations, because neither count is visible from this header.
 static constexpr uint32_t AOTMaxVMWrappers = 512;
-
-// Reserved for the ABI functions, so that this header need not count them.
 static constexpr uint32_t AOTMaxABIFunctions = 512;
 
 enum class AOTSlot : uint32_t {
