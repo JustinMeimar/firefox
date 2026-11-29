@@ -200,7 +200,8 @@ DefaultJitOptions::DefaultJitOptions() {
     useAOTIC = mozilla::Some(overrideDefault("JIT_OPTION_useAOTIC", false));
   }
   if (getenv("JIT_OPTION_useAOTBaseline")) {
-    useAOTBaseline = mozilla::Some(overrideDefault("JIT_OPTION_useAOTBaseline", false));
+    useAOTBaseline =
+        mozilla::Some(overrideDefault("JIT_OPTION_useAOTBaseline", false));
   }
   if (const char* dir = getenv("JIT_OPTION_aotRecordDir")) {
     aotRecordDir = dir;
