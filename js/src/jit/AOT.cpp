@@ -66,8 +66,14 @@ bool AOTPolicy::init(JSContext* cx, const DefaultJitOptions& options) {
 }
 #endif
 
-
 const char* AOTSlotName(AOTSlot slot) {
+  MOZ_ASSERT(slot < AOTSlot::Count);
+  if (slot >= AOTSlot::ABIFn_Begin) {
+    return "ABIFn";
+  }
+  if (slot >= AOTSlot::VMWrapper_Begin) {
+    return "VMWrapper";
+  }
   switch (slot) {
 #define AOT_SLOT(name, ...) \
   case AOTSlot::name:       \
@@ -81,15 +87,7 @@ const char* AOTSlotName(AOTSlot slot) {
     default:
       break;
   }
-  uint32_t s = uint32_t(slot);
-  if (s >= uint32_t(AOTSlot::VMWrapper_Begin) &&
-      s < uint32_t(AOTSlot::VMWrapper_End)) {
-    return "VMWrapper";
-  }
-  if (s >= uint32_t(AOTSlot::ABIFn_Begin) && s < uint32_t(AOTSlot::ABIFn_End)) {
-    return "ABIFn";
-  }
-  return "Unknown";
+  MOZ_CRASH("Unexpected AOT slot");
 }
 
 bool IsAOTLinkSlot(AOTSlot slot) {
