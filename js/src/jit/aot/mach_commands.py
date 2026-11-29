@@ -2,8 +2,8 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+import functools
 import hashlib
-import importlib.util
 import logging
 import os
 import subprocess
@@ -12,24 +12,13 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
+from AOTImageFormat import AOTImageFormat
 from mach.decorators import Command, CommandArgument, SubCommand
 from mach.registrar import Registrar
-
-PACKER_PATH = Path(__file__).with_name("PackAOTImage.py")
-PACKER_SPEC = importlib.util.spec_from_file_location("ambermonkey_packer", PACKER_PATH)
-PACKER = importlib.util.module_from_spec(PACKER_SPEC)
-sys.path.insert(0, str(PACKER_PATH.parent))
-try:
-    PACKER_SPEC.loader.exec_module(PACKER)
-finally:
-    sys.path.pop(0)
-
+from mozbuild.base import BuildEnvironmentNotFoundException
+from PackAOTImage import AmberMonkeyError, iter_corpus, pack
 
 COMMAND = "ambermonkey"
-
-
-class AmberMonkeyError(Exception):
-    pass
 
 
 def _resolve_path(path, cwd=None):
@@ -69,7 +58,7 @@ def _expected_executables(command_context, paths):
 def _validate_configuration(command_context, paths):
     try:
         enabled = command_context.substs.get("ENABLE_JS_AOT")
-    except Exception as exc:
+    except BuildEnvironmentNotFoundException as exc:
         raise AmberMonkeyError(
             f"No configured build found at {paths['objdir']}. "
             "Set MOZCONFIG to the config used for your AOT build, "
@@ -100,11 +89,7 @@ def _validate_build(command_context, paths):
 
 def _load_corpus(corpus, format):
     corpus = _resolve_path(corpus)
-    try:
-        blobs = list(PACKER.iter_corpus(corpus, format))
-    except (OSError, ValueError) as exc:
-        raise AmberMonkeyError(f"Invalid corpus {corpus}: {exc}") from exc
-    return corpus, blobs
+    return corpus, list(iter_corpus(corpus, format))
 
 
 def _corpus_hash(corpus, paths):
@@ -121,10 +106,7 @@ def _corpus_hash(corpus, paths):
 
 def _read_image(path, format):
     path = _resolve_path(path)
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
-        raise AmberMonkeyError(f"Could not read AOT image {path}: {exc}") from exc
+    data = path.read_bytes()
     if len(data) < format.header.size:
         raise AmberMonkeyError(f"AOT image is truncated: {path}")
     header = format.header.unpack_from(data)
@@ -253,17 +235,24 @@ def _record_argv(shell, corpus, workload=None):
     return argv
 
 
-def _log_error(command_context, message):
-    command_context.log(logging.ERROR, COMMAND, {}, str(message))
-    return 1
+def _reporting_errors(command):
+    @functools.wraps(command)
+    def wrapper(command_context, *args, **kwargs):
+        try:
+            return command(command_context, *args, **kwargs)
+        except AmberMonkeyError as exc:
+            command_context.log(logging.ERROR, COMMAND, {}, str(exc))
+            return 1
+
+    return wrapper
 
 
 def _pack(command_context, corpus):
     paths = _paths(command_context)
     _validate_build(command_context, paths)
-    format = PACKER.AOTImageFormat.load(paths["format"])
+    format = AOTImageFormat.load(paths["format"])
     corpus, blobs = _load_corpus(corpus, format)
-    PACKER.pack(
+    pack(
         blobs,
         sorted(paths["identities"].glob("*.bin")),
         paths["image"],
@@ -340,22 +329,20 @@ def ambermonkey(command_context):
     "clean",
     description="Remove the generated AOT image; the next build embeds an empty image.",
 )
+@_reporting_errors
 def ambermonkey_clean(command_context):
-    try:
-        paths = _paths(command_context)
-        _validate_configuration(command_context, paths)
-        for name in ("image", "relocs"):
-            paths[name].unlink(missing_ok=True)
-        command_context.log(
-            logging.INFO,
-            COMMAND,
-            {},
-            f"Removed generated AOT image from {paths['image'].parent}.\n"
-            "Rebuild before recording a fresh corpus. Recorded corpora are preserved.",
-        )
-        return 0
-    except (AmberMonkeyError, OSError, ValueError) as exc:
-        return _log_error(command_context, exc)
+    paths = _paths(command_context)
+    _validate_configuration(command_context, paths)
+    for name in ("image", "relocs"):
+        paths[name].unlink(missing_ok=True)
+    command_context.log(
+        logging.INFO,
+        COMMAND,
+        {},
+        f"Removed generated AOT image from {paths['image'].parent}.\n"
+        "Rebuild before recording a fresh corpus. Recorded corpora are preserved.",
+    )
+    return 0
 
 
 @SubCommand(
@@ -369,39 +356,37 @@ def ambermonkey_clean(command_context):
 @CommandArgument(
     "--workload", "-w", default=None, help="Optional JS workload to record."
 )
+@_reporting_errors
 def ambermonkey_record(command_context, corpus, workload=None):
-    try:
-        paths = _paths(command_context)
-        _validate_build(command_context, paths)
-        if not paths["shell"].is_file():
-            raise AmberMonkeyError(
-                f"Recording requires a stage-1 JS shell at {paths['shell']}; "
-                "select an AOT-enabled JS-shell objdir."
-            )
-        corpus = _resolve_path(corpus)
-        corpus.mkdir(parents=True, exist_ok=True)
-        workload = _resolve_path(workload) if workload else None
-        if workload and not workload.is_file():
-            raise AmberMonkeyError(f"Workload does not exist: {workload}")
-        rc = command_context.run_process(
-            _record_argv(paths["shell"], corpus, workload),
-            explicit_env=_clean_environment(),
-            pass_thru=True,
-            ensure_exit_code=False,
+    paths = _paths(command_context)
+    _validate_build(command_context, paths)
+    if not paths["shell"].is_file():
+        raise AmberMonkeyError(
+            f"Recording requires a stage-1 JS shell at {paths['shell']}; "
+            "select an AOT-enabled JS-shell objdir."
         )
-        if rc:
-            return rc
-        corpus, blobs = _load_corpus(corpus, PACKER.AOTImageFormat.load(paths["format"]))
-        command_context.log(
-            logging.INFO,
-            COMMAND,
-            {},
-            f"Corpus:      {corpus}\n"
-            f"Corpus hash: {_corpus_hash(corpus, [Path(blob.source) for blob in blobs])}",
-        )
-        return 0
-    except (AmberMonkeyError, OSError, ValueError) as exc:
-        return _log_error(command_context, exc)
+    corpus = _resolve_path(corpus)
+    corpus.mkdir(parents=True, exist_ok=True)
+    workload = _resolve_path(workload) if workload else None
+    if workload and not workload.is_file():
+        raise AmberMonkeyError(f"Workload does not exist: {workload}")
+    rc = command_context.run_process(
+        _record_argv(paths["shell"], corpus, workload),
+        explicit_env=_clean_environment(),
+        pass_thru=True,
+        ensure_exit_code=False,
+    )
+    if rc:
+        return rc
+    corpus, blobs = _load_corpus(corpus, AOTImageFormat.load(paths["format"]))
+    command_context.log(
+        logging.INFO,
+        COMMAND,
+        {},
+        f"Corpus:      {corpus}\n"
+        f"Corpus hash: {_corpus_hash(corpus, [Path(blob.source) for blob in blobs])}",
+    )
+    return 0
 
 
 @SubCommand(
@@ -412,13 +397,11 @@ def ambermonkey_record(command_context, corpus, workload=None):
 @CommandArgument(
     "--corpus", required=True, help="Directory containing recorded .aotb files."
 )
+@_reporting_errors
 def ambermonkey_pack(command_context, corpus):
-    try:
-        result = _pack(command_context, corpus)
-        _print_summary(command_context, result)
-        return 0
-    except (AmberMonkeyError, OSError, ValueError) as exc:
-        return _log_error(command_context, exc)
+    result = _pack(command_context, corpus)
+    _print_summary(command_context, result)
+    return 0
 
 
 @SubCommand(
@@ -437,18 +420,16 @@ def ambermonkey_pack(command_context, corpus):
     default=12,
     help="Maximum directory entries to show; use 0 for totals only.",
 )
+@_reporting_errors
 def ambermonkey_show_image(command_context, image=None, limit=12):
-    try:
-        if limit < 0:
-            raise AmberMonkeyError("--limit must be zero or greater.")
-        paths = _paths(command_context)
-        path = _resolve_path(image) if image else paths["image"]
-        format = PACKER.AOTImageFormat.load(paths["format"])
-        preview = _format_image_preview(_read_image(path, format), limit)
-        command_context.log(logging.INFO, COMMAND, {}, preview)
-        return 0
-    except (AmberMonkeyError, OSError, ValueError) as exc:
-        return _log_error(command_context, exc)
+    if limit < 0:
+        raise AmberMonkeyError("--limit must be zero or greater.")
+    paths = _paths(command_context)
+    path = _resolve_path(image) if image else paths["image"]
+    format = AOTImageFormat.load(paths["format"])
+    preview = _format_image_preview(_read_image(path, format), limit)
+    command_context.log(logging.INFO, COMMAND, {}, preview)
+    return 0
 
 
 @SubCommand(
@@ -456,66 +437,61 @@ def ambermonkey_show_image(command_context, image=None, limit=12):
     "relink",
     description="Relink binaries with the currently packed objdir image.",
 )
+@_reporting_errors
 def ambermonkey_relink(command_context):
-    try:
-        paths = _paths(command_context)
-        _validate_build(command_context, paths)
-        if not paths["image"].is_file() or not paths["relocs"].is_file():
-            raise AmberMonkeyError(
-                "No packed objdir image found; run `./mach ambermonkey pack --corpus PATH` first."
-            )
-        return _relink(command_context)
-    except (AmberMonkeyError, OSError, ValueError) as exc:
-        return _log_error(command_context, exc)
-
+    paths = _paths(command_context)
+    _validate_build(command_context, paths)
+    if not paths["image"].is_file() or not paths["relocs"].is_file():
+        raise AmberMonkeyError(
+            "No packed objdir image found; run `./mach ambermonkey pack --corpus PATH` first."
+        )
+    return _relink(command_context)
 
 @SubCommand(
     "ambermonkey", "test", description="Record jit-tests and test the linked AOT image."
 )
+@_reporting_errors
 def ambermonkey_test(command_context):
-    try:
-        paths = _paths(command_context)
-        _validate_build(command_context, paths)
-        if not paths["shell"].is_file():
-            raise AmberMonkeyError(
-                f"Testing requires a JS shell at {paths['shell']}; "
-                "select an AOT-enabled JS-shell objdir."
-            )
-        mach = [
-            sys.executable,
-            str(Path(command_context.topsrcdir) / "mach"),
-            "ambermonkey",
-        ]
-        jit_test = (
-            Path(command_context.topsrcdir) / "js" / "src" / "jit-test" / "jit_test.py"
+    paths = _paths(command_context)
+    _validate_build(command_context, paths)
+    if not paths["shell"].is_file():
+        raise AmberMonkeyError(
+            f"Testing requires a JS shell at {paths['shell']}; "
+            "select an AOT-enabled JS-shell objdir."
         )
-        with tempfile.TemporaryDirectory(prefix="ambermonkey-corpus-") as corpus:
-            _run_test_stage(
-                command_context,
-                "recording builtins",
-                mach + ["record", "--corpus", corpus],
-            )
-            _run_test_stage(
-                command_context,
-                "recording jit-tests",
-                [
-                    sys.executable,
-                    str(jit_test),
-                    f"--args=--aot-record={corpus} --no-ion",
-                    str(paths["shell"]),
-                ],
-                env=_clean_environment(),
-            )
-            _run_test_stage(
-                command_context, "packing image", mach + ["pack", "--corpus", corpus]
-            )
-            _run_test_stage(command_context, "relinking", mach + ["relink"])
-            _run_test_stage(
-                command_context,
-                "testing jit-tests",
-                [sys.executable, str(jit_test), "--args=--aot", str(paths["shell"])],
-                env=_clean_environment(),
-            )
-        return 0
-    except (AmberMonkeyError, OSError, ValueError) as exc:
-        return _log_error(command_context, exc)
+    mach = [
+        sys.executable,
+        str(Path(command_context.topsrcdir) / "mach"),
+        "ambermonkey",
+    ]
+    jit_test = (
+        Path(command_context.topsrcdir) / "js" / "src" / "jit-test" / "jit_test.py"
+    )
+    with tempfile.TemporaryDirectory(prefix="ambermonkey-corpus-") as corpus:
+        _run_test_stage(
+            command_context,
+            "recording builtins",
+            mach + ["record", "--corpus", corpus],
+        )
+        _run_test_stage(
+            command_context,
+            "recording jit-tests",
+            [
+                sys.executable,
+                str(jit_test),
+                f"--args=--aot-record={corpus} --no-ion",
+                str(paths["shell"]),
+            ],
+            env=_clean_environment(),
+        )
+        _run_test_stage(
+            command_context, "packing image", mach + ["pack", "--corpus", corpus]
+        )
+        _run_test_stage(command_context, "relinking", mach + ["relink"])
+        _run_test_stage(
+            command_context,
+            "testing jit-tests",
+            [sys.executable, str(jit_test), "--args=--aot", str(paths["shell"])],
+            env=_clean_environment(),
+        )
+    return 0

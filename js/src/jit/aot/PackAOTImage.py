@@ -8,21 +8,25 @@
 import argparse
 import hashlib
 import os
-import struct
 import sys
 from pathlib import Path
 
 from AOTImageFormat import AOTImageFormat, align_up
 
 
+# A corpus or build the user can fix. Anything the recorder of the same build
+# guarantees is asserted instead.
+class AmberMonkeyError(Exception):
+    pass
+
+
 class Blob:
     def __init__(self, path, format):
         with open(path, "rb") as f:
             data = f.read()
-        magic, version = struct.unpack_from("<II", data)
-        if magic != format.BLOB_FILE_MAGIC or version != format.VERSION:
-            raise ValueError(f"{path}: blob format differs from this build; re-record the corpus")
         header = format.blob_header.unpack_from(data)
+        if header["magic"] != format.BLOB_FILE_MAGIC or header["version"] != format.VERSION:
+            raise AmberMonkeyError(f"{path}: blob format differs from this build; re-record the corpus")
         self.kind = header["kind"]
         self.probe_hash = header["probeHash"]
         self.identity_hash = header["identityHash"]
@@ -44,7 +48,6 @@ class Blob:
             )
         ]
         assert p + header["linkSitesSize"] == len(data), path
-        assert hashlib.sha1(self.key).digest() == self.identity_hash, path
         self.source = path
 
 
@@ -62,16 +65,12 @@ def encode_relocs(buf, sites, slot_table_hash, format):
     ]
     cursor = 0
     for offset, slot in sites:
-        if offset < cursor:
-            raise ValueError(f"link site at {offset} overlaps the preceding site")
-        if offset + format.LINK_SITE_WIDTH > len(buf):
-            raise ValueError(f"link site at {offset} runs past the image")
-        if any(buf[offset : offset + format.LINK_SITE_WIDTH]):
-            raise ValueError(f"link site at {offset} does not land on a zero field")
+        end = offset + format.LINK_SITE_WIDTH
+        assert cursor <= offset and end <= len(buf) and not any(buf[offset:end])
         if offset > cursor:
             lines.append(f"AOT_IMAGE_CHUNK({cursor}, {offset - cursor})")
         lines.append(f"AOT_IMAGE_SITE({slot})")
-        cursor = offset + format.LINK_SITE_WIDTH
+        cursor = end
     if cursor < len(buf):
         lines.append(f"AOT_IMAGE_CHUNK({cursor}, {len(buf) - cursor})")
 
@@ -81,50 +80,34 @@ def encode_relocs(buf, sites, slot_table_hash, format):
 def iter_corpus(record_dir, format):
     record_dir = Path(record_dir)
     if not record_dir.is_dir():
-        raise ValueError(f"Corpus directory does not exist: {record_dir}")
+        raise AmberMonkeyError(f"Corpus directory does not exist: {record_dir}")
     return (Blob(path, format) for path in sorted(record_dir.glob("*.aotb")))
 
 
 def pack(blobs, build_identities, out_path, relocs_path, format):
-    if not blobs:
-        print("warning: no .aotb files in corpus", file=sys.stderr)
     identities = []
     for path in build_identities:
         with open(path, "rb") as stream:
             identities.append(stream.read())
-    if not identities or any(len(value) != format.BUILD_IDENTITY_SIZE for value in identities):
-        raise ValueError("A destination build identity is required; build stage 1 first")
+    if not identities:
+        raise AmberMonkeyError("A destination build identity is required; build stage 1 first")
+    assert all(len(value) == format.BUILD_IDENTITY_SIZE for value in identities)
     build_identity = blobs[0].build_identity if blobs else identities[0]
     if build_identity not in identities:
-        raise ValueError("Corpus belongs to another build; re-record with this build")
+        raise AmberMonkeyError("Corpus belongs to another build; re-record with this build")
+    context = blobs[0].context if blobs else bytes(format.context.size)
     unique = {}
     for blob in blobs:
         if blob.build_identity != build_identity:
-            raise ValueError(f"{blob.source}: mixed build identities")
-        identity = (blob.kind, blob.identity_hash)
-        previous = unique.get(identity)
-        if previous and (
-            previous.key != blob.key or previous.metadata != blob.metadata
-            or previous.code != blob.code
-            or previous.link_sites != blob.link_sites
-            or previous.probe_hash != blob.probe_hash
-        ):
-            raise ValueError(f"{blob.source}: conflicting artifact identity")
-        unique[identity] = blob
+            raise AmberMonkeyError(f"{blob.source}: recorded by another build")
+        if blob.context != context:
+            raise AmberMonkeyError(f"{blob.source}: recorded under different JIT options")
+        previous = unique.setdefault((blob.kind, blob.identity_hash), blob)
+        assert previous.code == blob.code and previous.metadata == blob.metadata, blob.source
     blobs = sorted(unique.values(), key=lambda blob: (blob.kind, blob.identity_hash))
 
     slot_table_hash = blobs[0].slot_table_hash if blobs else 0
-    for b in blobs:
-        if b.slot_table_hash != slot_table_hash:
-            raise ValueError(
-                f"{b.source}: recorded against a different slot table "
-                f"({b.slot_table_hash:#x} vs {slot_table_hash:#x})"
-            )
-
-    context = blobs[0].context if blobs else bytes(format.context.size)
-    for b in blobs:
-        if b.context != context:
-            raise ValueError(f"{b.source}: recorded under different JIT options")
+    assert all(b.slot_table_hash == slot_table_hash for b in blobs)
 
     buf, sites = build_image(blobs, build_identity, context, format)
     Path(relocs_path).write_bytes(encode_relocs(buf, sites, slot_table_hash, format))
