@@ -1409,10 +1409,11 @@ void jit::ToggleBaselineProfiling(JSContext* cx, bool enable) {
     return;
   }
 
-  if (enable) {
-    jrt->ensurePatchableBaselineInterpreter(cx);
+  // Regenerating instruments the interpreter for the enabled profiler.
+  bool regenerated = enable && jrt->ensurePatchableBaselineInterpreter(cx);
+  if (!regenerated) {
+    jrt->baselineInterpreter().toggleProfilerInstrumentation(enable);
   }
-  jrt->baselineInterpreter().toggleProfilerInstrumentation(enable);
 
   for (ZonesIter zone(cx->runtime(), SkipAtoms); !zone.done(); zone.next()) {
     if (!zone->jitZone()) {
@@ -1476,10 +1477,10 @@ bool jit::GenerateBaselineInterpreter(JSContext* cx,
   return true;
 }
 
-void JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
+bool JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
   if (!IsBaselineInterpreterEnabled() ||
       !baselineInterpreter_.code()->isStaticCode()) {
-    return;
+    return false;
   }
 
 #ifdef ENABLE_JS_AOT
@@ -1513,6 +1514,7 @@ void JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
     }
   }
 #endif
+  return true;
 }
 
 #ifdef ENABLE_JS_AOT
