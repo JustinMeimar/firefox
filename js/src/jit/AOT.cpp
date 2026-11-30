@@ -179,7 +179,16 @@ JitCode* JitRuntime::generateAOTPreamble(JSContext* cx, JitCode* target,
   AutoCreatedBy acb(masm, "JitRuntime::generateAOTPreamble");
 
   masm.movePtr(ImmPtr(runtimeIndirectionTable_.baseAddress()), passReg);
+#ifdef JS_CODEGEN_ARM64
+  // The image can lie beyond the reach of a direct branch from executable
+  // memory, and patching such a branch was seen to truncate its offset.
+  ScratchRegisterScope scratch(masm);
+  MOZ_ASSERT(scratch != passReg);
+  masm.movePtr(ImmPtr(target->raw()), scratch);
+  masm.jump(scratch);
+#else
   masm.jump(ImmPtr(target->raw()));
+#endif
 
   Linker linker(masm);
   return linker.newCode(cx, CodeKind::Other);
