@@ -189,10 +189,6 @@ DefaultJitOptions::DefaultJitOptions() {
   // instead of being compiled eagerly.
   SET_DEFAULT(baselineMonoDeferEager, true);
 
-  // The warm-up count at which monomorphic Baseline code gives its script a
-  // monomorphic hint.
-  SET_DEFAULT(baselineMonoHintWarmUpThreshold, 500);
-
   // Whether the inline stubs of monomorphic Baseline code exit through a
   // shared trampoline and a table instead of code of their own. See
   // MonoBaseline.h.

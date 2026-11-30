@@ -188,12 +188,12 @@ class JitHintsMap {
 
   /* Mono Hints
    * --------------------------------------------------------------------------
-   * Scripts whose monomorphic Baseline code reached the monomorphic hint
-   * warmup threshold map to the warmup count at which they compile again:
-   * the count when their last IC stub was attached. Their wait in the
-   * interpreter pays off only if they run long in Baseline, so a script
-   * loses its hint when Ion compiles it or when its monomorphic code fails,
-   * and the map is cleared when it grows too large.
+   * Scripts that Baseline would compile monomorphic when they reach the
+   * trial inlining warmup threshold map to the warmup count at which they
+   * compile again: the count when their last IC stub was attached. Their
+   * wait in the interpreter pays off only if they run long in Baseline, so
+   * a script loses its hint when Ion compiles it or when its monomorphic
+   * code fails, and the map is cleared when it grows too large.
    */
   using ScriptToMonoThresholdMap =
       HashMap<ScriptKey, uint32_t, js::DefaultHasher<ScriptKey>,

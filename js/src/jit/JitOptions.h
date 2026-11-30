@@ -80,7 +80,6 @@ struct DefaultJitOptions {
   bool baselineMonoMixed;
   bool baselineMonoTemplates;
   bool baselineMonoDeferEager;
-  uint32_t baselineMonoHintWarmUpThreshold;
   bool baselineMonoExitTables;
   bool baselineMonoCapScriptLength;
   uint32_t baselineMonoMaxScriptLength;

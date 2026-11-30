@@ -62,6 +62,10 @@ bool DoTrialInlining(JSContext* cx, BaselineFrame* frame) {
   }
 #endif
 
+  if (!isRecursive) {
+    MaybeRecordMonoHint(cx, script);
+  }
+
   if (!script->canIonCompile()) {
     return true;
   }

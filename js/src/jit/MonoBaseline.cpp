@@ -485,12 +485,16 @@ void MonoStub::DiscardList(JSRuntime* rt, MonoStub* list) {
   }
 }
 
-bool js::jit::RecordMonoWarmUp(JSContext* cx, BaselineFrame* frame) {
-  if (cx->runtime()->jitRuntime()->hasJitHintsMap()) {
-    cx->runtime()->jitRuntime()->getJitHintsMap()->recordMonoWarmUp(
-        frame->script());
+void js::jit::MaybeRecordMonoHint(JSContext* cx, JSScript* script) {
+  if (!cx->runtime()->jitRuntime()->hasJitHintsMap() ||
+      script->hasIonScript()) {
+    return;
   }
-  return true;
+  if (MonoReasonFor(cx, script, script->isDebuggee()) !=
+      MonoScriptReason::Mono) {
+    return;
+  }
+  cx->runtime()->jitRuntime()->getJitHintsMap()->recordMonoWarmUp(script);
 }
 
 void js::jit::DiscardMonoStubs(JSRuntime* rt, JSScript* script) {

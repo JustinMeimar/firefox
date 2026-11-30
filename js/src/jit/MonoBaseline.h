@@ -365,9 +365,9 @@ uint8_t* MonoBaselineExit(BaselineFrame* frame, uint32_t pcOffset);
 // returns the address at which the Baseline Interpreter continues.
 uint8_t* MonoBailout(BaselineFrame* frame, uintptr_t* regs);
 
-// Called by monomorphic code when its warm-up count reaches the monomorphic
-// hint threshold, to give its script a monomorphic hint.
-bool RecordMonoWarmUp(JSContext* cx, BaselineFrame* frame);
+// Gives the script a monomorphic hint if Baseline would compile it
+// monomorphic now. Called when trial inlining runs for the script.
+void MaybeRecordMonoHint(JSContext* cx, JSScript* script);
 
 // Makes the monomorphic code of a script whose IC stubs are discarded exit
 // without running its stubs, and stops entering it.
