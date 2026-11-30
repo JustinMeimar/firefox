@@ -128,9 +128,11 @@ static mozilla::Maybe<AOTBaselineArtifactReader> FindAOTBaselineArtifact(
   return mozilla::Nothing();
 }
 
+// Finds the artifact of code already installed from the image. Options may
+// have changed since, so this does not check compatibility.
 static mozilla::Maybe<AOTBaselineArtifactReader> FindAOTBaselineArtifactAt(
     const uint8_t* code) {
-  const AOTImage* image = CompatibleAOTImage();
+  const AOTImage* image = AOTImage::embedded();
   MOZ_ASSERT(image);
   for (uint32_t i = 0; i < image->artifactCount(); i++) {
     auto candidate = image->artifactAt(i);
