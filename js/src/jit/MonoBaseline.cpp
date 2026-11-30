@@ -534,6 +534,9 @@ bool js::jit::IsMonomorphicScript(JSScript* script) {
   bool hasStub = false;
   for (size_t i = 0; i < icScript->numICEntries(); i++) {
     if (icScript->icEntry(i).firstStub()->isFallback()) {
+      if (!JitOptions.baselineMonoEmptyICs) {
+        return false;
+      }
       continue;
     }
     if (!IsMonomorphicIC(icScript, i)) {

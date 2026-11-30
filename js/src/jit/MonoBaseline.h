@@ -344,7 +344,8 @@ void EmitMonoExit(MacroAssembler& masm, MonoOperands operands,
 // Whether the IC has exactly one stub and has never failed to attach another.
 bool IsMonomorphicIC(ICScript* icScript, size_t entryIndex);
 
-// Whether every IC of the script that has a stub is monomorphic, and one has.
+// Whether every IC of the script is monomorphic. ICs without a stub are left
+// out when baselineMonoEmptyICs is set, but one IC needs a stub.
 bool IsMonomorphicScript(JSScript* script);
 
 // Whether any IC of the script is monomorphic.

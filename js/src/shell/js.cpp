@@ -13167,6 +13167,10 @@ bool InitOptionParser(OptionParser& op) {
       !op.addBoolOption('\0', "baseline-mono-mixed",
                         "Compile scripts with any monomorphic IC as "
                         "monomorphic Baseline code") ||
+      !op.addBoolOption('\0', "baseline-mono-empty-ics",
+                        "Compile scripts without monomorphic hints as "
+                        "monomorphic Baseline code when some ICs have no "
+                        "stub") ||
       !op.addBoolOption('\0', "no-baseline-mono-templates",
                         "Compile the inline stubs of monomorphic Baseline "
                         "code instead of copying them from templates") ||
@@ -14421,6 +14425,9 @@ bool SetContextJITOptions(JSContext* cx, const OptionParser& op) {
   }
   if (op.getBoolOption("baseline-mono-mixed")) {
     jit::JitOptions.baselineMonoMixed = true;
+  }
+  if (op.getBoolOption("baseline-mono-empty-ics")) {
+    jit::JitOptions.baselineMonoEmptyICs = true;
   }
   if (op.getBoolOption("no-baseline-mono-templates")) {
     jit::JitOptions.baselineMonoTemplates = false;
