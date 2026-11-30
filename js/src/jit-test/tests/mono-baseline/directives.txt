@@ -1,1 +1,1 @@
-|jit-test| --baseline-mono; --blinterp-warmup-threshold=2; --baseline-warmup-threshold=30; --no-ion; test-also=--baseline-mono-empty-ics
+|jit-test| --baseline-mono; --blinterp-warmup-threshold=2; --baseline-warmup-threshold=30; --no-ion
