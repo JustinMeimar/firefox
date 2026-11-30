@@ -307,7 +307,7 @@ bool AOTBaselineArtifactRecorder::recordSelfHostedBaselineCorpus(
       return false;
     }
     if (status != Method_Compiled ||
-        script->baselineScript()->method()->isStaticCode() || failed()) {
+        script->baselineScript()->method()->isImageCode() || failed()) {
       skipped++;
       cx->clearPendingException();
       continue;
@@ -330,7 +330,7 @@ bool AOTBaselineArtifactRecorder::recordICStub(JSContext* cx, JitCode* code,
 
 bool CaptureAOTBaselineInterpreter(JSContext* cx) {
   JitRuntime* jrt = cx->runtime()->jitRuntime();
-  if (jrt->baselineInterpreter().code()->isStaticCode() ||
+  if (jrt->baselineInterpreter().code()->isImageCode() ||
       !jrt->aotPolicy().shouldCapture(AOTBaselineArtifactKind::Interpreter)) {
     return true;
   }

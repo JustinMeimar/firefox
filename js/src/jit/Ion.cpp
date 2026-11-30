@@ -635,8 +635,8 @@ void JitCode::copyFrom(MacroAssembler& masm) {
 }
 
 void JitCode::traceChildren(JSTracer* trc) {
-  // Static code has no relocation tables.
-  if (isStaticCode_) {
+  // Image code has no relocation tables.
+  if (isImageCode_) {
     return;
   }
 
@@ -659,8 +659,8 @@ void JitCode::traceChildren(JSTracer* trc) {
 }
 
 void JitCode::finalize(JS::GCContext* gcx) {
-  // Static code outlives its wrapper and has no pool to release.
-  if (isStaticCode_) {
+  // Image code outlives its wrapper and has no pool to release.
+  if (isImageCode_) {
     setHeaderPtr(nullptr);
     return;
   }

@@ -500,7 +500,7 @@ js::jit::JitZone* Zone::createJitZone(JSContext* cx) {
   }
 
 #ifdef ENABLE_JS_AOT
-  // Static inline cache stubs belong to the atoms zone. Install them when that
+  // Image inline cache stubs belong to the atoms zone. Install them when that
   // zone first has JIT state.
   if (isAtomsZone() && !jit::InstallAOTICStubs(cx, jitZone.get())) {
     return nullptr;

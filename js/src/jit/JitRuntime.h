@@ -359,7 +359,7 @@ class JitRuntime {
     return runtimeIndirectionTable_;
   }
 
-  // Creates the entry for static code, which supplies the RIT in the
+  // Creates the entry for image code, which supplies the RIT in the
   // register that code expects.
   JitCode* generateAOTPreamble(JSContext* cx, JitCode* target,
                                Register passReg);

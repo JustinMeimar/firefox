@@ -38,13 +38,13 @@ class JitZone;
 [[nodiscard]] bool InstallAOTBaselineInterpreter(JSContext* cx,
                                                  BaselineInterpreter& interp);
 
-// Replaces the installed static interpreter with a copy in this runtime's
+// Replaces the installed image interpreter with a copy in this runtime's
 // executable memory, whose instrumentation can be patched. Every offset is
 // unchanged.
 [[nodiscard]] bool InstallAOTBaselineInterpreterCopy(
     JSContext* cx, BaselineInterpreter& interp);
 
-// Like the interpreter copy, for a script running static baseline code. The
+// Like the interpreter copy, for a script running image baseline code. The
 // copy is entered through a preamble of its own.
 [[nodiscard]] bool InstallAOTBaselineScriptCopy(JSContext* cx,
                                                 JSScript* script);

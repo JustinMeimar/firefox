@@ -193,7 +193,7 @@ class alignas(uintptr_t) BaselineScript final
   // Code pointer containing the actual method.
   GCPtr<JitCode*> method_{nullptr};
 
-  // Static code is entered through a preamble that supplies the RIT. Runtime
+  // Image code is entered through a preamble that supplies the RIT. Runtime
   // compiled code is its own entry.
   GCPtr<JitCode*> entry_{nullptr};
 
@@ -310,7 +310,7 @@ class alignas(uintptr_t) BaselineScript final
   JitCode* entry() const { return entry_; }
 
   void setAOTMethod(JitCode* code, JitCode* preamble) {
-    MOZ_ASSERT(!method_ || method_->isStaticCode());
+    MOZ_ASSERT(!method_ || method_->isImageCode());
     method_ = code;
     entry_ = preamble;
   }
@@ -573,7 +573,7 @@ class BaselineInterpreter {
   // The interpreter code.
   JitCode* code_ = nullptr;
 
-  // Static code is entered through a preamble that supplies the RIT.
+  // Image code is entered through a preamble that supplies the RIT.
   JitCode* aotPreamble_ = nullptr;
 
   BaselineInterpreterMetadata metadata_;

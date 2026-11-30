@@ -2827,7 +2827,7 @@ void MacroAssembler::branchIfProfilingDisabled(Label* label) {
   }
 }
 
-// Static code cannot hold code pointers, so its dispatch tables hold offsets
+// Image code cannot hold code pointers, so its dispatch tables hold offsets
 // from the table instead.
 size_t MacroAssembler::dispatchTableEntrySize() const {
   return isAOT() ? sizeof(int32_t) : sizeof(uintptr_t);

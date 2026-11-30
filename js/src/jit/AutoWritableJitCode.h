@@ -38,7 +38,7 @@ class MOZ_RAII AutoWritableJitCodeFallible {
       : rt_(code->runtimeFromMainThread()),
         addr_(code->allocatedMemory()),
         size_(code->allocatedSize()) {
-    MOZ_RELEASE_ASSERT(!code->isStaticCode());
+    MOZ_RELEASE_ASSERT(!code->isImageCode());
     rt_->toggleAutoWritableJitCodeActive(true);
   }
 

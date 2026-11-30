@@ -55,7 +55,7 @@ void MacroAssembler::emitStoreFrameRITBase(Register passReg, Register scratch,
     setRITAddress(mozilla::Some(dst));
     return;
   }
-  // All baseline frames store the RIT address so static inline cache stubs
+  // All baseline frames store the RIT address so image inline cache stubs
   // can access it.
   movePtr(
       ImmPtr(runtime()->jitRuntime()->runtimeIndirectionTable().baseAddress()),

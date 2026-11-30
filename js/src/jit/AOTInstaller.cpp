@@ -54,7 +54,7 @@ JitCode* JitCode::NewStatic(JSContext* cx, uint8_t* code, uint32_t codeSize,
     ReportOutOfMemory(cx);
     return nullptr;
   }
-  codeObj->isStaticCode_ = true;
+  codeObj->isImageCode_ = true;
   codeObj->insnSize_ = codeSize;
   return codeObj;
 }
@@ -141,7 +141,7 @@ static mozilla::Maybe<AOTBaselineArtifactReader> FindAOTBaselineArtifactAt(
   return mozilla::Nothing();
 }
 
-// Installs code laid out exactly as the artifact's, either the static code
+// Installs code laid out exactly as the artifact's, either the image code
 // itself or a copy of it.
 static bool InstallBaselineInterpreterCode(
     JSContext* cx, BaselineInterpreter& interp,
@@ -259,7 +259,7 @@ bool InstallAOTBaselineScriptCopy(JSContext* cx, JSScript* script) {
   return true;
 }
 
-// Finds the matching baseline function artifact and installs its static code.
+// Finds the matching baseline function artifact and installs its image code.
 // On failure the script remains unchanged.
 static bool TryInstallAOTBaselineScript(JSContext* cx,
                                         JS::HandleScript script) {
@@ -342,7 +342,7 @@ static bool TryInstallAOTBaselineScript(JSContext* cx,
     bs->setHasDebugInstrumentation();
   }
 
-  // Register the static baseline code with the profiler so stack walkers can
+  // Register the image baseline code with the profiler so stack walkers can
   // associate return addresses with the script.
   JitcodeGlobalTable* globalTable =
       cx->runtime()->jitRuntime()->getJitcodeGlobalTable();
@@ -476,7 +476,7 @@ JitCode* LookupAOTICStub(JSContext* cx, CacheKind kind,
                                 writer.codeStart(), writer.codeLength());
   JitZone* atomsJitZone = cx->runtime()->atomsZone()->jitZone();
   JitCode* code = atomsJitZone->getBaselineCacheIRStubCode(lookup, stubInfo);
-  if (code && code->isStaticCode() && StubFieldsMatch(*stubInfo, writer)) {
+  if (code && code->isImageCode() && StubFieldsMatch(*stubInfo, writer)) {
     return code;
   }
   *stubInfo = nullptr;

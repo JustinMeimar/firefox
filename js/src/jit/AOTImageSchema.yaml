@@ -150,7 +150,7 @@ artifacts:
     doc: |
       One AOT-compiled CacheIR stub. On load the CacheIR bytes plus
       the trailing field-type table are used to reconstruct a
-      CacheIRStubInfo; the resulting CacheIRStubKey names the static
+      CacheIRStubInfo; the resulting CacheIRStubKey names the image
       text range in the per-zone stub map.
     key:
       cpp_type: "js::jit::AOTICStubMetadata"

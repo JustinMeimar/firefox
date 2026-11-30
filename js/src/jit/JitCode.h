@@ -48,10 +48,10 @@ class JitCode : public gc::TenuredCellWithNonGCPointer<uint8_t> {
   // Raw pointer to the allocated memory to be able to modify the JitCodePointer
   // which is stored above the code.
   uint8_t* allocatedMemory() const {
-    return isStaticCode_ ? headerPtr() : headerPtr() - headerSize_;
+    return isImageCode_ ? headerPtr() : headerPtr() - headerSize_;
   }
 
-  bool isStaticCode() const { return isStaticCode_; }
+  bool isImageCode() const { return isImageCode_; }
 
  protected:
   ExecutablePool* pool_;
@@ -68,7 +68,7 @@ class JitCode : public gc::TenuredCellWithNonGCPointer<uint8_t> {
                              // native=>bytecode mapping tables.
   bool profilerInstrumented_ : 1;  // Whether or not profiling instrumentation
                                    // is on. Used by BaselineScript.
-  bool isStaticCode_ : 1;  // Code lives in the binary, not an executable pool.
+  bool isImageCode_ : 1;  // Code lives in the image, not an executable pool.
   uint8_t localTracingSlots_;
 
   JitCode() = delete;
@@ -86,7 +86,7 @@ class JitCode : public gc::TenuredCellWithNonGCPointer<uint8_t> {
         invalidated_(false),
         hasBytecodeMap_(false),
         profilerInstrumented_(false),
-        isStaticCode_(false),
+        isImageCode_(false),
         localTracingSlots_(0) {
     MOZ_ASSERT(CodeKind(kind_) == kind);
     MOZ_ASSERT(headerSize_ == headerSize);
@@ -108,7 +108,7 @@ class JitCode : public gc::TenuredCellWithNonGCPointer<uint8_t> {
   size_t bufferSize() const { return bufferSize_; }
   size_t headerSize() const { return headerSize_; }
   size_t allocatedSize() const {
-    return isStaticCode_ ? insnSize_ : bufferSize_ + headerSize_;
+    return isImageCode_ ? insnSize_ : bufferSize_ + headerSize_;
   }
 
   void traceChildren(JSTracer* trc);

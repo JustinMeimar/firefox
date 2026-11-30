@@ -350,7 +350,7 @@ class BaselineFrame {
     return *argsObj_;
   }
 
-  // Static code finds the RIT through every baseline frame.
+  // Image code finds the RIT through every baseline frame.
   void initRITBase(JSContext* cx);
 
   bool prevUpToDate() const { return flags_ & PREV_UP_TO_DATE; }

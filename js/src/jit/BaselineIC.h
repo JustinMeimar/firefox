@@ -267,7 +267,7 @@ class ICCacheIRStub final : public ICStub {
   const CacheIRStubInfo* stubInfo_;
 
 #ifdef ENABLE_JS_AOT
-  // Static stubs do not have an allocation header before their code, so cache
+  // Image stubs do not have an allocation header before their code, so cache
   // their owner explicitly.
   JitCode* jitCode_;
 #endif
