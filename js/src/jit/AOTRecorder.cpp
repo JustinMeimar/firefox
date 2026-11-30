@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -83,16 +84,17 @@ bool FileMatches(FILE* file, ArtifactParts parts) {
 // the published or existing file holds exactly |parts|.
 mozilla::Result<bool, ArtifactIOError> PublishArtifact(const char* path,
                                                        ArtifactParts parts) {
-  auto temporaryPath = JS_smprintf("%s.tmp.XXXXXX", path);
-  if (!temporaryPath) {
+  char temporaryPath[PATH_MAX];
+  if (size_t(snprintf(temporaryPath, sizeof(temporaryPath), "%s.tmp.XXXXXX",
+                      path)) >= sizeof(temporaryPath)) {
     return mozilla::Err(
-        ArtifactIOError{"AOT temporary path allocation failed", ENOMEM});
+        ArtifactIOError{"AOT temporary path too long", ENAMETOOLONG});
   }
-  mozilla::UniqueFileHandle fd(mkstemp(temporaryPath.get()));
+  mozilla::UniqueFileHandle fd(mkstemp(temporaryPath));
   if (!fd) {
     return mozilla::Err(ArtifactIOError{"AOT record open failed", errno});
   }
-  auto cleanup = mozilla::MakeScopeExit([&] { unlink(temporaryPath.get()); });
+  auto cleanup = mozilla::MakeScopeExit([&] { unlink(temporaryPath); });
   UniqueFile file(fdopen(fd.get(), "wb"), fclose);
   if (!file) {
     return mozilla::Err(ArtifactIOError{"AOT record fdopen failed", errno});
@@ -110,7 +112,7 @@ mozilla::Result<bool, ArtifactIOError> PublishArtifact(const char* path,
   }
 
   // Publish complete artifacts without replacing a concurrent writer's file.
-  if (link(temporaryPath.get(), path) == 0) {
+  if (link(temporaryPath, path) == 0) {
     return true;
   }
   if (errno != EEXIST) {
