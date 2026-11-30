@@ -115,6 +115,13 @@ void MacroAssembler::load32SignExtendToPtr(const Address& src, Register dest) {
   Ldrsw(ARMRegister(dest, 64), toMemOperand(src));
 }
 
+#ifdef ENABLE_JS_AOT
+void MacroAssembler::load32SignExtendToPtr(const BaseIndex& src,
+                                           Register dest) {
+  doBaseIndex(ARMRegister(dest, 64), src, vixl::LDRSW_x);
+}
+#endif
+
 void MacroAssembler::loadAbiReturnAddress(Register dest) { movePtr(lr, dest); }
 
 // ===============================================================

@@ -197,6 +197,9 @@ class Registers {
       (1 << Registers::x20) |  // PseudoStackPointer.
       (1 << Registers::ip0) |  // First scratch register.
       (1 << Registers::ip1) |  // Second scratch register.
+#ifdef ENABLE_JS_AOT
+      (1 << Registers::x28) |  // Carries the RIT into image code.
+#endif
       (1 << Registers::tls) | (1 << Registers::lr) | (1 << Registers::sp) |
       (1 << Registers::fp);
 

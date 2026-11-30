@@ -161,10 +161,13 @@ set_config(
 )
 
 # Enable AOT artifacts for the baseline interpreter, self hosted functions, and
-# inline cache stubs. This is supported only on x86_64.
+# inline cache stubs. Only the x86_64 and aarch64 backends route runtime
+# addresses through the indirection table, and the image is embedded with ELF
+# directives.
 option(
     "--enable-aot",
-    help="{Enable|Disable} ahead-of-time compiled JIT artifacts (x86_64 only)",
+    help="{Enable|Disable} ahead-of-time compiled JIT artifacts "
+    "(x86_64 and aarch64 Linux only)",
 )
 
 
@@ -172,8 +175,13 @@ option(
 def js_aot(value, target):
     if not value:
         return None
-    if target.cpu != "x86_64":
-        die("--enable-aot is only supported on x86_64 (got %s)", target.cpu)
+    if target.cpu not in ("x86_64", "aarch64"):
+        die(
+            "--enable-aot is only supported on x86_64 and aarch64 (got %s)",
+            target.cpu,
+        )
+    if target.kernel != "Linux":
+        die("--enable-aot is only supported on Linux (got %s)", target.kernel)
     return True
 
 
