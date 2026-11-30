@@ -79,8 +79,10 @@ bool FileMatches(FILE* file, ArtifactParts parts) {
   return fgetc(file) == EOF && !ferror(file);
 }
 
-mozilla::Result<mozilla::Ok, ArtifactIOError> PublishArtifact(
-    const char* path, ArtifactParts parts) {
+// Publishes a file holding |parts| unless one already exists. Returns whether
+// the published or existing file holds exactly |parts|.
+mozilla::Result<bool, ArtifactIOError> PublishArtifact(const char* path,
+                                                       ArtifactParts parts) {
   auto temporaryPath = JS_smprintf("%s.tmp.XXXXXX", path);
   if (!temporaryPath) {
     return mozilla::Err(
@@ -109,7 +111,7 @@ mozilla::Result<mozilla::Ok, ArtifactIOError> PublishArtifact(
 
   // Publish complete artifacts without replacing a concurrent writer's file.
   if (link(temporaryPath.get(), path) == 0) {
-    return mozilla::Ok();
+    return true;
   }
   if (errno != EEXIST) {
     return mozilla::Err(ArtifactIOError{"AOT record link failed", errno});
@@ -119,11 +121,7 @@ mozilla::Result<mozilla::Ok, ArtifactIOError> PublishArtifact(
     return mozilla::Err(
         ArtifactIOError{"Cannot read existing AOT artifact", errno});
   }
-  if (!FileMatches(existing.get(), parts)) {
-    return mozilla::Err(
-        ArtifactIOError{"Conflicting or incomplete AOT artifact"});
-  }
-  return mozilla::Ok();
+  return FileMatches(existing.get(), parts);
 }
 
 }  // namespace
@@ -135,6 +133,28 @@ bool AOTBaselineArtifactRecorder::init(JSContext* cx, const char* dir) {
                         directory_.c_str(), strerror(errno));
     return false;
   }
+
+  auto path = JS_smprintf("%s/context", dir);
+  if (!path) {
+    ReportOutOfMemory(cx);
+    return false;
+  }
+  AOTContext context = CurrentAOTContext();
+  std::array parts = {mozilla::AsBytes(mozilla::Span(&context, 1))};
+  auto result = PublishArtifact(path.get(), parts);
+  if (result.isErr()) {
+    ArtifactIOError error = result.unwrapErr();
+    JS_ReportErrorASCII(cx, "%s: %s%s%s", error.message, path.get(),
+                        error.error ? ": " : "",
+                        error.error ? strerror(error.error) : "");
+    return false;
+  }
+  matchesCorpusContext_ = result.unwrap();
+  if (!matchesCorpusContext_) {
+    JitSpew(JitSpew_BaselineAOT,
+            "AOT corpus was recorded under other JIT options; recording "
+            "nothing");
+  }
   return true;
 }
 
@@ -143,7 +163,7 @@ bool AOTBaselineArtifactRecorder::record(JSContext* cx, JitCode* code,
                                          AOTBaselineArtifactKind kind,
                                          uint32_t probeHash, const Key& key,
                                          const Metadata& metadata) {
-  if (failed_) {
+  if (failed_ || !matchesCorpusContext_) {
     return true;
   }
 
@@ -213,6 +233,8 @@ bool AOTBaselineArtifactRecorder::record(JSContext* cx, JitCode* code,
   auto result = PublishArtifact(path.get(), parts);
   if (result.isErr()) {
     reportPublicationError(result.unwrapErr());
+  } else if (!result.unwrap()) {
+    reportPublicationError({"Conflicting or incomplete AOT artifact"});
   }
   return true;
 }

@@ -38,6 +38,10 @@ class CacheIRWriter;
 // generated code and the metadata required to rebuild the corresponding
 // runtime object. Identity based names and exclusive creation deduplicate
 // artifacts across concurrent processes.
+//
+// A corpus becomes one image, and an image serves one set of the JIT options
+// its code embeds. The first process to record into a directory fixes those
+// options, and processes running under others record nothing.
 class AOTBaselineArtifactRecorder {
  public:
   AOTBaselineArtifactRecorder() = default;
@@ -45,7 +49,8 @@ class AOTBaselineArtifactRecorder {
   AOTBaselineArtifactRecorder& operator=(const AOTBaselineArtifactRecorder&) =
       delete;
 
-  // Creates the recording directory if it does not already exist.
+  // Creates the recording directory if it does not already exist, and fixes
+  // its JIT options if no process has.
   [[nodiscard]] bool init(JSContext* cx, const char* dir);
 
   const std::string& directory() const { return directory_; }
@@ -75,6 +80,7 @@ class AOTBaselineArtifactRecorder {
                             const Key& key, const Metadata& metadata);
 
   std::string directory_;
+  bool matchesCorpusContext_ = false;
   bool failed_ = false;
   bool selfHostedComplete_ = false;
 };
