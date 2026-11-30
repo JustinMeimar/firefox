@@ -396,8 +396,15 @@ def ambermonkey_relink(command_context):
 @SubCommand(
     "ambermonkey", "test", description="Record jit-tests and test the linked AOT image."
 )
+@CommandArgument("-j", "--jobs", type=int, help="Number of concurrent jit-tests.")
+@CommandArgument("--timeout", type=int, help="Timeout per jit-test in seconds.")
 @_reporting_errors
-def ambermonkey_test(command_context):
+def ambermonkey_test(command_context, jobs=None, timeout=None):
+    jit_test_args = []
+    if jobs:
+        jit_test_args += ["-j", str(jobs)]
+    if timeout:
+        jit_test_args += ["-t", str(timeout)]
     paths = _paths(command_context)
     _validate_build(command_context, paths)
     if not paths["shell"].is_file():
@@ -425,6 +432,7 @@ def ambermonkey_test(command_context):
             [
                 sys.executable,
                 str(jit_test),
+                *jit_test_args,
                 f"--args=--aot-record={corpus} --no-ion",
                 str(paths["shell"]),
             ],
@@ -437,7 +445,13 @@ def ambermonkey_test(command_context):
         _run_test_stage(
             command_context,
             "testing jit-tests",
-            [sys.executable, str(jit_test), "--args=--aot", str(paths["shell"])],
+            [
+                sys.executable,
+                str(jit_test),
+                *jit_test_args,
+                "--args=--aot",
+                str(paths["shell"]),
+            ],
             env=_clean_environment(),
         )
     return 0
