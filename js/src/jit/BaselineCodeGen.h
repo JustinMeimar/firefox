@@ -367,7 +367,7 @@ class BaselineCompilerHandler {
 
   bool needsEnvAllocSite_ = false;
 
-  const bool isAOT_;
+  const bool realmIndependentJitcode_;
 
   const SourceLocationIterator& sourceLocationIterAtCurrentPc() const;
 
@@ -466,10 +466,7 @@ class BaselineCompilerHandler {
     return true;
   }
 
-  bool realmIndependentJitcode() const {
-    return isAOT_ || (JS::Prefs::experimental_self_hosted_cache() &&
-                      script()->selfHosted());
-  }
+  bool realmIndependentJitcode() const { return realmIndependentJitcode_; }
 
   bool needsProfilerCallSiteInstrumentation() const { return true; }
 };

@@ -88,7 +88,9 @@ BaselineCompilerHandler::BaselineCompilerHandler(MacroAssembler& masm,
       baseWarmUpThreshold_(snapshot->baseWarmUpThreshold()),
       compileDebugInstrumentation_(snapshot->compileDebugInstrumentation()),
       ionCompileable_(snapshot->isIonCompileable()),
-      isAOT_(masm.isAOT()) {
+      realmIndependentJitcode_(masm.sharing() != JitCodeSharing::Realm) {
+  MOZ_ASSERT_IF(IsRealmIndependentBaselineCode(script_),
+                realmIndependentJitcode_);
 }
 
 BaselineInterpreterHandler::BaselineInterpreterHandler(MacroAssembler& masm)

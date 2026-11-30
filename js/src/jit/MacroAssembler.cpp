@@ -4881,13 +4881,20 @@ void MacroAssembler::alignJitStackBasedOnNumValues(uint32_t numValues) {
 
 // ===============================================================
 
-MacroAssembler::MacroAssembler(TempAllocator& alloc,
-                               CompileRuntime* maybeRuntime,
+// REVIEW(aot): Wasm code has no sharing level of its own. It reaches no realm,
+// zone or runtime state, so the widest level without the table stands in.
+MacroAssembler::MacroAssembler(TempAllocator& alloc)
+    : MacroAssembler(alloc, JitCodeSharing::Runtime, nullptr, nullptr,
+                     nullptr) {}
+
+MacroAssembler::MacroAssembler(TempAllocator& alloc, JitCodeSharing sharing,
+                               CompileRuntime* runtime,
                                CompileRealm* maybeRealm,
-                               RuntimeIndirectionTable* rit)
-    : maybeRuntime_(maybeRuntime),
-      maybeRealm_(rit ? nullptr : maybeRealm),
-      rit_(rit),
+                               RuntimeIndirectionTable* maybeRIT)
+    : maybeRuntime_(runtime),
+      maybeRealm_(maybeRealm),
+      sharing_(sharing),
+      rit_(maybeRIT),
       framePushed_(0),
       abiArgs_(/* This will be overwritten for every ABI call, the initial value
                   doesn't matter */
@@ -4900,14 +4907,34 @@ MacroAssembler::MacroAssembler(TempAllocator& alloc,
   moveResolver_.setAllocator(alloc);
 }
 
+static CompileRealm* RealmForSharing(JSContext* cx, JitCodeSharing sharing) {
+  if (sharing > JitCodeSharing::Zone) {
+    return nullptr;
+  }
+  MOZ_ASSERT(cx->realm());
+  return CompileRealm::get(cx->realm());
+}
+
+static RuntimeIndirectionTable* RITForSharing(JSContext* cx,
+                                              JitCodeSharing sharing) {
+#ifdef ENABLE_JS_AOT
+  if (sharing == JitCodeSharing::Image) {
+    return &cx->runtime()->jitRuntime()->runtimeIndirectionTable();
+  }
+#endif
+  return nullptr;
+}
+
 StackMacroAssembler::StackMacroAssembler(JSContext* cx, TempAllocator& alloc,
-                                         RuntimeIndirectionTable* rit)
-    : MacroAssembler(alloc, CompileRuntime::get(cx->runtime()),
-                     CompileRealm::get(cx->realm()), rit) {}
+                                         JitCodeSharing sharing)
+    : MacroAssembler(alloc, sharing, CompileRuntime::get(cx->runtime()),
+                     RealmForSharing(cx, sharing), RITForSharing(cx, sharing)) {
+}
 
 OffThreadMacroAssembler::OffThreadMacroAssembler(TempAllocator& alloc,
                                                  CompileRealm* realm)
-    : MacroAssembler(alloc, realm->runtime(), realm) {
+    : MacroAssembler(alloc, JitCodeSharing::Realm, realm->runtime(), realm,
+                     nullptr) {
   MOZ_ASSERT(CurrentThreadIsOffThreadCompiling());
 }
 

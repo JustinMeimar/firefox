@@ -456,11 +456,13 @@ static MethodStatus BaselineCompileImpl(JSContext* cx, JSScript* script,
   TempAllocator temp(&cx->tempLifoAlloc());
 
   mozilla::Maybe<JSAutoNullableRealm> ar;
+  JitCodeSharing sharing = JitCodeSharing::Realm;
   if (IsRealmIndependentBaselineCode(script)) {
     // realm-independent scripts should not have a realm set
     ar.emplace(cx, nullptr);
+    sharing = JitCodeSharing::Runtime;
   }
-  StackMacroAssembler masm(cx, temp);
+  StackMacroAssembler masm(cx, temp, sharing);
 
   BaselineCompiler compiler(temp, CompileRuntime::get(cx->runtime()), masm,
                             &snapshot);

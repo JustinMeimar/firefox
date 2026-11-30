@@ -2958,7 +2958,7 @@ static JitCode* GenerateRegExpMatchStubShared(JSContext* cx,
 
   TempAllocator temp(&cx->tempLifoAlloc());
   JitContext jcx(cx);
-  StackMacroAssembler masm(cx, temp);
+  StackMacroAssembler masm(cx, temp, JitCodeSharing::Zone);
   AutoCreatedBy acb(masm, "GenerateRegExpMatchStubShared");
 
 #ifdef JS_USE_LINK_REGISTER
@@ -3398,7 +3398,7 @@ JitCode* JitZone::generateRegExpSearcherStub(JSContext* cx) {
 
   TempAllocator temp(&cx->tempLifoAlloc());
   JitContext jcx(cx);
-  StackMacroAssembler masm(cx, temp);
+  StackMacroAssembler masm(cx, temp, JitCodeSharing::Zone);
   AutoCreatedBy acb(masm, "JitZone::generateRegExpSearcherStub");
 
 #ifdef JS_USE_LINK_REGISTER
@@ -3529,7 +3529,7 @@ JitCode* JitZone::generateRegExpExecTestStub(JSContext* cx) {
 
   TempAllocator temp(&cx->tempLifoAlloc());
   JitContext jcx(cx);
-  StackMacroAssembler masm(cx, temp);
+  StackMacroAssembler masm(cx, temp, JitCodeSharing::Zone);
   AutoCreatedBy acb(masm, "JitZone::generateRegExpExecTestStub");
 
 #ifdef JS_USE_LINK_REGISTER
@@ -14381,7 +14381,7 @@ JitCode* JitZone::generateStringConcatStub(JSContext* cx) {
 
   TempAllocator temp(&cx->tempLifoAlloc());
   JitContext jcx(cx);
-  StackMacroAssembler masm(cx, temp);
+  StackMacroAssembler masm(cx, temp, JitCodeSharing::Zone);
   AutoCreatedBy acb(masm, "JitZone::generateStringConcatStub");
 
   Register lhs = CallTempReg0;

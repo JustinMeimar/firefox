@@ -48,7 +48,7 @@ IonCacheIRCompiler::IonCacheIRCompiler(JSContext* cx, TempAllocator& alloc,
                                        IonScript* ionScript,
                                        uint32_t stubDataOffset)
     : CacheIRCompiler(cx, alloc, writer, stubDataOffset, Mode::Ion,
-                      StubFieldPolicy::Constant),
+                      StubFieldPolicy::Constant, JitCodeSharing::Realm),
       writer_(writer),
       ic_(ic),
       ionScript_(ionScript),

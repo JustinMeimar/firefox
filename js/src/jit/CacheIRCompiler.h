@@ -762,12 +762,11 @@ class MOZ_RAII CacheIRCompiler {
 
   CacheIRCompiler(JSContext* cx, TempAllocator& alloc,
                   const CacheIRWriter& writer, uint32_t stubDataOffset,
-                  Mode mode, StubFieldPolicy policy,
-                  RuntimeIndirectionTable* rit = nullptr)
+                  Mode mode, StubFieldPolicy policy, JitCodeSharing sharing)
       : enteredStubFrame_(false),
         cx_(cx),
         writer_(writer),
-        masm(cx, alloc, rit),
+        masm(cx, alloc, sharing),
         allocator(writer_),
         liveFloatRegs_(FloatRegisterSet::All()),
         mode_(mode),

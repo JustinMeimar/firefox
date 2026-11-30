@@ -336,7 +336,7 @@ bool CaptureAOTBaselineInterpreter(JSContext* cx) {
   }
 
   TempAllocator temp(&cx->tempLifoAlloc());
-  StackMacroAssembler masm(cx, temp, &jrt->runtimeIndirectionTable());
+  StackMacroAssembler masm(cx, temp, JitCodeSharing::Image);
   BaselineInterpreterGenerator generator(cx, temp, masm);
   BaselineInterpreter interpreter;
   if (!generator.generate(cx, interpreter)) {
@@ -378,7 +378,7 @@ bool CaptureAOTBaselineScript(JSContext* cx, const BaselineSnapshot& snapshot) {
   }
 
   TempAllocator temp(&cx->tempLifoAlloc());
-  StackMacroAssembler masm(cx, temp, &jrt->runtimeIndirectionTable());
+  StackMacroAssembler masm(cx, temp, JitCodeSharing::Image);
   BaselineCompiler compiler(temp, CompileRuntime::get(cx->runtime()), masm,
                             &sharedSnapshot);
   if (!compiler.init() || compiler.compileOffThread() != Method_Compiled) {
@@ -417,7 +417,7 @@ bool CaptureAOTICStub(JSContext* cx, CacheKind kind,
 
   TempAllocator temp(&cx->tempLifoAlloc());
   BaselineCacheIRCompiler compiler(cx, temp, writer, stubDataOffset,
-                                   &jrt->runtimeIndirectionTable());
+                                   JitCodeSharing::Image);
   if (!compiler.init(kind)) {
     return false;
   }

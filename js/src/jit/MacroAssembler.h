@@ -342,6 +342,23 @@ struct BranchWasmRefIsSubtypeRegisters {
 //
 // Also see MacroAssembler::debugAssertCanonicalInt32().
 
+// How widely the code a MacroAssembler emits may be shared. Each level may
+// embed only state that is constant across everything sharing it, and loads
+// the rest at run time. The levels are ordered from narrowest to widest.
+enum class JitCodeSharing : uint8_t {
+  // A single realm, as for Baseline functions and Ion code.
+  Realm,
+  // All realms of one zone, as for Baseline IC stubs.
+  Zone,
+  // All zones of one runtime, as for trampolines and the Baseline Interpreter.
+  Runtime,
+#ifdef ENABLE_JS_AOT
+  // Every runtime of every process: runtime state is reached through the
+  // runtime indirection table.
+  Image,
+#endif
+};
+
 // The public entrypoint for emitting assembly. Note that a MacroAssembler can
 // use cx->lifoAlloc, so take care not to interleave masm use with other
 // lifoAlloc use if one will be destroyed before the other.
@@ -357,6 +374,8 @@ class MacroAssembler : public MacroAssemblerSpecific {
   // self_hosted_cache is enabled) self-hosted baseline code.
   CompileRealm* maybeRealm_ = nullptr;
 
+  const JitCodeSharing sharing_;
+
   RuntimeIndirectionTable* const rit_;
   mozilla::Maybe<Address> ritAddress_;
   mozilla::Maybe<Address> ritFailureAddress_;
@@ -366,15 +385,17 @@ class MacroAssembler : public MacroAssemblerSpecific {
 
  protected:
   // Constructor is protected. Use one of the derived classes!
-  explicit MacroAssembler(TempAllocator& alloc,
-                          CompileRuntime* maybeRuntime = nullptr,
-                          CompileRealm* maybeRealm = nullptr,
-                          RuntimeIndirectionTable* rit = nullptr);
+  explicit MacroAssembler(TempAllocator& alloc);
+  MacroAssembler(TempAllocator& alloc, JitCodeSharing sharing,
+                 CompileRuntime* runtime, CompileRealm* maybeRealm,
+                 RuntimeIndirectionTable* maybeRIT);
 
  public:
+  JitCodeSharing sharing() const { return sharing_; }
+
   bool isAOT() const {
 #ifdef ENABLE_JS_AOT
-    return rit_ != nullptr;
+    return sharing_ == JitCodeSharing::Image;
 #else
     return false;
 #endif
@@ -6298,12 +6319,16 @@ class MacroAssembler : public MacroAssemblerSpecific {
 };
 
 // StackMacroAssembler checks no GC will happen while it's on the stack.
+//
+// Code shared across the runtime is valid wherever it runs, so that is the
+// default. Narrower levels let code embed the state of the context's realm or
+// zone.
 class MOZ_RAII StackMacroAssembler : public MacroAssembler {
   JS::AutoCheckCannotGC nogc;
 
  public:
   StackMacroAssembler(JSContext* cx, TempAllocator& alloc,
-                      RuntimeIndirectionTable* rit = nullptr);
+                      JitCodeSharing sharing = JitCodeSharing::Runtime);
 };
 
 // WasmMacroAssembler does not contain GC pointers, so it doesn't need the no-GC

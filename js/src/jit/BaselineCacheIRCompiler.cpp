@@ -95,9 +95,9 @@ BaselineCacheIRCompiler::BaselineCacheIRCompiler(JSContext* cx,
                                                  TempAllocator& alloc,
                                                  const CacheIRWriter& writer,
                                                  uint32_t stubDataOffset,
-                                                 RuntimeIndirectionTable* rit)
+                                                 JitCodeSharing sharing)
     : CacheIRCompiler(cx, alloc, writer, stubDataOffset, Mode::Baseline,
-                      StubFieldPolicy::Address, rit),
+                      StubFieldPolicy::Address, sharing),
       makesGCCalls_(false) {}
 
 static mozilla::Maybe<Address> RITInBaselineFrame(Register framePtr) {
@@ -2084,7 +2084,8 @@ static bool LookupOrCompileStub(JSContext* cx, CacheKind kind,
       return false;
     }
 #endif
-    BaselineCacheIRCompiler comp(cx, temp, writer, StubDataOffset);
+    BaselineCacheIRCompiler comp(cx, temp, writer, StubDataOffset,
+                                 JitCodeSharing::Zone);
     if (!comp.init(kind)) {
       return false;
     }
