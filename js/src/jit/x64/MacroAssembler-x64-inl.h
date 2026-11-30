@@ -216,11 +216,11 @@ void MacroAssembler::addPtr(Imm32 imm, const Address& dest) {
 }
 
 void MacroAssembler::addPtr(Imm32 imm, const AbsoluteAddress& dest) {
-  if (X86Encoding::IsAddressImmediate(dest.addr)) {
+  if (X86Encoding::IsAddressImmediate(dest.addr) && !isAOT()) {
     addq(imm, Operand(dest));
   } else {
     ScratchRegisterScope scratch(*this);
-    mov(ImmPtr(dest.addr), scratch);
+    movePtr(ImmPtr(dest.addr), scratch);
     addq(imm, Operand(Address(scratch, 0)));
   }
 }
@@ -370,11 +370,11 @@ void MacroAssembler::mulDoublePtr(ImmPtr imm, Register temp,
 }
 
 void MacroAssembler::inc64(AbsoluteAddress dest) {
-  if (X86Encoding::IsAddressImmediate(dest.addr)) {
+  if (X86Encoding::IsAddressImmediate(dest.addr) && !isAOT()) {
     addPtr(Imm32(1), dest);
   } else {
     ScratchRegisterScope scratch(*this);
-    mov(ImmPtr(dest.addr), scratch);
+    movePtr(ImmPtr(dest.addr), scratch);
     addPtr(Imm32(1), Address(scratch, 0));
   }
 }

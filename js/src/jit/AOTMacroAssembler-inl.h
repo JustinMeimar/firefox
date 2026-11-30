@@ -67,6 +67,33 @@ inline void MacroAssembler::loadPtr(AbsoluteAddress addr, Register dest) {
   MacroAssemblerSpecific::loadPtr(addr, dest);
 }
 
+inline void MacroAssembler::load32(AbsoluteAddress addr, Register dest) {
+  if (MOZ_UNLIKELY(isAOT())) {
+    uintptr_t val = uintptr_t(addr.addr);
+    if (auto slot = rit().findSlot(val)) {
+      emitLoadRITSlot(*slot, dest);
+      MacroAssemblerSpecific::load32(Address(dest, 0), dest);
+      return;
+    }
+    AssertAOTPointerIsBakeable(val, "load32(AbsoluteAddress)");
+  }
+  MacroAssemblerSpecific::load32(addr, dest);
+}
+
+inline void MacroAssembler::store32(Register src, AbsoluteAddress address) {
+  if (MOZ_UNLIKELY(isAOT())) {
+    uintptr_t val = uintptr_t(address.addr);
+    if (auto slot = rit().findSlot(val)) {
+      ScratchRegisterScope scratch(*this);
+      emitLoadRITSlot(*slot, scratch);
+      MacroAssemblerSpecific::store32(src, Address(scratch, 0));
+      return;
+    }
+    AssertAOTPointerIsBakeable(val, "store32(Register, AbsoluteAddress)");
+  }
+  MacroAssemblerSpecific::store32(src, address);
+}
+
 inline void MacroAssembler::storePtr(ImmPtr imm, const Address& address) {
   if (MOZ_UNLIKELY(isAOT())) {
     uintptr_t val = uintptr_t(imm.value);

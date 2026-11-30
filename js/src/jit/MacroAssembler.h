@@ -6156,6 +6156,12 @@ class MacroAssembler : public MacroAssemblerSpecific {
   using MacroAssemblerSpecific::loadPtr;
   inline void loadPtr(AbsoluteAddress addr, Register dest);
 
+  using MacroAssemblerSpecific::load32;
+  inline void load32(AbsoluteAddress addr, Register dest);
+
+  using MacroAssemblerSpecific::store32;
+  inline void store32(Register src, AbsoluteAddress address);
+
   using MacroAssemblerSpecific::jump;
   inline void jump(TrampolinePtr code);
   inline void jump(JitCode* code);
