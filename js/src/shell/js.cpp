@@ -14370,7 +14370,6 @@ bool SetContextJITOptions(JSContext* cx, const OptionParser& op) {
   if (op.getBoolOption("aot-only")) {
     jit::JitOptions.aotMissBehavior = jit::AOTMissBehavior::StayInTier;
     jit::JitOptions.ion = false;
-    jit::JitOptions.disableInlining = true;
   }
 #endif
 

@@ -36,12 +36,18 @@ format:
 records:
   AOTContext:
     - u32: cpuFeatures
+    - u32: trialInliningWarmUpThreshold
+    - u32: baselineJitWarmUpThreshold
+    - u32: baselineQueueCapacity
     - bool: spectreIndexMasking
     - bool: spectreObjectMitigations
     - bool: spectreStringMitigations
     - bool: lessDebugCode
     - bool: enableICFramePointers
     - bool: fullDebugChecks
+    - bool: baselineJit
+    - bool: baselineBatching
+    - bool: disableInlining
   AOTImageHeader:
     - u32: magic
     - u32: version

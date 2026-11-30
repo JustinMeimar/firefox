@@ -35,12 +35,18 @@ mozilla::Span<const uint8_t> CurrentAOTBuildIdentity() {
 AOTContext CurrentAOTContext() {
   return {
       .cpuFeatures = wasm::ObservedCPUFeatures(),
+      .trialInliningWarmUpThreshold = JitOptions.trialInliningWarmUpThreshold,
+      .baselineJitWarmUpThreshold = JitOptions.baselineJitWarmUpThreshold,
+      .baselineQueueCapacity = JitOptions.baselineQueueCapacity,
       .spectreIndexMasking = JitOptions.spectreIndexMasking,
       .spectreObjectMitigations = JitOptions.spectreObjectMitigations,
       .spectreStringMitigations = JitOptions.spectreStringMitigations,
       .lessDebugCode = JitOptions.lessDebugCode,
       .enableICFramePointers = JitOptions.enableICFramePointers,
       .fullDebugChecks = JitOptions.fullDebugChecks,
+      .baselineJit = JitOptions.baselineJit,
+      .baselineBatching = JitOptions.baselineBatching,
+      .disableInlining = JitOptions.disableInlining,
   };
 }
 
