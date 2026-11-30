@@ -29,6 +29,10 @@
 namespace js {
 namespace jit {
 
+void MacroAssemblerCompat::moveRuntimeAddress(ImmPtr addr, Register dest) {
+  asMasm().movePtr(addr, dest);
+}
+
 enum class Width { _32 = 32, _64 = 64 };
 
 static inline ARMRegister X(Register r) { return ARMRegister(r, 64); }
@@ -1973,6 +1977,13 @@ void MacroAssembler::moveValue(const Value& src, const ValueOperand& dest) {
     return;
   }
 
+  if (isAOT()) {
+    MOZ_RELEASE_ASSERT(src.isString(),
+                       "AOT GC values require a runtime binding");
+    movePtr(ImmGCPtr(src.toString()), dest.valueReg());
+    tagValue(JSVAL_TYPE_STRING, dest.valueReg(), dest);
+    return;
+  }
   BufferOffset load =
       movePatchablePtr(ImmPtr(src.bitsAsPunboxPointer()), dest.valueReg());
   writeDataRelocation(src, load);

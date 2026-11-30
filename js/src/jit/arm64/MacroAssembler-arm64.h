@@ -49,6 +49,11 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
   js::jit::MacroAssembler& asMasm();
   const js::jit::MacroAssembler& asMasm() const;
 
+  // Moves an address through the derived assembler, which reaches it through
+  // the RIT in image code. Members here that materialize an address any other
+  // way bake it into the code.
+  void moveRuntimeAddress(ImmPtr addr, Register dest);
+
  public:
   // Restrict to only VIXL-internal functions.
   vixl::MacroAssembler& asVIXL();
@@ -743,7 +748,7 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
   void loadPtr(AbsoluteAddress address, Register dest) {
     vixl::UseScratchRegisterScope temps(this);
     const ARMRegister scratch = temps.AcquireX();
-    movePtr(ImmWord((uintptr_t)address.addr), scratch.asUnsized());
+    moveRuntimeAddress(ImmPtr(address.addr), scratch.asUnsized());
     Ldr(ARMRegister(dest, 64), MemOperand(scratch));
   }
   FaultingCodeRange loadPtr(const Address& address, Register dest) {
@@ -854,7 +859,7 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
     vixl::UseScratchRegisterScope temps(this);
     const ARMRegister scratch64 = temps.AcquireX();
     MOZ_ASSERT(scratch64.asUnsized() != address.base);
-    Mov(scratch64, uint64_t(imm.value));
+    moveRuntimeAddress(imm, scratch64.asUnsized());
     Str(scratch64, toMemOperand(address));
   }
   void storePtr(ImmGCPtr imm, const Address& address) {
@@ -894,14 +899,14 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
   void storePtr(Register src, AbsoluteAddress address) {
     vixl::UseScratchRegisterScope temps(this);
     const ARMRegister scratch64 = temps.AcquireX();
-    Mov(scratch64, uint64_t(address.addr));
+    moveRuntimeAddress(ImmPtr(address.addr), scratch64.asUnsized());
     Str(ARMRegister(src, 64), MemOperand(scratch64));
   }
 
   void store32(Register src, AbsoluteAddress address) {
     vixl::UseScratchRegisterScope temps(this);
     const ARMRegister scratch64 = temps.AcquireX();
-    Mov(scratch64, uint64_t(address.addr));
+    moveRuntimeAddress(ImmPtr(address.addr), scratch64.asUnsized());
     Str(ARMRegister(src, 32), MemOperand(scratch64));
   }
   void store32(Imm32 imm, const Address& address) {
@@ -1037,7 +1042,15 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
     Cmp(ARMRegister(lhs, 64), Operand(rhs.value));
   }
   void cmpPtr(Register lhs, ImmPtr rhs) {
-    Cmp(ARMRegister(lhs, 64), Operand(uint64_t(rhs.value)));
+    if (!rhs.value) {
+      Cmp(ARMRegister(lhs, 64), Operand(0));
+      return;
+    }
+    vixl::UseScratchRegisterScope temps(this);
+    const Register scratch = temps.AcquireX().asUnsized();
+    MOZ_ASSERT(scratch != lhs);
+    moveRuntimeAddress(rhs, scratch);
+    cmpPtr(lhs, scratch);
   }
   void cmpPtr(Register lhs, Imm64 rhs) {
     Cmp(ARMRegister(lhs, 64), Operand(uint64_t(rhs.value)));
@@ -1073,7 +1086,13 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
     const ARMRegister scratch64 = temps.AcquireX();
     MOZ_ASSERT(scratch64.asUnsized() != lhs.base);
     Ldr(scratch64, toMemOperand(lhs));
-    Cmp(scratch64, Operand(uint64_t(rhs.value)));
+    if (!rhs.value) {
+      Cmp(scratch64, Operand(0));
+      return;
+    }
+    const ARMRegister rhs64 = temps.AcquireX();
+    moveRuntimeAddress(rhs, rhs64.asUnsized());
+    Cmp(scratch64, rhs64);
   }
   void cmpPtr(const Address& lhs, ImmGCPtr rhs) {
     vixl::UseScratchRegisterScope temps(this);
@@ -1190,7 +1209,7 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
   void load32(AbsoluteAddress address, Register dest) {
     vixl::UseScratchRegisterScope temps(this);
     const ARMRegister scratch64 = temps.AcquireX();
-    movePtr(ImmWord((uintptr_t)address.addr), scratch64.asUnsized());
+    moveRuntimeAddress(ImmPtr(address.addr), scratch64.asUnsized());
     ldr(ARMRegister(dest, 32), MemOperand(scratch64));
   }
   template <typename S>

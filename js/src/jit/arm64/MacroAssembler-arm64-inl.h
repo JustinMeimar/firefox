@@ -678,7 +678,7 @@ void MacroAssembler::inc64(AbsoluteAddress dest) {
   const ARMRegister scratchAddr64 = temps.AcquireX();
   const ARMRegister scratch64 = temps.AcquireX();
 
-  Mov(scratchAddr64, uint64_t(dest.addr));
+  movePtr(ImmPtr(dest.addr), scratchAddr64.asUnsized());
   Ldr(scratch64, MemOperand(scratchAddr64, 0));
   Add(scratch64, scratch64, Operand(1));
   Str(scratch64, MemOperand(scratchAddr64, 0));
