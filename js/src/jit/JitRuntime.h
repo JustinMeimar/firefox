@@ -249,7 +249,7 @@ class JitRuntime {
 #ifdef ENABLE_JS_AOT
   RuntimeIndirectionTable runtimeIndirectionTable_;
   AOTPolicy aotPolicy_;
-  js::UniquePtr<AOTArtifactRecorder> aotRecorder_;
+  js::UniquePtr<AOTBaselineArtifactRecorder> aotRecorder_;
 
   [[nodiscard]] bool initializeAOT(JSContext* cx);
   [[nodiscard]] bool populateRuntimeIndirectionTable(JSContext* cx);
@@ -349,7 +349,9 @@ class JitRuntime {
 
 #ifdef ENABLE_JS_AOT
   const AOTPolicy& aotPolicy() const { return aotPolicy_; }
-  AOTArtifactRecorder* aotRecorder() const { return aotRecorder_.get(); }
+  AOTBaselineArtifactRecorder* aotRecorder() const {
+    return aotRecorder_.get();
+  }
   RuntimeIndirectionTable& runtimeIndirectionTable() {
     return runtimeIndirectionTable_;
   }

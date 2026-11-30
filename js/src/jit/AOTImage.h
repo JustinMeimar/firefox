@@ -33,9 +33,9 @@ namespace js::jit {
 //   +---------------------------------------------------+
 //   | AOTImageHeader                                    |
 //   +---------------------------------------------------+
-//   | AOTDirectoryEntry[header.blobCount]               |
+//   | AOTManifestEntry[header.artifactCount]            |
 //   +---------------------------------------------------+
-//   | Per-blob { key, metadata } at entry.dataOffset    |
+//   | Per-artifact key and metadata at entry.dataOffset |
 //   +---------------------------------------------------+
 //   | Text at header.textOffset, page aligned           |
 //   +---------------------------------------------------+
@@ -45,33 +45,35 @@ namespace js::jit {
 
 // Views one artifact's key, metadata and code. The metadata starts at the
 // next aligned offset after the key.
-class AOTBlobReader {
+class AOTBaselineArtifactReader {
   friend class AOTImage;
 
-  AOTBlobReader(const AOTDirectoryEntry* entry, const uint8_t* imageBase,
-                const uint8_t* textBase)
+  AOTBaselineArtifactReader(const AOTManifestEntry* entry,
+                            const uint8_t* imageBase, const uint8_t* textBase)
       : entry_(entry),
         data_(imageBase + entry->dataOffset),
         code_(textBase + entry->textOffset, entry->textSize) {}
 
  public:
-  AOTBlobKind kind() const { return AOTBlobKind(entry_->kind); }
-  const AOTDirectoryEntry* entry() const { return entry_; }
+  AOTBaselineArtifactKind kind() const {
+    return AOTBaselineArtifactKind(entry_->kind);
+  }
+  const AOTManifestEntry* entry() const { return entry_; }
   mozilla::Span<const uint8_t> key() const { return {data_, entry_->keySize}; }
   mozilla::Span<const uint8_t> metadata() const {
     return {data_ + MetadataOffset(*entry_), entry_->metadataSize};
   }
   mozilla::Span<const uint8_t> code() const { return code_; }
 
-  static uint64_t MetadataOffset(const AOTDirectoryEntry& entry) {
+  static uint64_t MetadataOffset(const AOTManifestEntry& entry) {
     return AlignBytes(uint64_t(entry.keySize), image::Alignment);
   }
-  static uint64_t DataSize(const AOTDirectoryEntry& entry) {
+  static uint64_t DataSize(const AOTManifestEntry& entry) {
     return MetadataOffset(entry) + entry.metadataSize;
   }
 
  private:
-  const AOTDirectoryEntry* entry_;
+  const AOTManifestEntry* entry_;
   const uint8_t* data_;
   mozilla::Span<const uint8_t> code_;
 };
@@ -169,17 +171,17 @@ class AOTImage {
   mozilla::Span<const uint8_t> text() const {
     return {base_ + header()->textOffset, header()->textSize};
   }
-  uint32_t blobCount() const { return header()->blobCount; }
+  uint32_t artifactCount() const { return header()->artifactCount; }
 
-  AOTBlobReader blobAt(uint32_t index) const {
-    MOZ_ASSERT(index < blobCount());
-    return AOTBlobReader(directory() + index, base_,
-                         base_ + header()->textOffset);
+  AOTBaselineArtifactReader artifactAt(uint32_t index) const {
+    MOZ_ASSERT(index < artifactCount());
+    return AOTBaselineArtifactReader(manifest() + index, base_,
+                                     base_ + header()->textOffset);
   }
 
-  const AOTDirectoryEntry* directory() const {
-    return reinterpret_cast<const AOTDirectoryEntry*>(base_ +
-                                                      sizeof(AOTImageHeader));
+  const AOTManifestEntry* manifest() const {
+    return reinterpret_cast<const AOTManifestEntry*>(base_ +
+                                                     sizeof(AOTImageHeader));
   }
 
  private:

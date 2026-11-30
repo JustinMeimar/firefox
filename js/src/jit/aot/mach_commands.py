@@ -199,9 +199,9 @@ def _pack(command_context, corpus):
     paths = _paths(command_context)
     _validate_build(command_context, paths)
     format = AOTImageFormat.load(paths["format"])
-    corpus, blobs = _load_corpus(corpus, format)
+    corpus, artifacts = _load_corpus(corpus, format)
     pack(
-        blobs,
+        artifacts,
         sorted(paths["identities"].glob("*.bin")),
         paths["image"],
         format,
@@ -209,7 +209,7 @@ def _pack(command_context, corpus):
     return {
         "paths": paths,
         "corpus": corpus,
-        "corpus_hash": _corpus_hash(corpus, [Path(blob.source) for blob in blobs]),
+        "corpus_hash": _corpus_hash(corpus, [Path(artifact.source) for artifact in artifacts]),
         "image_hash": hashlib.sha256(paths["image"].read_bytes()).hexdigest(),
     }
 
@@ -324,13 +324,13 @@ def ambermonkey_record(command_context, corpus, workload=None):
     )
     if rc:
         return rc
-    corpus, blobs = _load_corpus(corpus, AOTImageFormat.load(paths["format"]))
+    corpus, artifacts = _load_corpus(corpus, AOTImageFormat.load(paths["format"]))
     command_context.log(
         logging.INFO,
         COMMAND,
         {},
         f"Corpus:      {corpus}\n"
-        f"Corpus hash: {_corpus_hash(corpus, [Path(blob.source) for blob in blobs])}",
+        f"Corpus hash: {_corpus_hash(corpus, [Path(artifact.source) for artifact in artifacts])}",
     )
     return 0
 
@@ -364,7 +364,7 @@ def ambermonkey_pack(command_context, corpus):
     "--limit",
     type=int,
     default=12,
-    help="Maximum directory entries to show; use 0 for totals only.",
+    help="Maximum manifest entries to show; use 0 for totals only.",
 )
 @_reporting_errors
 def ambermonkey_show_image(command_context, image=None, limit=12):

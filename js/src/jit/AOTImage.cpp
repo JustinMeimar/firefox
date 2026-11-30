@@ -22,7 +22,7 @@ extern const uint8_t aot_build_identity[js::jit::image::BuildIdentitySize];
 
 namespace js::jit {
 
-static_assert(sizeof(AOTBlobFileHeader::buildIdentity) ==
+static_assert(sizeof(AOTBaselineArtifactFileHeader::buildIdentity) ==
               image::BuildIdentitySize);
 static_assert(sizeof(AOTImageHeader::buildIdentity) ==
               image::BuildIdentitySize);
@@ -66,7 +66,7 @@ mozilla::Maybe<AOTImage> AOTImage::fromBytes(
   AOTImage img(bytes);
   const AOTImageHeader* h = img.header();
   MOZ_RELEASE_ASSERT(h->magic == image::ImageMagic);
-  if (h->version != image::Version || h->blobCount == 0 ||
+  if (h->version != image::Version || h->artifactCount == 0 ||
       memcmp(h->buildIdentity, aot_build_identity, image::BuildIdentitySize)) {
     return mozilla::Nothing();
   }
@@ -74,15 +74,16 @@ mozilla::Maybe<AOTImage> AOTImage::fromBytes(
   MOZ_RELEASE_ASSERT(uint64_t(h->textOffset) + h->textSize <= bytes.size());
 #ifdef DEBUG
   uint64_t dataStart = sizeof(AOTImageHeader) +
-                       uint64_t(h->blobCount) * sizeof(AOTDirectoryEntry);
+                       uint64_t(h->artifactCount) * sizeof(AOTManifestEntry);
   MOZ_ASSERT(dataStart <= h->textOffset);
   MOZ_ASSERT(h->textOffset % image::TextAlignment == 0);
-  for (uint32_t i = 0; i < h->blobCount; i++) {
-    const auto& entry = img.directory()[i];
-    MOZ_ASSERT(entry.kind < AOTBlobKindCount);
+  for (uint32_t i = 0; i < h->artifactCount; i++) {
+    const auto& entry = img.manifest()[i];
+    MOZ_ASSERT(entry.kind < AOTBaselineArtifactKindCount);
     MOZ_ASSERT(entry.dataOffset % image::Alignment == 0);
     MOZ_ASSERT(entry.dataOffset >= dataStart);
-    MOZ_ASSERT(uint64_t(entry.dataOffset) + AOTBlobReader::DataSize(entry) <=
+    MOZ_ASSERT(uint64_t(entry.dataOffset) +
+                   AOTBaselineArtifactReader::DataSize(entry) <=
                h->textOffset);
     MOZ_ASSERT(entry.textOffset % image::CodeAlignment == 0);
     MOZ_ASSERT(uint64_t(entry.textOffset) + entry.textSize <= h->textSize);

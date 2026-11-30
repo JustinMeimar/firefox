@@ -21,19 +21,19 @@ class AmberMonkeyError(Exception):
     pass
 
 
-class Blob:
+class RecordedArtifact:
     def __init__(self, path, format):
         with open(path, "rb") as f:
             data = f.read()
-        header = format.blob_header.unpack_from(data)
-        if header["magic"] != format.BLOB_FILE_MAGIC or header["version"] != format.VERSION:
-            raise AmberMonkeyError(f"{path}: blob format differs from this build; re-record the corpus")
+        header = format.artifact_header.unpack_from(data)
+        if header["magic"] != format.ARTIFACT_FILE_MAGIC or header["version"] != format.VERSION:
+            raise AmberMonkeyError(f"{path}: artifact format differs from this build; re-record the corpus")
         self.kind = header["kind"]
         self.probe_hash = header["probeHash"]
         self.identity_hash = header["identityHash"]
         self.build_identity = header["buildIdentity"]
         self.context = header["context"]
-        p = format.blob_header.size
+        p = format.artifact_header.size
         self.key = data[p : p + header["keySize"]]
         p += header["keySize"]
         self.metadata = data[p : p + header["metadataSize"]]
@@ -47,10 +47,10 @@ def iter_corpus(record_dir, format):
     record_dir = Path(record_dir)
     if not record_dir.is_dir():
         raise AmberMonkeyError(f"Corpus directory does not exist: {record_dir}")
-    return (Blob(path, format) for path in sorted(record_dir.glob("*.aotb")))
+    return (RecordedArtifact(path, format) for path in sorted(record_dir.glob("*.aotb")))
 
 
-def pack(blobs, build_identities, out_path, format):
+def pack(artifacts, build_identities, out_path, format):
     identities = []
     for path in build_identities:
         with open(path, "rb") as stream:
@@ -58,59 +58,59 @@ def pack(blobs, build_identities, out_path, format):
     if not identities:
         raise AmberMonkeyError("A destination build identity is required; build stage 1 first")
     assert all(len(value) == format.BUILD_IDENTITY_SIZE for value in identities)
-    build_identity = blobs[0].build_identity if blobs else identities[0]
+    build_identity = artifacts[0].build_identity if artifacts else identities[0]
     if build_identity not in identities:
         raise AmberMonkeyError("Corpus belongs to another build; re-record with this build")
-    context = blobs[0].context if blobs else bytes(format.context.size)
+    context = artifacts[0].context if artifacts else bytes(format.context.size)
     unique = {}
-    for blob in blobs:
-        if blob.build_identity != build_identity:
-            raise AmberMonkeyError(f"{blob.source}: recorded by another build")
-        if blob.context != context:
-            raise AmberMonkeyError(f"{blob.source}: recorded under different JIT options")
-        previous = unique.setdefault((blob.kind, blob.identity_hash), blob)
-        assert previous.code == blob.code and previous.metadata == blob.metadata, blob.source
-    blobs = sorted(unique.values(), key=lambda blob: (blob.kind, blob.identity_hash))
+    for artifact in artifacts:
+        if artifact.build_identity != build_identity:
+            raise AmberMonkeyError(f"{artifact.source}: recorded by another build")
+        if artifact.context != context:
+            raise AmberMonkeyError(f"{artifact.source}: recorded under different JIT options")
+        previous = unique.setdefault((artifact.kind, artifact.identity_hash), artifact)
+        assert previous.code == artifact.code and previous.metadata == artifact.metadata, artifact.source
+    artifacts = sorted(unique.values(), key=lambda artifact: (artifact.kind, artifact.identity_hash))
 
-    buf = build_image(blobs, build_identity, context, format)
+    buf = build_image(artifacts, build_identity, context, format)
     Path(out_path).write_bytes(buf)
 
     text_size = format.header.unpack_from(buf)["textSize"]
     print(
-        f"packed {len(blobs)} blob(s) into {out_path} "
+        f"packed {len(artifacts)} artifact(s) into {out_path} "
         f"({len(buf)} bytes, text {text_size} bytes)"
     )
 
 
 # The C++ reader is AOTImage, which documents the layout.
-def build_image(blobs, build_identity, context, format):
+def build_image(artifacts, build_identity, context, format):
     assert len(build_identity) == format.BUILD_IDENTITY_SIZE
     assert format.header.size % format.ALIGNMENT == 0
-    directory_offset = format.header.size
-    data_start = align_up(directory_offset + format.directory_entry.size * len(blobs), format.ALIGNMENT)
+    manifest_offset = format.header.size
+    data_start = align_up(manifest_offset + format.manifest_entry.size * len(artifacts), format.ALIGNMENT)
 
     entries = []
     cursor = data_start
     text_cursor = 0
-    for b in blobs:
+    for artifact in artifacts:
         text_cursor = align_up(text_cursor, format.CODE_ALIGNMENT)
         e = {
-            "kind": b.kind,
-            "probeHash": b.probe_hash,
-            "identityHash": b.identity_hash,
+            "kind": artifact.kind,
+            "probeHash": artifact.probe_hash,
+            "identityHash": artifact.identity_hash,
             "dataOffset": cursor,
-            "keySize": len(b.key),
-            "metadataSize": len(b.metadata),
+            "keySize": len(artifact.key),
+            "metadataSize": len(artifact.metadata),
             "textOffset": text_cursor,
-            "textSize": len(b.code),
+            "textSize": len(artifact.code),
         }
         cursor = align_up(
             cursor
-            + align_up(len(b.key), format.ALIGNMENT)
-            + len(b.metadata),
+            + align_up(len(artifact.key), format.ALIGNMENT)
+            + len(artifact.metadata),
             format.ALIGNMENT,
         )
-        text_cursor += len(b.code)
+        text_cursor += len(artifact.code)
         entries.append(e)
 
     data_end = cursor
@@ -123,7 +123,7 @@ def build_image(blobs, build_identity, context, format):
         buf, 0,
         magic=format.IMAGE_MAGIC,
         version=format.VERSION,
-        blobCount=len(blobs),
+        artifactCount=len(artifacts),
         textOffset=text_offset,
         textSize=text_size,
         buildIdentity=build_identity,
@@ -131,16 +131,16 @@ def build_image(blobs, build_identity, context, format):
     )
 
     for i, e in enumerate(entries):
-        format.directory_entry.pack_into(
-            buf, directory_offset + i * format.directory_entry.size, **e
+        format.manifest_entry.pack_into(
+            buf, manifest_offset + i * format.manifest_entry.size, **e
         )
-        b = blobs[i]
+        artifact = artifacts[i]
         p = e["dataOffset"]
-        buf[p : p + len(b.key)] = b.key
-        p += align_up(len(b.key), format.ALIGNMENT)
-        buf[p : p + len(b.metadata)] = b.metadata
+        buf[p : p + len(artifact.key)] = artifact.key
+        p += align_up(len(artifact.key), format.ALIGNMENT)
+        buf[p : p + len(artifact.metadata)] = artifact.metadata
         t = text_offset + e["textOffset"]
-        buf[t : t + e["textSize"]] = b.code
+        buf[t : t + e["textSize"]] = artifact.code
 
     return buf
 
@@ -150,8 +150,8 @@ def read_image(data, format):
     assert header["magic"] == format.IMAGE_MAGIC and header["version"] == format.VERSION
     assert header["textOffset"] + header["textSize"] == len(data)
     entries = [
-        format.directory_entry.unpack_from(data, format.header.size + i * format.directory_entry.size)
-        for i in range(header["blobCount"])
+        format.manifest_entry.unpack_from(data, format.header.size + i * format.manifest_entry.size)
+        for i in range(header["artifactCount"])
     ]
     return header, entries
 

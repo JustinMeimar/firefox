@@ -16,16 +16,20 @@ struct JSContext;
 namespace js::jit {
 
 class AOTPolicy {
-  mozilla::EnumSet<AOTBlobKind> load_;
-  mozilla::EnumSet<AOTBlobKind> capture_;
+  mozilla::EnumSet<AOTBaselineArtifactKind> load_;
+  mozilla::EnumSet<AOTBaselineArtifactKind> capture_;
   AOTMissBehavior missBehavior_ = AOTMissBehavior::Compile;
   JS::UniqueChars recordDirectory_;
 
  public:
   [[nodiscard]] bool init(JSContext* cx, const DefaultJitOptions& options);
 
-  bool shouldLoad(AOTBlobKind kind) const { return load_.contains(kind); }
-  bool shouldCapture(AOTBlobKind kind) const { return capture_.contains(kind); }
+  bool shouldLoad(AOTBaselineArtifactKind kind) const {
+    return load_.contains(kind);
+  }
+  bool shouldCapture(AOTBaselineArtifactKind kind) const {
+    return capture_.contains(kind);
+  }
   bool enabled() const { return !load_.isEmpty() || !capture_.isEmpty(); }
   AOTMissBehavior missBehavior() const { return missBehavior_; }
   bool allowsCompilation() const {

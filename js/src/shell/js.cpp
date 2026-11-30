@@ -12131,7 +12131,7 @@ auto minVal(T a, Ts... args) {
 
 #ifdef ENABLE_JS_AOT
   if (op->getBoolOption("aot-record-self-hosted")) {
-    if (jit::AOTArtifactRecorder* rec =
+    if (jit::AOTBaselineArtifactRecorder* rec =
             cx->runtime()->jitRuntime()->aotRecorder()) {
       if (!rec->recordSelfHostedBaselineCorpus(cx)) {
         return false;

@@ -30,9 +30,9 @@ class AOTImageFormat:
         records = description["records"]
         self.context = WireRecord(records["AOTContext"])
         self.header = WireRecord(records["AOTImageHeader"])
-        self.directory_entry = WireRecord(records["AOTDirectoryEntry"])
-        self.blob_header = WireRecord(records["AOTBlobFileHeader"])
-        self.kind_names = {i: blob["name"] for i, blob in enumerate(description["blobs"])}
+        self.manifest_entry = WireRecord(records["AOTManifestEntry"])
+        self.artifact_header = WireRecord(records["AOTBaselineArtifactFileHeader"])
+        self.kind_names = {i: artifact["name"] for i, artifact in enumerate(description["artifacts"])}
 
     @classmethod
     def load(cls, path):

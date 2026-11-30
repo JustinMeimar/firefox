@@ -113,12 +113,11 @@ static const AOTImage* CompatibleAOTImage() {
 }
 
 template <typename Key>
-static mozilla::Maybe<AOTBlobReader> FindAOTArtifact(AOTBlobKind kind,
-                                                     uint32_t probeHash,
-                                                     const Key& key) {
+static mozilla::Maybe<AOTBaselineArtifactReader> FindAOTBaselineArtifact(
+    AOTBaselineArtifactKind kind, uint32_t probeHash, const Key& key) {
   if (const AOTImage* image = CompatibleAOTImage()) {
-    for (uint32_t i = 0; i < image->blobCount(); i++) {
-      auto candidate = image->blobAt(i);
+    for (uint32_t i = 0; i < image->artifactCount(); i++) {
+      auto candidate = image->artifactAt(i);
       if (candidate.kind() == kind &&
           candidate.entry()->probeHash == probeHash &&
           key.matches(candidate.key())) {
@@ -129,11 +128,12 @@ static mozilla::Maybe<AOTBlobReader> FindAOTArtifact(AOTBlobKind kind,
   return mozilla::Nothing();
 }
 
-static mozilla::Maybe<AOTBlobReader> FindAOTArtifactAt(const uint8_t* code) {
+static mozilla::Maybe<AOTBaselineArtifactReader> FindAOTBaselineArtifactAt(
+    const uint8_t* code) {
   const AOTImage* image = CompatibleAOTImage();
   MOZ_ASSERT(image);
-  for (uint32_t i = 0; i < image->blobCount(); i++) {
-    auto candidate = image->blobAt(i);
+  for (uint32_t i = 0; i < image->artifactCount(); i++) {
+    auto candidate = image->artifactAt(i);
     if (candidate.code().data() == code) {
       return mozilla::Some(candidate);
     }
@@ -143,12 +143,11 @@ static mozilla::Maybe<AOTBlobReader> FindAOTArtifactAt(const uint8_t* code) {
 
 // Installs code laid out exactly as the artifact's, either the static code
 // itself or a copy of it.
-static bool InstallBaselineInterpreterCode(JSContext* cx,
-                                           BaselineInterpreter& interp,
-                                           const AOTBlobReader& reader,
-                                           JitCode* code) {
+static bool InstallBaselineInterpreterCode(
+    JSContext* cx, BaselineInterpreter& interp,
+    const AOTBaselineArtifactReader& reader, JitCode* code) {
   BaselineInterpreterMetadata md;
-  if (!DecodeMetadata_BaselineInterpreter(reader.metadata(), &md)) {
+  if (!DecodeMetadata_Interpreter(reader.metadata(), &md)) {
     ReportOutOfMemory(cx);
     return false;
   }
@@ -179,13 +178,13 @@ static bool InstallBaselineInterpreterCode(JSContext* cx,
 
 bool InstallAOTBaselineInterpreter(JSContext* cx, BaselineInterpreter& interp) {
   if (!cx->runtime()->jitRuntime()->aotPolicy().shouldLoad(
-          AOTBlobKind::BaselineInterpreter) ||
+          AOTBaselineArtifactKind::Interpreter) ||
       cx->runtime()->geckoProfiler().enabled() || coverage::IsLCovEnabled()) {
     return false;
   }
 
-  auto reader =
-      FindAOTArtifact(AOTBlobKind::BaselineInterpreter, 0, AOTEmptyRecord());
+  auto reader = FindAOTBaselineArtifact(AOTBaselineArtifactKind::Interpreter, 0,
+                                        AOTEmptyRecord());
   if (!reader) {
     return false;
   }
@@ -206,7 +205,7 @@ bool InstallAOTBaselineInterpreter(JSContext* cx, BaselineInterpreter& interp) {
 
 bool InstallAOTBaselineInterpreterCopy(JSContext* cx,
                                        BaselineInterpreter& interp) {
-  auto reader = FindAOTArtifactAt(interp.codeRaw());
+  auto reader = FindAOTBaselineArtifactAt(interp.codeRaw());
   MOZ_RELEASE_ASSERT(reader);
 
   JitCode* copy;
@@ -265,7 +264,7 @@ bool InstallAOTBaselineScriptCopy(JSContext* cx, JSScript* script) {
 static bool TryInstallAOTBaselineScript(JSContext* cx,
                                         JS::HandleScript script) {
   JitRuntime* jrt = cx->runtime()->jitRuntime();
-  if (!jrt->aotPolicy().shouldLoad(AOTBlobKind::BaselineFunction) ||
+  if (!jrt->aotPolicy().shouldLoad(AOTBaselineArtifactKind::Function) ||
       jrt->isProfilerInstrumentationEnabled(cx->runtime())) {
     return false;
   }
@@ -278,9 +277,9 @@ static bool TryInstallAOTBaselineScript(JSContext* cx,
     ReportOutOfMemory(cx);
     return false;
   }
-  auto reader = FindAOTArtifact(AOTBlobKind::BaselineFunction,
-                                ComputeBaselineProbeHash(script),
-                                EncodeKey_BaselineFunction(key));
+  auto reader = FindAOTBaselineArtifact(AOTBaselineArtifactKind::Function,
+                                        ComputeBaselineProbeHash(script),
+                                        EncodeKey_Function(key));
   if (!reader) {
     return false;
   }
@@ -297,7 +296,7 @@ static bool TryInstallAOTBaselineScript(JSContext* cx,
   }
 
   BaselineScriptMetadata md;
-  if (!DecodeMetadata_BaselineFunction(reader->metadata(), &md)) {
+  if (!DecodeMetadata_Function(reader->metadata(), &md)) {
     ReportOutOfMemory(cx);
     return false;
   }
@@ -394,7 +393,7 @@ mozilla::Maybe<MethodStatus> LoadAOTBaselineScript(
     }
   }
   const AOTPolicy& policy = cx->runtime()->jitRuntime()->aotPolicy();
-  if (policy.shouldLoad(AOTBlobKind::BaselineFunction) &&
+  if (policy.shouldLoad(AOTBaselineArtifactKind::Function) &&
       policy.missBehavior() == AOTMissBehavior::Fail) {
     MOZ_CRASH("AOT baseline function miss under --aot-enforce");
   }
@@ -406,7 +405,7 @@ mozilla::Maybe<MethodStatus> LoadAOTBaselineScript(
 
 bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone) {
   if (!cx->runtime()->jitRuntime()->aotPolicy().shouldLoad(
-          AOTBlobKind::InlineCacheStub)) {
+          AOTBaselineArtifactKind::InlineCacheStub)) {
     return true;
   }
 
@@ -415,9 +414,9 @@ bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone) {
     return true;
   }
 
-  for (uint32_t i = 0; i < image->blobCount(); i++) {
-    AOTBlobReader reader = image->blobAt(i);
-    if (reader.kind() != AOTBlobKind::InlineCacheStub) {
+  for (uint32_t i = 0; i < image->artifactCount(); i++) {
+    AOTBaselineArtifactReader reader = image->artifactAt(i);
+    if (reader.kind() != AOTBaselineArtifactKind::InlineCacheStub) {
       continue;
     }
 
@@ -488,7 +487,7 @@ JitCode* LoadAOTICStub(JSContext* cx, CacheKind kind,
                        const CacheIRWriter& writer,
                        CacheIRStubInfo** stubInfo) {
   const AOTPolicy& policy = cx->runtime()->jitRuntime()->aotPolicy();
-  if (!policy.shouldLoad(AOTBlobKind::InlineCacheStub)) {
+  if (!policy.shouldLoad(AOTBaselineArtifactKind::InlineCacheStub)) {
     return nullptr;
   }
   JitCode* code = LookupAOTICStub(cx, kind, writer, stubInfo);

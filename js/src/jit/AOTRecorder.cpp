@@ -128,7 +128,7 @@ mozilla::Result<mozilla::Ok, ArtifactIOError> PublishArtifact(
 
 }  // namespace
 
-bool AOTArtifactRecorder::init(JSContext* cx, const char* dir) {
+bool AOTBaselineArtifactRecorder::init(JSContext* cx, const char* dir) {
   directory_.assign(dir);
   if (mkdir(directory_.c_str(), 0755) != 0 && errno != EEXIST) {
     JS_ReportErrorASCII(cx, "AOT record dir mkdir failed: %s: %s",
@@ -139,9 +139,10 @@ bool AOTArtifactRecorder::init(JSContext* cx, const char* dir) {
 }
 
 template <typename Key, typename Metadata>
-bool AOTArtifactRecorder::record(JSContext* cx, JitCode* code, AOTBlobKind kind,
-                                 uint32_t probeHash, const Key& key,
-                                 const Metadata& metadata) {
+bool AOTBaselineArtifactRecorder::record(JSContext* cx, JitCode* code,
+                                         AOTBaselineArtifactKind kind,
+                                         uint32_t probeHash, const Key& key,
+                                         const Metadata& metadata) {
   if (failed_) {
     return true;
   }
@@ -172,9 +173,9 @@ bool AOTArtifactRecorder::record(JSContext* cx, JitCode* code, AOTBlobKind kind,
     printer.printf("%02x", unsigned(byte));
   }
   auto path = JS_smprintf("%s/%s-%s.aotb", directory_.c_str(),
-                          AOTArtifactPrefix(kind), idHex);
+                          AOTBaselineArtifactPrefix(kind), idHex);
   if (!path) {
-    if (kind != AOTBlobKind::InlineCacheStub) {
+    if (kind != AOTBaselineArtifactKind::InlineCacheStub) {
       ReportOutOfMemory(cx);
     }
     return false;
@@ -192,8 +193,8 @@ bool AOTArtifactRecorder::record(JSContext* cx, JitCode* code, AOTBlobKind kind,
     return true;
   }
 
-  AOTBlobFileHeader hdr = {
-      .magic = image::BlobFileMagic,
+  AOTBaselineArtifactFileHeader hdr = {
+      .magic = image::ArtifactFileMagic,
       .version = image::Version,
       .kind = uint32_t(kind),
       .probeHash = probeHash,
@@ -216,21 +217,21 @@ bool AOTArtifactRecorder::record(JSContext* cx, JitCode* code, AOTBlobKind kind,
   return true;
 }
 
-bool AOTArtifactRecorder::recordInterpreter(
+bool AOTBaselineArtifactRecorder::recordInterpreter(
     JSContext* cx, JitCode* code, const BaselineInterpreterMetadata& md) {
-  return record(cx, code, AOTBlobKind::BaselineInterpreter, 0,
-                AOTEmptyRecord(), EncodeMetadata_BaselineInterpreter(md));
+  return record(cx, code, AOTBaselineArtifactKind::Interpreter, 0,
+                AOTEmptyRecord(), EncodeMetadata_Interpreter(md));
 }
 
-bool AOTArtifactRecorder::recordBaselineFunction(
+bool AOTBaselineArtifactRecorder::recordBaselineFunction(
     JSContext* cx, JitCode* code, const BaselineFunctionKey& key,
     uint32_t probeHash, const BaselineScriptMetadata& md) {
-  return record(cx, code, AOTBlobKind::BaselineFunction, probeHash,
-                EncodeKey_BaselineFunction(key),
-                EncodeMetadata_BaselineFunction(md));
+  return record(cx, code, AOTBaselineArtifactKind::Function, probeHash,
+                EncodeKey_Function(key), EncodeMetadata_Function(md));
 }
 
-bool AOTArtifactRecorder::recordSelfHostedBaselineCorpus(JSContext* cx) {
+bool AOTBaselineArtifactRecorder::recordSelfHostedBaselineCorpus(
+    JSContext* cx) {
   if (selfHostedComplete_) {
     return true;
   }
@@ -320,9 +321,9 @@ bool AOTArtifactRecorder::recordSelfHostedBaselineCorpus(JSContext* cx) {
   return true;
 }
 
-bool AOTArtifactRecorder::recordICStub(JSContext* cx, JitCode* code,
-                                       const AOTICStubMetadata& md) {
-  return record(cx, code, AOTBlobKind::InlineCacheStub, 0,
+bool AOTBaselineArtifactRecorder::recordICStub(JSContext* cx, JitCode* code,
+                                               const AOTICStubMetadata& md) {
+  return record(cx, code, AOTBaselineArtifactKind::InlineCacheStub, 0,
                 EncodeKey_InlineCacheStub(md),
                 EncodeMetadata_InlineCacheStub(md));
 }
@@ -330,7 +331,7 @@ bool AOTArtifactRecorder::recordICStub(JSContext* cx, JitCode* code,
 bool CaptureAOTBaselineInterpreter(JSContext* cx) {
   JitRuntime* jrt = cx->runtime()->jitRuntime();
   if (jrt->baselineInterpreter().code()->isStaticCode() ||
-      !jrt->aotPolicy().shouldCapture(AOTBlobKind::BaselineInterpreter)) {
+      !jrt->aotPolicy().shouldCapture(AOTBaselineArtifactKind::Interpreter)) {
     return true;
   }
 
@@ -344,14 +345,14 @@ bool CaptureAOTBaselineInterpreter(JSContext* cx) {
   JitSpew(JitSpew_BaselineAOT, "blinterp AOT capture ok: bytes=%zu",
           size_t(masm.instructionsSize()));
 
-  AOTArtifactRecorder* recorder = jrt->aotRecorder();
+  AOTBaselineArtifactRecorder* recorder = jrt->aotRecorder();
   return !recorder || recorder->recordInterpreter(cx, interpreter.code(),
                                                   interpreter.metadata());
 }
 
 bool CaptureAOTBaselineScript(JSContext* cx, const BaselineSnapshot& snapshot) {
   JitRuntime* jrt = cx->runtime()->jitRuntime();
-  if (!jrt->aotPolicy().shouldCapture(AOTBlobKind::BaselineFunction)) {
+  if (!jrt->aotPolicy().shouldCapture(AOTBaselineArtifactKind::Function)) {
     return true;
   }
 
@@ -388,7 +389,7 @@ bool CaptureAOTBaselineScript(JSContext* cx, const BaselineSnapshot& snapshot) {
           script->filename() ? script->filename() : "<null>",
           unsigned(script->lineno()), size_t(masm.instructionsSize()));
 
-  AOTArtifactRecorder* recorder = jrt->aotRecorder();
+  AOTBaselineArtifactRecorder* recorder = jrt->aotRecorder();
   if (!recorder) {
     return true;
   }
@@ -409,7 +410,8 @@ bool CaptureAOTBaselineScript(JSContext* cx, const BaselineSnapshot& snapshot) {
 bool CaptureAOTICStub(JSContext* cx, CacheKind kind,
                       const CacheIRWriter& writer, uint32_t stubDataOffset) {
   JitRuntime* jrt = cx->runtime()->jitRuntime();
-  if (!jrt->aotPolicy().shouldCapture(AOTBlobKind::InlineCacheStub)) {
+  if (!jrt->aotPolicy().shouldCapture(
+          AOTBaselineArtifactKind::InlineCacheStub)) {
     return true;
   }
 
@@ -426,7 +428,7 @@ bool CaptureAOTICStub(JSContext* cx, CacheKind kind,
   JitSpew(JitSpew_BaselineAOT, "baseline IC AOT capture ok: kind=%s bytes=%zu",
           CacheKindNames[uint8_t(kind)], size_t(code->instructionsSize()));
 
-  AOTArtifactRecorder* recorder = jrt->aotRecorder();
+  AOTBaselineArtifactRecorder* recorder = jrt->aotRecorder();
   if (!recorder) {
     return true;
   }

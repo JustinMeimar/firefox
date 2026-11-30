@@ -327,7 +327,7 @@ def describe_layout(schema):
             }
             for name, record in records.items()
         },
-        "blobs": [
+        "artifacts": [
             {
                 "name": artifact["kind"],
                 "prefix": artifact["prefix"],
@@ -374,17 +374,17 @@ def generate_format_header(output, yaml_path):
         "#include <type_traits>",
         "",
         "namespace js::jit {",
-        "enum class AOTBlobKind : uint32_t {",
+        "enum class AOTBaselineArtifactKind : uint32_t {",
     ]
     lines += [f"  {name} = {i}," for i, name in enumerate(schema["artifacts"])]
     lines += [
         "};",
-        f"inline constexpr uint32_t AOTBlobKindCount = {len(schema['artifacts'])};",
-        "inline const char* AOTArtifactPrefix(AOTBlobKind kind) {",
+        f"inline constexpr uint32_t AOTBaselineArtifactKindCount = {len(schema['artifacts'])};",
+        "inline const char* AOTBaselineArtifactPrefix(AOTBaselineArtifactKind kind) {",
         "  switch (kind) {",
     ]
-    for name, blob in schema["artifacts"].items():
-        lines.append(f'    case AOTBlobKind::{name}: return "{blob["filename_prefix"]}";')
+    for name, artifact in schema["artifacts"].items():
+        lines.append(f'    case AOTBaselineArtifactKind::{name}: return "{artifact["filename_prefix"]}";')
     lines += ["  }", '  MOZ_CRASH("Invalid AOT artifact kind");', "}"]
     lines.append("namespace image {")
     for name, value in constants.items():

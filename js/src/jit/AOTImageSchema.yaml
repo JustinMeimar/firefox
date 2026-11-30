@@ -27,7 +27,7 @@
 
 format:
   image_magic: 0x49544F41
-  blob_file_magic: 0x42544F41
+  artifact_file_magic: 0x42544F41
   build_identity_size: 32
   alignment: 16
   text_alignment: 4096
@@ -45,12 +45,12 @@ records:
   AOTImageHeader:
     - u32: magic
     - u32: version
-    - u32: blobCount
+    - u32: artifactCount
     - u32: textOffset
     - u32: textSize
     - bytes32: buildIdentity
     - AOTContext: context
-  AOTDirectoryEntry:
+  AOTManifestEntry:
     - u32: kind
     - u32: probeHash
     - bytes20: identityHash
@@ -59,7 +59,7 @@ records:
     - u32: dataOffset
     - u32: keySize
     - u32: metadataSize
-  AOTBlobFileHeader:
+  AOTBaselineArtifactFileHeader:
     - u32: magic
     - u32: version
     - u32: kind
@@ -82,7 +82,7 @@ array_types:
   js::jit::ResumeOffsetEntry: {size: 8, alignment: 4}
 
 artifacts:
-  BaselineInterpreter:
+  Interpreter:
     filename_prefix: interp
     doc: |
       Baseline interpreter variant.
@@ -105,7 +105,7 @@ artifacts:
         - uint32_t: codeCoverageOffsets
         - js::jit::BaselineInterpreterMetadata::ICReturnOffset: icReturnOffsets
 
-  BaselineFunction:
+  Function:
     filename_prefix: blfun
     doc: |
       Per-JSScript baseline JIT code plus the metadata needed to

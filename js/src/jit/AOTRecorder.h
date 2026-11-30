@@ -38,11 +38,12 @@ class CacheIRWriter;
 // generated code and the metadata required to rebuild the corresponding
 // runtime object. Identity based names and exclusive creation deduplicate
 // artifacts across concurrent processes.
-class AOTArtifactRecorder {
+class AOTBaselineArtifactRecorder {
  public:
-  AOTArtifactRecorder() = default;
-  AOTArtifactRecorder(const AOTArtifactRecorder&) = delete;
-  AOTArtifactRecorder& operator=(const AOTArtifactRecorder&) = delete;
+  AOTBaselineArtifactRecorder() = default;
+  AOTBaselineArtifactRecorder(const AOTBaselineArtifactRecorder&) = delete;
+  AOTBaselineArtifactRecorder& operator=(const AOTBaselineArtifactRecorder&) =
+      delete;
 
   // Creates the recording directory if it does not already exist.
   [[nodiscard]] bool init(JSContext* cx, const char* dir);
@@ -69,9 +70,9 @@ class AOTArtifactRecorder {
 
  private:
   template <typename Key, typename Metadata>
-  [[nodiscard]] bool record(JSContext* cx, JitCode* code, AOTBlobKind kind,
-                            uint32_t probeHash, const Key& key,
-                            const Metadata& metadata);
+  [[nodiscard]] bool record(JSContext* cx, JitCode* code,
+                            AOTBaselineArtifactKind kind, uint32_t probeHash,
+                            const Key& key, const Metadata& metadata);
 
   std::string directory_;
   bool failed_ = false;

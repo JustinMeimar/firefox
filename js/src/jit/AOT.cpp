@@ -55,21 +55,21 @@ bool AOTPolicy::init(JSContext* cx, const DefaultJitOptions& options) {
   bool defaultComponents = options.useAOTImage ||
       (stayInTier && !options.useAOTIC && !options.useAOTBaseline);
   if (options.useAOTIC.valueOr(defaultComponents)) {
-    load_ += AOTBlobKind::InlineCacheStub;
+    load_ += AOTBaselineArtifactKind::InlineCacheStub;
   }
   if (options.useAOTBaseline.valueOr(defaultComponents)) {
-    load_ += AOTBlobKind::BaselineFunction;
+    load_ += AOTBaselineArtifactKind::Function;
   }
   if (options.useAOTImage || stayInTier || !load_.isEmpty()) {
-    load_ += AOTBlobKind::BaselineInterpreter;
+    load_ += AOTBaselineArtifactKind::Interpreter;
   }
   missBehavior_ = options.aotMissBehavior;
   if (options.dumpAOTBlinterp || !options.aotRecordDir.empty()) {
-    capture_ += AOTBlobKind::BaselineInterpreter;
+    capture_ += AOTBaselineArtifactKind::Interpreter;
   }
   if (options.dumpAOTBaseline || !options.aotRecordDir.empty()) {
-    capture_ += AOTBlobKind::BaselineFunction;
-    capture_ += AOTBlobKind::InlineCacheStub;
+    capture_ += AOTBaselineArtifactKind::Function;
+    capture_ += AOTBaselineArtifactKind::InlineCacheStub;
   }
   if (!options.aotRecordDir.empty()) {
     recordDirectory_ = DuplicateString(cx, options.aotRecordDir.c_str());
@@ -98,7 +98,7 @@ bool JitRuntime::initializeAOT(JSContext* cx) {
     return true;
   }
   if (const char* dir = aotPolicy_.recordDirectory()) {
-    aotRecorder_ = cx->make_unique<AOTArtifactRecorder>();
+    aotRecorder_ = cx->make_unique<AOTBaselineArtifactRecorder>();
     if (!aotRecorder_ || !aotRecorder_->init(cx, dir)) {
       return false;
     }
