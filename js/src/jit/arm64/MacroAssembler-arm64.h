@@ -2144,6 +2144,29 @@ class MacroAssemblerCompat : public vixl::MacroAssembler {
   bool buildOOLFakeExitFrame(void* fakeReturnAddr);
 };
 
+// A base class, so the register is acquired before the scope is initialized
+// from it.
+struct AcquiredScratchRegister {
+  vixl::UseScratchRegisterScope temps_;
+  ARMRegister acquired_;
+
+  explicit AcquiredScratchRegister(vixl::MacroAssembler* masm)
+      : temps_(masm), acquired_(temps_.AcquireX()) {}
+};
+
+// arm64 reserves no register for the macro assembler's callers: both scratch
+// registers are acquired throughout the backend. This scope holds one of them
+// for its lifetime, so macro assembler calls made meanwhile take the other.
+// It derives from a register, as on x64, to keep overload resolution simple.
+class ScratchRegisterScope : private AcquiredScratchRegister, public Register {
+ public:
+  explicit ScratchRegisterScope(MacroAssemblerCompat& masm)
+      : AcquiredScratchRegister(&masm), Register(acquired_.asUnsized()) {}
+
+  ScratchRegisterScope(const ScratchRegisterScope&) = delete;
+  void operator=(const ScratchRegisterScope&) = delete;
+};
+
 // See documentation for ScratchTagScope and ScratchTagScopeRelease in
 // MacroAssembler-x64.h.
 
