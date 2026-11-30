@@ -20,9 +20,8 @@ static inline void AssertAOTPointerIsBakeable(uintptr_t value,
                                               const char* operation) {
   if (value >= kAOTBakeableSentinelLimit) {
     MOZ_CRASH_UNSAFE_PRINTF(
-        "AOT: no indirection slot for %s %p, "
-        "add to the AOT indirection table.",
-        operation, reinterpret_cast<void*>(value));
+        "AOT: no RIT slot for %s %p, add one to RITSlots.tbl.", operation,
+        reinterpret_cast<void*>(value));
   }
 }
 
@@ -33,8 +32,8 @@ inline void MacroAssembler::movePtr(TrampolinePtr ptr, Register dest) {
 inline void MacroAssembler::movePtr(ImmPtr imm, Register dest) {
   if (MOZ_UNLIKELY(isAOT())) {
     uintptr_t val = uintptr_t(imm.value);
-    if (auto slot = aotTable().findSlot(val)) {
-      emitAOTSlotLoad(*slot, dest);
+    if (auto slot = rit().findSlot(val)) {
+      emitLoadRITSlot(*slot, dest);
       return;
     }
     AssertAOTPointerIsBakeable(val, "movePtr(ImmPtr)");
@@ -44,8 +43,8 @@ inline void MacroAssembler::movePtr(ImmPtr imm, Register dest) {
 
 inline void MacroAssembler::movePtr(ImmGCPtr imm, Register dest) {
   if (MOZ_UNLIKELY(isAOT())) {
-    if (auto slot = aotTable().findSlot(uintptr_t(imm.value))) {
-      emitAOTSlotLoad(*slot, dest);
+    if (auto slot = rit().findSlot(uintptr_t(imm.value))) {
+      emitLoadRITSlot(*slot, dest);
       return;
     }
     MOZ_RELEASE_ASSERT(!imm.value, "AOT GC operands require a runtime binding");
@@ -58,8 +57,8 @@ inline void MacroAssembler::movePtr(ImmGCPtr imm, Register dest) {
 inline void MacroAssembler::loadPtr(AbsoluteAddress addr, Register dest) {
   if (MOZ_UNLIKELY(isAOT())) {
     uintptr_t val = uintptr_t(addr.addr);
-    if (auto slot = aotTable().findSlot(val)) {
-      emitAOTSlotLoad(*slot, dest);
+    if (auto slot = rit().findSlot(val)) {
+      emitLoadRITSlot(*slot, dest);
       MacroAssemblerSpecific::loadPtr(Address(dest, 0), dest);
       return;
     }
@@ -71,9 +70,9 @@ inline void MacroAssembler::loadPtr(AbsoluteAddress addr, Register dest) {
 inline void MacroAssembler::storePtr(ImmPtr imm, const Address& address) {
   if (MOZ_UNLIKELY(isAOT())) {
     uintptr_t val = uintptr_t(imm.value);
-    if (auto slot = aotTable().findSlot(val)) {
+    if (auto slot = rit().findSlot(val)) {
       ScratchRegisterScope scratch(*this);
-      emitAOTSlotLoad(*slot, scratch);
+      emitLoadRITSlot(*slot, scratch);
       MacroAssemblerSpecific::storePtr(scratch, address);
       return;
     }
@@ -85,9 +84,9 @@ inline void MacroAssembler::storePtr(ImmPtr imm, const Address& address) {
 inline void MacroAssembler::storePtr(Register src, AbsoluteAddress address) {
   if (MOZ_UNLIKELY(isAOT())) {
     uintptr_t val = uintptr_t(address.addr);
-    if (auto slot = aotTable().findSlot(val)) {
+    if (auto slot = rit().findSlot(val)) {
       ScratchRegisterScope scratch(*this);
-      emitAOTSlotLoad(*slot, scratch);
+      emitLoadRITSlot(*slot, scratch);
       MacroAssemblerSpecific::storePtr(src, Address(scratch, 0));
       return;
     }
@@ -99,9 +98,9 @@ inline void MacroAssembler::storePtr(Register src, AbsoluteAddress address) {
 inline void MacroAssembler::jump(TrampolinePtr code) {
   if (MOZ_UNLIKELY(isAOT())) {
     uintptr_t val = uintptr_t(code.value);
-    if (auto slot = aotTable().findSlot(val)) {
+    if (auto slot = rit().findSlot(val)) {
       ScratchRegisterScope scratch(*this);
-      emitAOTSlotJump(*slot, scratch);
+      emitJumpRITSlot(*slot, scratch);
       return;
     }
     AssertAOTPointerIsBakeable(val, "jump(TrampolinePtr)");

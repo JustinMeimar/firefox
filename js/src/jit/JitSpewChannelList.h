@@ -49,7 +49,7 @@
   _(BaselineOSR, "Baseline IC OSR messages")                                 \
   _(BaselineBailouts, "Baseline bailouts")                                   \
   _(BaselineDebugModeOSR, "Baseline debug mode on stack recompile messages") \
-  _(BaselineAOT, "AOT baseline indirection table events")                    \
+  _(BaselineAOT, "AOT baseline runtime indirection table events")            \
                                                                              \
   /* ION COMPILER SPEW */                                                    \
   _(IonAbort, "Compilation abort messages")                                  \

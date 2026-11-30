@@ -197,7 +197,7 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
 
   BaselineCacheIRCompiler(JSContext* cx, TempAllocator& alloc,
                           const CacheIRWriter& writer, uint32_t stubDataOffset,
-                          AOTIndirectionTable* aotTable = nullptr);
+                          RuntimeIndirectionTable* rit = nullptr);
 
   [[nodiscard]] bool init(CacheKind kind);
 

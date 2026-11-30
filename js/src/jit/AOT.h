@@ -30,34 +30,33 @@ extern const double MathRandomScaleInv;
 //
 // SpiderMonkey can emit relocatable code for the baseline interpreter, inline
 // cache stubs, and self hosted functions. Runtime addresses are loaded through
-// an indirection table so generated code does not embed process specific
-// pointers. Baseline and stub frames each store the table address used by
-// generated code.
+// the runtime indirection table (RIT) so generated code does not embed process
+// specific pointers. Baseline and stub frames each store the RIT address used
+// by generated code.
 
 // Code finds slots by value, so values that code generation does not name,
 // like VM wrappers and ABI functions, fill unnamed slots in a fixed order.
-static constexpr uint32_t AOTMaxUnnamedSlots = 1024;
+static constexpr uint32_t RITMaxUnnamedSlots = 1024;
 
-enum class AOTSlot : uint32_t {
-#  define AOT_SLOT(name, ...) name,
-#  include "jit/AOTSlots.tbl"
-#  undef AOT_SLOT
+enum class RITSlot : uint32_t {
+#  define RIT_SLOT(name, ...) name,
+#  include "jit/RITSlots.tbl"
+#  undef RIT_SLOT
   Unnamed_Begin,
-  Count = Unnamed_Begin + AOTMaxUnnamedSlots,
+  Count = Unnamed_Begin + RITMaxUnnamedSlots,
 };
 
-class AOTIndirectionTable {
+class RuntimeIndirectionTable {
   friend class JitRuntime;
 
  public:
-  AOTIndirectionTable() = default;
-  AOTIndirectionTable(const AOTIndirectionTable&) = delete;
-  void operator=(const AOTIndirectionTable&) = delete;
-
+  RuntimeIndirectionTable() = default;
+  RuntimeIndirectionTable(const RuntimeIndirectionTable&) = delete;
+  void operator=(const RuntimeIndirectionTable&) = delete;
 
  private:
   template <typename T>
-  void setPointer(AOTSlot slot, T* value) {
+  void setPointer(RITSlot slot, T* value) {
     // Permanent atoms are neither collected nor moved.
     if constexpr (std::is_base_of_v<gc::Cell, T>) {
       MOZ_RELEASE_ASSERT(value->isPermanentAtom());
@@ -65,33 +64,33 @@ class AOTIndirectionTable {
     set(slot, uintptr_t(value));
   }
 
-  void set(AOTSlot slot, uintptr_t value) {
-    MOZ_ASSERT(uint32_t(slot) < uint32_t(AOTSlot::Count));
+  void set(RITSlot slot, uintptr_t value) {
+    MOZ_ASSERT(uint32_t(slot) < uint32_t(RITSlot::Count));
     slots_[uint32_t(slot)] = value;
   }
 
   void append(uintptr_t value) {
-    MOZ_RELEASE_ASSERT(unnamedCount_ < AOTMaxUnnamedSlots);
-    set(AOTSlot(uint32_t(AOTSlot::Unnamed_Begin) + unnamedCount_++), value);
+    MOZ_RELEASE_ASSERT(unnamedCount_ < RITMaxUnnamedSlots);
+    set(RITSlot(uint32_t(RITSlot::Unnamed_Begin) + unnamedCount_++), value);
   }
 
  public:
-  uintptr_t get(AOTSlot slot) const {
-    MOZ_ASSERT(uint32_t(slot) < uint32_t(AOTSlot::Count));
+  uintptr_t get(RITSlot slot) const {
+    MOZ_ASSERT(uint32_t(slot) < uint32_t(RITSlot::Count));
     return slots_[uint32_t(slot)];
   }
 
-  static constexpr uint32_t offsetOfSlot(AOTSlot slot) {
+  static constexpr uint32_t offsetOfSlot(RITSlot slot) {
     return uint32_t(slot) * sizeof(uintptr_t);
   }
 
-  mozilla::Maybe<AOTSlot> findSlot(uintptr_t value) const;
+  mozilla::Maybe<RITSlot> findSlot(uintptr_t value) const;
 
   uintptr_t* baseAddress() { return slots_; }
   const uintptr_t* baseAddress() const { return slots_; }
 
  private:
-  uintptr_t slots_[uint32_t(AOTSlot::Count)] = {};
+  uintptr_t slots_[uint32_t(RITSlot::Count)] = {};
   uint32_t unnamedCount_ = 0;
 };
 
@@ -99,7 +98,7 @@ class AOTIndirectionTable {
 
 #else
 namespace js::jit {
-class AOTIndirectionTable;
+class RuntimeIndirectionTable;
 }
 #endif  // ENABLE_JS_AOT
 

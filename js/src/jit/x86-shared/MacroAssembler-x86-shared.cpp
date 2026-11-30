@@ -716,9 +716,9 @@ void MacroAssembler::call(ImmWord target) { Assembler::call(target); }
 void MacroAssembler::call(ImmPtr target) {
 #ifdef ENABLE_JS_AOT
   if (MOZ_UNLIKELY(isAOT())) {
-    if (auto slot = aotTable().findSlot(uintptr_t(target.value))) {
+    if (auto slot = rit().findSlot(uintptr_t(target.value))) {
       ScratchRegisterScope scratch(*this);
-      emitAOTSlotCall(*slot, scratch);
+      emitCallRITSlot(*slot, scratch);
       return;
     }
     ScratchRegisterScope scratch(*this);

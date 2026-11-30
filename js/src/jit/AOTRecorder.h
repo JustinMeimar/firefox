@@ -79,7 +79,7 @@ class AOTArtifactRecorder {
 };
 
 // When the policy captures a kind of code, these compile it again through the
-// indirection table and record it. Compiling validates the code even when
+// RIT and record it. Compiling validates the code even when
 // nothing is recorded.
 [[nodiscard]] bool CaptureAOTBaselineInterpreter(JSContext* cx);
 [[nodiscard]] bool CaptureAOTBaselineScript(JSContext* cx,

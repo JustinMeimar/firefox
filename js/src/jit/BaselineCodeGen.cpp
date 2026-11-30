@@ -1375,19 +1375,18 @@ bool BaselineCodeGen<Handler>::emitDebugPrologue() {
 
 #ifdef ENABLE_JS_AOT
 template <>
-void BaselineCompilerCodeGen::emitStoreAOTFrameTableBase(Register scratch) {
-  masm.emitAOTStoreFrameTableBase(AOTFuncPassReg, scratch,
-                                  frame.addressOfAOTTableBase());
+void BaselineCompilerCodeGen::emitStoreFrameRITBase(Register scratch) {
+  masm.emitStoreFrameRITBase(AOTFuncPassReg, scratch, frame.addressOfRITBase());
 }
 
 template <>
-void BaselineInterpreterCodeGen::emitStoreAOTFrameTableBase(Register scratch) {
-  masm.emitAOTStoreFrameTableBase(AOTInterpPassReg, scratch,
-                                  frame.addressOfAOTTableBase());
+void BaselineInterpreterCodeGen::emitStoreFrameRITBase(Register scratch) {
+  masm.emitStoreFrameRITBase(AOTInterpPassReg, scratch,
+                             frame.addressOfRITBase());
 }
 #else
 template <typename Handler>
-void BaselineCodeGen<Handler>::emitStoreAOTFrameTableBase(Register scratch) {}
+void BaselineCodeGen<Handler>::emitStoreFrameRITBase(Register scratch) {}
 #endif
 
 template <>
@@ -7132,8 +7131,8 @@ bool BaselineCodeGen<Handler>::emitPrologue() {
   masm.subFromStackPtr(Imm32(BaselineFrame::Size()));
 
   // The profiler and the generator resume prologue may load runtime state
-  // through the frame's indirection table, so populate it first.
-  emitStoreAOTFrameTableBase(R2.scratchReg());
+  // through the frame's RIT, so populate it first.
+  emitStoreFrameRITBase(R2.scratchReg());
 
   emitProfilerEnterFrame();
 

@@ -14,63 +14,61 @@
 using namespace js;
 using namespace js::jit;
 
-void MacroAssembler::emitAOTLoadTableBase(Register dest) {
-  MOZ_RELEASE_ASSERT(aotTableAddress_);
-  MacroAssemblerSpecific::loadPtr(*aotTableAddress_, dest);
+void MacroAssembler::emitLoadRITBase(Register dest) {
+  MOZ_RELEASE_ASSERT(ritAddress_);
+  MacroAssemblerSpecific::loadPtr(*ritAddress_, dest);
 }
 
-void MacroAssembler::emitAOTSlotLoad(AOTSlot slot, Register dest) {
-  emitAOTLoadTableBase(dest);
-  int32_t slotOff = int32_t(AOTIndirectionTable::offsetOfSlot(slot));
+void MacroAssembler::emitLoadRITSlot(RITSlot slot, Register dest) {
+  emitLoadRITBase(dest);
+  int32_t slotOff = int32_t(RuntimeIndirectionTable::offsetOfSlot(slot));
   MacroAssemblerSpecific::loadPtr(Address(dest, slotOff), dest);
 }
 
-void MacroAssembler::emitAOTSlotCall(AOTSlot slot, Register scratch) {
+void MacroAssembler::emitCallRITSlot(RITSlot slot, Register scratch) {
 #if defined(JS_CODEGEN_X64) || defined(JS_CODEGEN_X86)
-  emitAOTLoadTableBase(scratch);
-  call(Address(scratch, int32_t(AOTIndirectionTable::offsetOfSlot(slot))));
+  emitLoadRITBase(scratch);
+  call(Address(scratch, int32_t(RuntimeIndirectionTable::offsetOfSlot(slot))));
 #else
-  emitAOTSlotLoad(slot, scratch);
+  emitLoadRITSlot(slot, scratch);
   call(scratch);
 #endif
 }
 
-void MacroAssembler::emitAOTSlotJump(AOTSlot slot, Register scratch) {
+void MacroAssembler::emitJumpRITSlot(RITSlot slot, Register scratch) {
 #if defined(JS_CODEGEN_X64) || defined(JS_CODEGEN_X86)
-  emitAOTLoadTableBase(scratch);
+  emitLoadRITBase(scratch);
   MacroAssemblerSpecific::jump(
-      Address(scratch, int32_t(AOTIndirectionTable::offsetOfSlot(slot))));
+      Address(scratch, int32_t(RuntimeIndirectionTable::offsetOfSlot(slot))));
 #else
-  emitAOTSlotLoad(slot, scratch);
+  emitLoadRITSlot(slot, scratch);
   MacroAssemblerSpecific::jump(scratch);
 #endif
 }
 
-void MacroAssembler::emitAOTStoreFrameTableBase(Register passReg,
-                                                Register scratch,
-                                                const Address& dst) {
+void MacroAssembler::emitStoreFrameRITBase(Register passReg, Register scratch,
+                                           const Address& dst) {
   if (isAOT()) {
-    // The entry preamble places the indirection table address in the register
-    // used to initialize this frame.
+    // The entry preamble places the RIT address in the register used to
+    // initialize this frame.
     storePtr(passReg, dst);
-    setAOTTableAddress(mozilla::Some(dst));
+    setRITAddress(mozilla::Some(dst));
     return;
   }
-  // All baseline frames store the indirection table address so static inline
-  // cache stubs can access it.
-  movePtr(ImmPtr(runtime()->jitRuntime()->aotIndirectionTable().baseAddress()),
-          scratch);
+  // All baseline frames store the RIT address so static inline cache stubs
+  // can access it.
+  movePtr(
+      ImmPtr(runtime()->jitRuntime()->runtimeIndirectionTable().baseAddress()),
+      scratch);
   storePtr(scratch, dst);
 }
 
-void MacroAssembler::emitAOTCopyFrameTableBaseFromCaller(Register scratch) {
-  Address tableAddress(FramePointer,
-                       BaselineFrame::reverseOffsetOfAOTTableBase());
-  setAOTTableAddress(mozilla::Some(tableAddress));
-  // When resuming a generator, copy the indirection table address from the
-  // caller's saved baseline frame into the reconstructed frame.
+void MacroAssembler::emitCopyFrameRITBaseFromCaller(Register scratch) {
+  Address ritAddress(FramePointer, BaselineFrame::reverseOffsetOfRITBase());
+  setRITAddress(mozilla::Some(ritAddress));
+  // When resuming a generator, copy the RIT address from the caller's saved
+  // baseline frame into the reconstructed frame.
   loadPtr(Address(FramePointer, 0), scratch);
-  loadPtr(Address(scratch, BaselineFrame::reverseOffsetOfAOTTableBase()),
-          scratch);
-  storePtr(scratch, tableAddress);
+  loadPtr(Address(scratch, BaselineFrame::reverseOffsetOfRITBase()), scratch);
+  storePtr(scratch, ritAddress);
 }

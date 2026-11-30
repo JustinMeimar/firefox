@@ -357,9 +357,9 @@ class MacroAssembler : public MacroAssemblerSpecific {
   // self_hosted_cache is enabled) self-hosted baseline code.
   CompileRealm* maybeRealm_ = nullptr;
 
-  AOTIndirectionTable* const aotTable_;
-  mozilla::Maybe<Address> aotTableAddress_;
-  mozilla::Maybe<Address> aotFailureTableAddress_;
+  RuntimeIndirectionTable* const rit_;
+  mozilla::Maybe<Address> ritAddress_;
+  mozilla::Maybe<Address> ritFailureAddress_;
 
   // Labels for handling exceptions and failures.
   NonAssertingLabel failureLabel_;
@@ -369,57 +369,56 @@ class MacroAssembler : public MacroAssemblerSpecific {
   explicit MacroAssembler(TempAllocator& alloc,
                           CompileRuntime* maybeRuntime = nullptr,
                           CompileRealm* maybeRealm = nullptr,
-                          AOTIndirectionTable* aotTable = nullptr);
+                          RuntimeIndirectionTable* rit = nullptr);
 
  public:
   bool isAOT() const {
 #ifdef ENABLE_JS_AOT
-    return aotTable_ != nullptr;
+    return rit_ != nullptr;
 #else
     return false;
 #endif
   }
 
-  // Where generated code finds the indirection table. Builds without AOT
+  // Where generated code finds the RIT. Builds without AOT
   // have no table, so their addresses are always nothing.
-  class MOZ_RAII AutoAOTTableAddress {
+  class MOZ_RAII AutoRITAddress {
     MacroAssembler& masm_;
     mozilla::Maybe<Address> prev_;
 
    public:
-    AutoAOTTableAddress(MacroAssembler& masm,
-                        const mozilla::Maybe<Address>& address)
-        : masm_(masm), prev_(masm.aotTableAddress_) {
-      masm.setAOTTableAddress(address);
+    AutoRITAddress(MacroAssembler& masm, const mozilla::Maybe<Address>& address)
+        : masm_(masm), prev_(masm.ritAddress_) {
+      masm.setRITAddress(address);
     }
-    ~AutoAOTTableAddress() { masm_.aotTableAddress_ = prev_; }
-    AutoAOTTableAddress(const AutoAOTTableAddress&) = delete;
-    void operator=(const AutoAOTTableAddress&) = delete;
+    ~AutoRITAddress() { masm_.ritAddress_ = prev_; }
+    AutoRITAddress(const AutoRITAddress&) = delete;
+    void operator=(const AutoRITAddress&) = delete;
   };
 
-  void setAOTTableAddress(const mozilla::Maybe<Address>& address) {
-    aotTableAddress_ = address;
+  void setRITAddress(const mozilla::Maybe<Address>& address) {
+    ritAddress_ = address;
   }
 
 #ifdef ENABLE_JS_AOT
-  AOTIndirectionTable& aotTable() const {
-    MOZ_ASSERT(aotTable_);
-    return *aotTable_;
+  RuntimeIndirectionTable& rit() const {
+    MOZ_ASSERT(rit_);
+    return *rit_;
   }
 
-  void emitAOTLoadTableBase(Register dest);
-  void emitAOTSlotLoad(AOTSlot slot, Register dest);
+  void emitLoadRITBase(Register dest);
+  void emitLoadRITSlot(RITSlot slot, Register dest);
 
   // Transfer control through a slot. Where the architecture has a memory
-  // operand form the slot read folds into the branch, so only the table base
+  // operand form the slot read folds into the branch, so only the RIT base
   // load remains. The scratch register holds that base and is clobbered.
-  void emitAOTSlotCall(AOTSlot slot, Register scratch);
-  void emitAOTSlotJump(AOTSlot slot, Register scratch);
+  void emitCallRITSlot(RITSlot slot, Register scratch);
+  void emitJumpRITSlot(RITSlot slot, Register scratch);
 
-  void emitAOTStoreFrameTableBase(Register passReg, Register scratch,
-                                  const Address& dst);
+  void emitStoreFrameRITBase(Register passReg, Register scratch,
+                             const Address& dst);
 
-  void emitAOTCopyFrameTableBaseFromCaller(Register scratch);
+  void emitCopyFrameRITBaseFromCaller(Register scratch);
 #endif
 
   size_t dispatchTableEntrySize() const;
@@ -6162,10 +6161,10 @@ class MacroAssembler : public MacroAssemblerSpecific {
   // the table is.
   Label* failureLabel() {
     if (isAOT()) {
-      MOZ_RELEASE_ASSERT(aotTableAddress_);
-      MOZ_RELEASE_ASSERT(!aotFailureTableAddress_ ||
-                         aotFailureTableAddress_ == aotTableAddress_);
-      aotFailureTableAddress_ = aotTableAddress_;
+      MOZ_RELEASE_ASSERT(ritAddress_);
+      MOZ_RELEASE_ASSERT(!ritFailureAddress_ ||
+                         ritFailureAddress_ == ritAddress_);
+      ritFailureAddress_ = ritAddress_;
     }
     return &failureLabel_;
   }
@@ -6304,7 +6303,7 @@ class MOZ_RAII StackMacroAssembler : public MacroAssembler {
 
  public:
   StackMacroAssembler(JSContext* cx, TempAllocator& alloc,
-                      AOTIndirectionTable* aotTable = nullptr);
+                      RuntimeIndirectionTable* rit = nullptr);
 };
 
 // WasmMacroAssembler does not contain GC pointers, so it doesn't need the no-GC

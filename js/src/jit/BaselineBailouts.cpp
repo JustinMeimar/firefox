@@ -661,7 +661,7 @@ bool BaselineStackBuilder::buildBaselineFrame() {
     blFrame()->initArgsObjUnchecked(*argsObj);
   }
 
-  blFrame()->initAOTTableBase(cx_);
+  blFrame()->initRITBase(cx_);
 
   return true;
 }
@@ -1063,7 +1063,7 @@ bool BaselineStackBuilder::buildStubFrame(uint32_t frameSize,
   // +---------------+
   // |    StubPtr    |
   // +---------------+
-  // | AOTTableBase  |  (AOT builds only)
+  // |    RITBase    |  (AOT builds only)
   // +---------------+
   // |   Padding?    |
   // +---------------+
@@ -1101,8 +1101,8 @@ bool BaselineStackBuilder::buildStubFrame(uint32_t frameSize,
 
 #ifdef ENABLE_JS_AOT
   if (!writePtr(
-          cx_->runtime()->jitRuntime()->aotIndirectionTable().baseAddress(),
-          "AOTTableBase")) {
+          cx_->runtime()->jitRuntime()->runtimeIndirectionTable().baseAddress(),
+          "RITBase")) {
     return false;
   }
 #endif

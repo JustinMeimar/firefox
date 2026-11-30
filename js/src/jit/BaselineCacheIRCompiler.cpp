@@ -95,24 +95,24 @@ BaselineCacheIRCompiler::BaselineCacheIRCompiler(JSContext* cx,
                                                  TempAllocator& alloc,
                                                  const CacheIRWriter& writer,
                                                  uint32_t stubDataOffset,
-                                                 AOTIndirectionTable* aotTable)
+                                                 RuntimeIndirectionTable* rit)
     : CacheIRCompiler(cx, alloc, writer, stubDataOffset, Mode::Baseline,
-                      StubFieldPolicy::Address, aotTable),
+                      StubFieldPolicy::Address, rit),
       makesGCCalls_(false) {}
 
-static mozilla::Maybe<Address> AOTTableInBaselineFrame(Register framePtr) {
+static mozilla::Maybe<Address> RITInBaselineFrame(Register framePtr) {
 #ifdef ENABLE_JS_AOT
   return mozilla::Some(
-      Address(framePtr, BaselineFrame::reverseOffsetOfAOTTableBase()));
+      Address(framePtr, BaselineFrame::reverseOffsetOfRITBase()));
 #else
   return mozilla::Nothing();
 #endif
 }
 
-static mozilla::Maybe<Address> AOTTableInStubFrame() {
+static mozilla::Maybe<Address> RITInStubFrame() {
 #ifdef ENABLE_JS_AOT
   return mozilla::Some(
-      Address(FramePointer, BaselineStubFrameLayout::AOTTableOffsetFromFP));
+      Address(FramePointer, BaselineStubFrameLayout::RITOffsetFromFP));
 #else
   return mozilla::Nothing();
 #endif
@@ -143,7 +143,7 @@ void AutoStubFrame::enter(MacroAssembler& masm, Register scratch) {
 
   MOZ_ASSERT(!compiler.enteredStubFrame_);
   compiler.enteredStubFrame_ = true;
-  aotTableScope_.emplace(masm, AOTTableInStubFrame());
+  ritScope_.emplace(masm, RITInStubFrame());
 
   // All current uses of this are to call VM functions that can GC.
   compiler.makesGCCalls_ = true;
@@ -159,7 +159,7 @@ void AutoStubFrame::leave(MacroAssembler& masm) {
   EmitBaselineLeaveStubFrame(masm);
   // Calls can clobber the baseline frame register, so find the table through
   // the restored frame pointer.
-  masm.setAOTTableAddress(AOTTableInBaselineFrame(FramePointer));
+  masm.setRITAddress(RITInBaselineFrame(FramePointer));
   if (JitOptions.enableICFramePointers) {
     // We will pop the frame pointer when we return,
     // so we have to push it again now.
@@ -220,8 +220,8 @@ void BaselineCacheIRCompiler::callVM(MacroAssembler& masm) {
 
 JitCode* BaselineCacheIRCompiler::compile() {
   AutoCreatedBy acb(masm, "BaselineCacheIRCompiler::compile");
-  MacroAssembler::AutoAOTTableAddress aotTableScope(
-      masm, AOTTableInBaselineFrame(baselineFrameReg()));
+  MacroAssembler::AutoRITAddress ritScope(
+      masm, RITInBaselineFrame(baselineFrameReg()));
 
 #ifndef JS_USE_LINK_REGISTER
   masm.adjustFrame(sizeof(intptr_t));

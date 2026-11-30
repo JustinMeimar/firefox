@@ -70,7 +70,7 @@ class BaselineFrame {
   ICScript* icScript_;        // IC script (initialized if Warp is enabled).
   ArgumentsObject* argsObj_;  // If HAS_ARGS_OBJ, the arguments object.
 #ifdef ENABLE_JS_AOT
-  uintptr_t* aotTableBase_;
+  uintptr_t* ritBase_;
 #endif
 
   // We need to split the Value into 2 fields of 32 bits, otherwise the C++
@@ -232,14 +232,14 @@ class BaselineFrame {
     MOZ_ASSERT(!runningInInterpreter());
     flags_ |= RUNNING_IN_INTERPRETER;
     setInterpreterFields(pc);
-    initAOTTableBase(cx);
+    initRITBase(cx);
   }
   void switchFromJitToInterpreterAtPrologue(JSContext* cx) {
     MOZ_ASSERT(!uninlineIsProfilerSamplingEnabled(cx));
     MOZ_ASSERT(!runningInInterpreter());
     flags_ |= RUNNING_IN_INTERPRETER;
     setInterpreterFieldsForPrologue(script());
-    initAOTTableBase(cx);
+    initRITBase(cx);
   }
 
   // Like switchFromJitToInterpreter, but set the interpreterICEntry_ field to
@@ -254,7 +254,7 @@ class BaselineFrame {
     interpreterScript_ = script();
     interpreterPC_ = pc;
     interpreterICEntry_ = nullptr;
-    initAOTTableBase(cx);
+    initRITBase(cx);
   }
 
   bool runningInInterpreter() const { return flags_ & RUNNING_IN_INTERPRETER; }
@@ -350,8 +350,8 @@ class BaselineFrame {
     return *argsObj_;
   }
 
-  // Static code finds the indirection table through every baseline frame.
-  void initAOTTableBase(JSContext* cx);
+  // Static code finds the RIT through every baseline frame.
+  void initRITBase(JSContext* cx);
 
   bool prevUpToDate() const { return flags_ & PREV_UP_TO_DATE; }
   void setPrevUpToDate() { flags_ |= PREV_UP_TO_DATE; }
@@ -425,8 +425,8 @@ class BaselineFrame {
     return -int(Size()) + offsetof(BaselineFrame, icScript_);
   }
 #ifdef ENABLE_JS_AOT
-  static int reverseOffsetOfAOTTableBase() {
-    return -int(Size()) + offsetof(BaselineFrame, aotTableBase_);
+  static int reverseOffsetOfRITBase() {
+    return -int(Size()) + offsetof(BaselineFrame, ritBase_);
   }
 #endif
   static int reverseOffsetOfLocal(size_t index) {

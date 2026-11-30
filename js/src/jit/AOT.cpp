@@ -80,13 +80,14 @@ bool AOTPolicy::init(JSContext* cx, const DefaultJitOptions& options) {
   return true;
 }
 
-mozilla::Maybe<AOTSlot> AOTIndirectionTable::findSlot(uintptr_t value) const {
+mozilla::Maybe<RITSlot> RuntimeIndirectionTable::findSlot(
+    uintptr_t value) const {
   if (value == 0) {
     return mozilla::Nothing();
   }
-  for (uint32_t i = 0; i < uint32_t(AOTSlot::Count); i++) {
+  for (uint32_t i = 0; i < uint32_t(RITSlot::Count); i++) {
     if (slots_[i] == value) {
-      return mozilla::Some(AOTSlot(i));
+      return mozilla::Some(RITSlot(i));
     }
   }
   return mozilla::Nothing();
@@ -102,10 +103,11 @@ bool JitRuntime::initializeAOT(JSContext* cx) {
       return false;
     }
   }
-  return populateAOTIndirectionTable(cx) && CaptureAOTBaselineInterpreter(cx);
+  return populateRuntimeIndirectionTable(cx) &&
+         CaptureAOTBaselineInterpreter(cx);
 }
 
-bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
+bool JitRuntime::populateRuntimeIndirectionTable(JSContext* cx) {
   if (!ensureDebugTrapHandler(cx, DebugTrapHandlerKind::Interpreter) ||
       !ensureDebugTrapHandler(cx, DebugTrapHandlerKind::Compiler)) {
     return false;
@@ -114,7 +116,7 @@ bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
   JSRuntime* rt = cx->runtime();
 
   auto setABI = [&](auto fp) {
-    aotIndirectionTable_.append(uintptr_t(JS_FUNC_TO_DATA_PTR(void*, fp)));
+    runtimeIndirectionTable_.append(uintptr_t(JS_FUNC_TO_DATA_PTR(void*, fp)));
   };
 
 #define SET_ABI(fp) setABI(fp);
@@ -149,18 +151,18 @@ bool JitRuntime::populateAOTIndirectionTable(JSContext* cx) {
   setABI(BigIntCompareFn(BigIntCompare<ComparisonKind::LessThan>));
   setABI(BigIntCompareFn(BigIntCompare<ComparisonKind::GreaterThanOrEqual>));
 
-#define AOT_SLOT(name, expr) \
-    aotIndirectionTable_.setPointer(AOTSlot::name, expr);
-#include "jit/AOTSlots.tbl"
-#undef AOT_SLOT
+#define RIT_SLOT(name, expr) \
+  runtimeIndirectionTable_.setPointer(RITSlot::name, expr);
+#include "jit/RITSlots.tbl"
+#undef RIT_SLOT
 
   for (uint32_t offset : functionWrapperOffsets_) {
-    aotIndirectionTable_.append(uintptr_t(trampolineCode(offset).value));
+    runtimeIndirectionTable_.append(uintptr_t(trampolineCode(offset).value));
   }
   RuntimeFuses& fuses = rt->runtimeFuses.ref();
   for (size_t i = 0; i < size_t(RuntimeFuses::FuseIndex::LastFuseIndex); i++) {
     GuardFuse* fuse = fuses.getFuseByIndex(RuntimeFuses::FuseIndex(i));
-    aotIndirectionTable_.append(uintptr_t(fuse->fuseRef()));
+    runtimeIndirectionTable_.append(uintptr_t(fuse->fuseRef()));
   }
 
   return true;
@@ -176,7 +178,7 @@ JitCode* JitRuntime::generateAOTPreamble(JSContext* cx, JitCode* target,
   StackMacroAssembler masm(cx, temp);
   AutoCreatedBy acb(masm, "JitRuntime::generateAOTPreamble");
 
-  masm.movePtr(ImmPtr(aotIndirectionTable_.baseAddress()), passReg);
+  masm.movePtr(ImmPtr(runtimeIndirectionTable_.baseAddress()), passReg);
   masm.jump(ImmPtr(target->raw()));
 
   Linker linker(masm);

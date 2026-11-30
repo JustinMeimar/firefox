@@ -116,10 +116,10 @@ bool BaselineFrame::uninlineIsProfilerSamplingEnabled(JSContext* cx) {
   return cx->isProfilerSamplingEnabled();
 }
 
-void BaselineFrame::initAOTTableBase(JSContext* cx) {
+void BaselineFrame::initRITBase(JSContext* cx) {
 #ifdef ENABLE_JS_AOT
   if (JitRuntime* jrt = cx->runtime()->jitRuntime()) {
-    aotTableBase_ = jrt->aotIndirectionTable().baseAddress();
+    ritBase_ = jrt->runtimeIndirectionTable().baseAddress();
   }
 #endif
 }
@@ -179,7 +179,7 @@ void BaselineFrame::initForOsr(InterpreterFrame* fp, uint32_t numStackValues) {
   JSContext* cx =
       fp->script()->runtimeFromMainThread()->mainContextFromOwnThread();
 
-  initAOTTableBase(cx);
+  initRITBase(cx);
 
   Activation* interpActivation = cx->activation()->prev();
   jsbytecode* pc = interpActivation->asInterpreter()->regs().pc;

@@ -1470,8 +1470,8 @@ void JitRuntime::ensurePatchableBaselineInterpreter(JSContext* cx) {
     return frame->runningInInterpreter() ? &interpCopy : nullptr;
   });
 
-  aotIndirectionTable_.setPointer(AOTSlot::InterpretOp,
-                                  baselineInterpreter_.interpretOpAddr().value);
+  runtimeIndirectionTable_.setPointer(
+      RITSlot::InterpretOp, baselineInterpreter_.interpretOpAddr().value);
 
   JSRuntime* rt = cx->runtime();
   MOZ_ASSERT(rt->numDebuggeeRealms() == 0);

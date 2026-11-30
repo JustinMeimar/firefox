@@ -68,11 +68,10 @@ inline void EmitBaselineEnterStubFrame(MacroAssembler& masm,
                 Address(StackPointer, sizeof(uintptr_t)));
 
 #ifdef ENABLE_JS_AOT
-  // The baseline prologue stores the indirection table address in every frame.
+  // The baseline prologue stores the RIT address in every frame.
   // Stub entry copies it from the baseline frame into the stub frame.
-  masm.loadPtr(
-      Address(FramePointer, BaselineFrame::reverseOffsetOfAOTTableBase()),
-      aotScratch);
+  masm.loadPtr(Address(FramePointer, BaselineFrame::reverseOffsetOfRITBase()),
+               aotScratch);
 #endif
 
   // Save old frame pointer, stack pointer and stub reg.

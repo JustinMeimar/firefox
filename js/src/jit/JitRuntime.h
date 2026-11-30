@@ -247,12 +247,12 @@ class JitRuntime {
 #endif
 
 #ifdef ENABLE_JS_AOT
-  AOTIndirectionTable aotIndirectionTable_;
+  RuntimeIndirectionTable runtimeIndirectionTable_;
   AOTPolicy aotPolicy_;
   js::UniquePtr<AOTArtifactRecorder> aotRecorder_;
 
   [[nodiscard]] bool initializeAOT(JSContext* cx);
-  [[nodiscard]] bool populateAOTIndirectionTable(JSContext* cx);
+  [[nodiscard]] bool populateRuntimeIndirectionTable(JSContext* cx);
 #endif
 
   bool generateTrampolines(JSContext* cx);
@@ -350,13 +350,15 @@ class JitRuntime {
 #ifdef ENABLE_JS_AOT
   const AOTPolicy& aotPolicy() const { return aotPolicy_; }
   AOTArtifactRecorder* aotRecorder() const { return aotRecorder_.get(); }
-  AOTIndirectionTable& aotIndirectionTable() { return aotIndirectionTable_; }
-  const AOTIndirectionTable& aotIndirectionTable() const {
-    return aotIndirectionTable_;
+  RuntimeIndirectionTable& runtimeIndirectionTable() {
+    return runtimeIndirectionTable_;
+  }
+  const RuntimeIndirectionTable& runtimeIndirectionTable() const {
+    return runtimeIndirectionTable_;
   }
 
-  // Creates the entry for static code, which supplies the indirection table
-  // in the register that code expects.
+  // Creates the entry for static code, which supplies the RIT in the
+  // register that code expects.
   JitCode* generateAOTPreamble(JSContext* cx, JitCode* target,
                                Register passReg);
 #endif

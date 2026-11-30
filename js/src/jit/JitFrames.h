@@ -939,13 +939,13 @@ class BaselineStubFrameLayout : public CommonFrameLayout {
   // | - CallerFramePtr                          | <= Frame pointer points here
   // +-------------------------------------------+
   // | - StubPtr                                 | <= Technically these fields
-  // | - AOTTableBase (AOT builds only)          |    precede the FrameLayout in
+  // | - RITBase (AOT builds only)               |    precede the FrameLayout in
   // | - InlinedICScript or LocallyTracedValue   |    memory.
   // |                      LocallyTracedValue...|
   // +-------------------------------------------+
   //
   // StubPtr is always present (but can be null; see generateDebugTrapHandler).
-  // AOTTableBase lets stub code reach the indirection table with one load.
+  // RITBase lets stub code reach the RIT with one load.
   // InlinedICScript is only present if the HasInlinedICScript flag is set in
   // the callee's frame descriptor (not shown in this diagram). Alternatively,
   // we support up to 255 locally traced values (with the count stored in
@@ -954,7 +954,7 @@ class BaselineStubFrameLayout : public CommonFrameLayout {
   static constexpr size_t ICStubOffset = sizeof(void*);
   static constexpr int ICStubOffsetFromFP = -int(ICStubOffset);
 #ifdef ENABLE_JS_AOT
-  static constexpr int AOTTableOffsetFromFP = 2 * -int(sizeof(void*));
+  static constexpr int RITOffsetFromFP = 2 * -int(sizeof(void*));
   static constexpr int InlinedICScriptOffsetFromFP = 3 * -int(sizeof(void*));
   static constexpr size_t LocallyTracedValueOffset = 3 * sizeof(void*);
 #else

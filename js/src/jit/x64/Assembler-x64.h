@@ -248,7 +248,7 @@ static constexpr Register PreBarrierReg = rdx;
 static constexpr Register InterpreterPCReg = r14;
 
 #ifdef ENABLE_JS_AOT
-// Registers that carry the indirection table into static code. The
+// Registers that carry the RIT into static code. The
 // interpreter is only entered from the JIT entry trampoline, which preserves
 // callee saved registers. Baseline functions are entered from JIT code, which
 // may itself hold the table in the interpreter's register, so they take a

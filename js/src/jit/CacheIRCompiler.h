@@ -763,11 +763,11 @@ class MOZ_RAII CacheIRCompiler {
   CacheIRCompiler(JSContext* cx, TempAllocator& alloc,
                   const CacheIRWriter& writer, uint32_t stubDataOffset,
                   Mode mode, StubFieldPolicy policy,
-                  AOTIndirectionTable* aotTable = nullptr)
+                  RuntimeIndirectionTable* rit = nullptr)
       : enteredStubFrame_(false),
         cx_(cx),
         writer_(writer),
-        masm(cx, alloc, aotTable),
+        masm(cx, alloc, rit),
         allocator(writer_),
         liveFloatRegs_(FloatRegisterSet::All()),
         mode_(mode),
@@ -1024,7 +1024,7 @@ class MOZ_RAII AutoOutputRegister {
 // definitions.
 class MOZ_RAII AutoStubFrame {
   BaselineCacheIRCompiler& compiler;
-  mozilla::Maybe<MacroAssembler::AutoAOTTableAddress> aotTableScope_;
+  mozilla::Maybe<MacroAssembler::AutoRITAddress> ritScope_;
 #ifdef DEBUG
   uint32_t framePushedAtEnterStubFrame_;
 #endif

@@ -193,8 +193,8 @@ class alignas(uintptr_t) BaselineScript final
   // Code pointer containing the actual method.
   GCPtr<JitCode*> method_{nullptr};
 
-  // Static code is entered through a preamble that supplies the indirection
-  // table. Runtime compiled code is its own entry.
+  // Static code is entered through a preamble that supplies the RIT. Runtime
+  // compiled code is its own entry.
   GCPtr<JitCode*> entry_{nullptr};
 
   // An ion compilation that is ready, but isn't linked yet.
@@ -573,8 +573,7 @@ class BaselineInterpreter {
   // The interpreter code.
   JitCode* code_ = nullptr;
 
-  // Static code is entered through a preamble that supplies the indirection
-  // table.
+  // Static code is entered through a preamble that supplies the RIT.
   JitCode* aotPreamble_ = nullptr;
 
   BaselineInterpreterMetadata metadata_;

@@ -4727,7 +4727,7 @@ void MacroAssembler::clampValueToUint8(ValueOperand value,
 void MacroAssembler::finish() {
   if (failureLabel_.used()) {
     bind(&failureLabel_);
-    AutoAOTTableAddress aotScope(*this, aotFailureTableAddress_);
+    AutoRITAddress ritScope(*this, ritFailureAddress_);
     handleFailure();
   }
 
@@ -4884,10 +4884,10 @@ void MacroAssembler::alignJitStackBasedOnNumValues(uint32_t numValues) {
 MacroAssembler::MacroAssembler(TempAllocator& alloc,
                                CompileRuntime* maybeRuntime,
                                CompileRealm* maybeRealm,
-                               AOTIndirectionTable* aotTable)
+                               RuntimeIndirectionTable* rit)
     : maybeRuntime_(maybeRuntime),
-      maybeRealm_(aotTable ? nullptr : maybeRealm),
-      aotTable_(aotTable),
+      maybeRealm_(rit ? nullptr : maybeRealm),
+      rit_(rit),
       framePushed_(0),
       abiArgs_(/* This will be overwritten for every ABI call, the initial value
                   doesn't matter */
@@ -4901,9 +4901,9 @@ MacroAssembler::MacroAssembler(TempAllocator& alloc,
 }
 
 StackMacroAssembler::StackMacroAssembler(JSContext* cx, TempAllocator& alloc,
-                                         AOTIndirectionTable* aotTable)
+                                         RuntimeIndirectionTable* rit)
     : MacroAssembler(alloc, CompileRuntime::get(cx->runtime()),
-                     CompileRealm::get(cx->realm()), aotTable) {}
+                     CompileRealm::get(cx->realm()), rit) {}
 
 OffThreadMacroAssembler::OffThreadMacroAssembler(TempAllocator& alloc,
                                                  CompileRealm* realm)
@@ -9248,9 +9248,9 @@ void MacroAssembler::debugAssertObjectHasClass(Register obj, Register scratch,
                                                const JSClass* clasp) {
 #ifdef DEBUG
 #  ifdef ENABLE_JS_AOT
-  // The class-pointer comparison needs an indirection slot for the class.
+  // The class-pointer comparison needs a RIT slot for the class.
   // Skip the assertion when no slot is registered.
-  if (isAOT() && !aotTable().findSlot(uintptr_t(clasp))) {
+  if (isAOT() && !rit().findSlot(uintptr_t(clasp))) {
     return;
   }
 #  endif
