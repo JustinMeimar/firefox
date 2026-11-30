@@ -280,10 +280,10 @@ void MacroAssembler::checkAllocatorState(Register temp, gc::AllocKind allocKind,
            fail);
 #endif
 
-  // Shared code must check the executing realm even when the recording zone
-  // has no allocation metadata builders.
+  // Code shared beyond a zone cannot know whether the zone it runs in has a
+  // realm with an allocation metadata builder.
   if (gc::IsObjectAllocKind(allocKind) &&
-      (!maybeRealm_ || realm()->zone()->hasRealmWithAllocMetadataBuilder())) {
+      (!maybeZone_ || maybeZone_->hasRealmWithAllocMetadataBuilder())) {
     loadCurrentRealm(temp);
     branchPtr(Assembler::NotEqual,
               Address(temp, Realm::offsetOfAllocationMetadataBuilder()),
@@ -413,7 +413,7 @@ void MacroAssembler::freeListAllocate(Register result, Register temp,
 
   bind(&success);
 
-  if (!maybeRealm_ || runtime()->geckoProfiler().enabled()) {
+  if (!embedsProfilerState() || runtime()->geckoProfiler().enabled()) {
     Label done;
     branchIfProfilingDisabled(&done);
     loadZoneAddress(Zone::offsetOfTenuredAllocCount(), temp);
@@ -661,7 +661,7 @@ static bool IsNurseryAllocEnabled(CompileZone* zone, JS::TraceKind kind) {
 }
 
 gc::Heap MacroAssembler::initialHeapForAllocation(JS::TraceKind kind) {
-  return maybeRealm_ && !IsNurseryAllocEnabled(realm()->zone(), kind)
+  return maybeZone_ && !IsNurseryAllocEnabled(maybeZone_, kind)
              ? gc::Heap::Tenured
              : gc::Heap::Default;
 }
@@ -669,8 +669,8 @@ gc::Heap MacroAssembler::initialHeapForAllocation(JS::TraceKind kind) {
 void MacroAssembler::branchIfNurseryAllocDisabled(JS::TraceKind kind,
                                                   Register scratch,
                                                   Label* fail) {
-  if (maybeRealm_) {
-    if (!IsNurseryAllocEnabled(realm()->zone(), kind)) {
+  if (maybeZone_) {
+    if (!IsNurseryAllocEnabled(maybeZone_, kind)) {
       jump(fail);
     }
   } else {
@@ -711,7 +711,7 @@ void MacroAssembler::bumpPointerAllocate(Register result, Register temp,
     loadZoneAddress(Zone::offsetOfCatchAllAllocSite(
                         traceKind, allocSite.as<gc::CatchAllAllocSite>()),
                     temp);
-    if (traceKind != JS::TraceKind::Object || !maybeRealm_ ||
+    if (traceKind != JS::TraceKind::Object || !embedsProfilerState() ||
         runtime()->geckoProfiler().enabled()) {
       Label done;
       if (traceKind == JS::TraceKind::Object) {
@@ -2786,8 +2786,8 @@ void MacroAssembler::loadCurrentZone(Register dest) {
 }
 
 void MacroAssembler::loadZoneAddress(size_t offset, Register dest) {
-  if (maybeRealm_) {
-    auto* zone = static_cast<uint8_t*>(realm()->zone()->addressOfZone());
+  if (maybeZone_) {
+    auto* zone = static_cast<uint8_t*>(maybeZone_->addressOfZone());
     movePtr(ImmPtr(zone + offset), dest);
   } else {
     loadCurrentZone(dest);
@@ -2798,8 +2798,8 @@ void MacroAssembler::loadZoneAddress(size_t offset, Register dest) {
 }
 
 void MacroAssembler::loadZoneField(size_t offset, Register dest) {
-  if (maybeRealm_) {
-    auto* zone = static_cast<uint8_t*>(realm()->zone()->addressOfZone());
+  if (maybeZone_) {
+    auto* zone = static_cast<uint8_t*>(maybeZone_->addressOfZone());
     loadPtr(AbsoluteAddress(zone + offset), dest);
   } else {
     loadCurrentZone(dest);
@@ -2808,15 +2808,15 @@ void MacroAssembler::loadZoneField(size_t offset, Register dest) {
 }
 
 void MacroAssembler::loadJitZone(Register dest) {
-  if (maybeRealm_) {
-    movePtr(ImmPtr(realm()->zone()->jitZone()), dest);
+  if (maybeZone_) {
+    movePtr(ImmPtr(maybeZone_->jitZone()), dest);
   } else {
     loadZoneField(Zone::offsetOfJitZone(), dest);
   }
 }
 
 void MacroAssembler::branchIfProfilingDisabled(Label* label) {
-  if (maybeRealm_) {
+  if (embedsProfilerState()) {
     if (!runtime()->geckoProfiler().enabled()) {
       jump(label);
     }
@@ -4888,11 +4888,10 @@ MacroAssembler::MacroAssembler(TempAllocator& alloc)
                      nullptr) {}
 
 MacroAssembler::MacroAssembler(TempAllocator& alloc, JitCodeSharing sharing,
-                               CompileRuntime* runtime,
-                               CompileRealm* maybeRealm,
+                               CompileRuntime* runtime, CompileZone* maybeZone,
                                RuntimeIndirectionTable* maybeRIT)
     : maybeRuntime_(runtime),
-      maybeRealm_(maybeRealm),
+      maybeZone_(maybeZone),
       sharing_(sharing),
       rit_(maybeRIT),
       framePushed_(0),
@@ -4907,12 +4906,12 @@ MacroAssembler::MacroAssembler(TempAllocator& alloc, JitCodeSharing sharing,
   moveResolver_.setAllocator(alloc);
 }
 
-static CompileRealm* RealmForSharing(JSContext* cx, JitCodeSharing sharing) {
+static CompileZone* ZoneForSharing(JSContext* cx, JitCodeSharing sharing) {
   if (sharing > JitCodeSharing::Zone) {
     return nullptr;
   }
-  MOZ_ASSERT(cx->realm());
-  return CompileRealm::get(cx->realm());
+  MOZ_ASSERT(!cx->zone()->isAtomsZone());
+  return CompileZone::get(cx->zone());
 }
 
 static RuntimeIndirectionTable* RITForSharing(JSContext* cx,
@@ -4928,13 +4927,12 @@ static RuntimeIndirectionTable* RITForSharing(JSContext* cx,
 StackMacroAssembler::StackMacroAssembler(JSContext* cx, TempAllocator& alloc,
                                          JitCodeSharing sharing)
     : MacroAssembler(alloc, sharing, CompileRuntime::get(cx->runtime()),
-                     RealmForSharing(cx, sharing), RITForSharing(cx, sharing)) {
-}
+                     ZoneForSharing(cx, sharing), RITForSharing(cx, sharing)) {}
 
 OffThreadMacroAssembler::OffThreadMacroAssembler(TempAllocator& alloc,
                                                  CompileRealm* realm)
-    : MacroAssembler(alloc, JitCodeSharing::Realm, realm->runtime(), realm,
-                     nullptr) {
+    : MacroAssembler(alloc, JitCodeSharing::Realm, realm->runtime(),
+                     realm->zone(), nullptr) {
   MOZ_ASSERT(CurrentThreadIsOffThreadCompiling());
 }
 

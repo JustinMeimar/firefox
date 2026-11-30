@@ -822,13 +822,12 @@ void MacroAssembler::branchTestProxyHandlerFamily(Condition cond,
 
 void MacroAssembler::branchTestNeedsMarkingBarrier(Condition cond,
                                                    Label* label) {
-  if (!maybeRealm_) {
+  if (!maybeZone_) {
     branchTestNeedsMarkingBarrierAnyZone(cond, label, ScratchReg);
     return;
   }
   MOZ_ASSERT(cond == Zero || cond == NonZero);
-  CompileZone* zone = realm()->zone();
-  const uint32_t* needsBarrierAddr = zone->addressOfNeedsMarkingBarrier();
+  const uint32_t* needsBarrierAddr = maybeZone_->addressOfNeedsMarkingBarrier();
   branchTest32(cond, AbsoluteAddress(needsBarrierAddr), Imm32(0x1), label);
 }
 
@@ -836,7 +835,7 @@ void MacroAssembler::branchTestNeedsMarkingBarrierAnyZone(Condition cond,
                                                           Label* label,
                                                           Register scratch) {
   MOZ_ASSERT(cond == Zero || cond == NonZero);
-  if (maybeRealm_) {
+  if (maybeZone_) {
     branchTestNeedsMarkingBarrier(cond, label);
   } else {
     loadCurrentZone(scratch);

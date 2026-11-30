@@ -368,11 +368,9 @@ class MacroAssembler : public MacroAssemblerSpecific {
   // compilations.
   CompileRuntime* maybeRuntime_ = nullptr;
 
-  // Information about the current Realm. This is nullptr for Wasm compilations
-  // and when compiling runtime-wide jitcode that will live in the Atom zone:
-  // for example, trampolines, the baseline interpreter, and (if
-  // self_hosted_cache is enabled) self-hosted baseline code.
-  CompileRealm* maybeRealm_ = nullptr;
+  // The zone whose state the code may embed. This is nullptr for Wasm
+  // compilations and for code shared more widely than one zone.
+  CompileZone* maybeZone_ = nullptr;
 
   const JitCodeSharing sharing_;
 
@@ -387,8 +385,12 @@ class MacroAssembler : public MacroAssemblerSpecific {
   // Constructor is protected. Use one of the derived classes!
   explicit MacroAssembler(TempAllocator& alloc);
   MacroAssembler(TempAllocator& alloc, JitCodeSharing sharing,
-                 CompileRuntime* runtime, CompileRealm* maybeRealm,
+                 CompileRuntime* runtime, CompileZone* maybeZone,
                  RuntimeIndirectionTable* maybeRIT);
+
+  // Code shared no more widely than a zone is discarded when the profiler is
+  // toggled, so it may embed whether the profiler is enabled.
+  bool embedsProfilerState() const { return sharing_ <= JitCodeSharing::Zone; }
 
  public:
   JitCodeSharing sharing() const { return sharing_; }
@@ -457,11 +459,6 @@ class MacroAssembler : public MacroAssemblerSpecific {
 
   size_t instructionsSize() const { return size(); }
 
-  CompileRealm* realm() const {
-    MOZ_ASSERT(maybeRealm());
-    return maybeRealm();
-  }
-  CompileRealm* maybeRealm() const { return maybeRealm_; }
   CompileRuntime* runtime() const {
     MOZ_ASSERT(maybeRuntime_);
     return maybeRuntime_;

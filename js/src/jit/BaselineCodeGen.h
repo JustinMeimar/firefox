@@ -162,7 +162,6 @@ class BaselineCodeGen {
   template <typename T>
   void emitGuardedCallPreBarrierAnyZone(const T& address, MIRType type,
                                         Register scratch) {
-    MOZ_ASSERT_IF(handler.realmIndependentJitcode(), !masm.maybeRealm());
     masm.guardedCallPreBarrierAnyZone(address, type, scratch);
   }
 
