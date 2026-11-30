@@ -1063,7 +1063,7 @@ bool BaselineStackBuilder::buildStubFrame(uint32_t frameSize,
   // +---------------+
   // |    StubPtr    |
   // +---------------+
-  // |    RITBase    |  (AOT builds only)
+  // |    RITBase    |  (see BaselineStubFrameLayout)
   // +---------------+
   // |   Padding?    |
   // +---------------+
@@ -1099,7 +1099,7 @@ bool BaselineStackBuilder::buildStubFrame(uint32_t frameSize,
     return false;
   }
 
-#ifdef ENABLE_JS_AOT
+#ifdef JS_BASELINE_STUB_FRAME_HAS_RIT
   if (!writePtr(
           cx_->runtime()->jitRuntime()->runtimeIndirectionTable().baseAddress(),
           "RITBase")) {

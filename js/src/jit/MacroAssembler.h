@@ -359,6 +359,18 @@ enum class JitCodeSharing : uint8_t {
 #endif
 };
 
+// Where generated code finds the RIT: in a frame slot, or in the baseline frame
+// of the caller whose frame pointer the slot holds.
+struct RITAddress {
+  MOZ_IMPLICIT RITAddress(const Address& slot, bool inCallerFrame = false)
+      : slot(slot), inCallerFrame(inCallerFrame) {}
+
+  bool operator==(const RITAddress& other) const = default;
+
+  Address slot;
+  bool inCallerFrame;
+};
+
 // The public entrypoint for emitting assembly. Note that a MacroAssembler can
 // use cx->lifoAlloc, so take care not to interleave masm use with other
 // lifoAlloc use if one will be destroyed before the other.
@@ -375,8 +387,8 @@ class MacroAssembler : public MacroAssemblerSpecific {
   const JitCodeSharing sharing_;
 
   RuntimeIndirectionTable* const rit_;
-  mozilla::Maybe<Address> ritAddress_;
-  mozilla::Maybe<Address> ritFailureAddress_;
+  mozilla::Maybe<RITAddress> ritAddress_;
+  mozilla::Maybe<RITAddress> ritFailureAddress_;
 
   // Labels for handling exceptions and failures.
   NonAssertingLabel failureLabel_;
@@ -407,10 +419,11 @@ class MacroAssembler : public MacroAssemblerSpecific {
   // have no table, so their addresses are always nothing.
   class MOZ_RAII AutoRITAddress {
     MacroAssembler& masm_;
-    mozilla::Maybe<Address> prev_;
+    mozilla::Maybe<RITAddress> prev_;
 
    public:
-    AutoRITAddress(MacroAssembler& masm, const mozilla::Maybe<Address>& address)
+    AutoRITAddress(MacroAssembler& masm,
+                   const mozilla::Maybe<RITAddress>& address)
         : masm_(masm), prev_(masm.ritAddress_) {
       masm.setRITAddress(address);
     }
@@ -419,7 +432,7 @@ class MacroAssembler : public MacroAssemblerSpecific {
     void operator=(const AutoRITAddress&) = delete;
   };
 
-  void setRITAddress(const mozilla::Maybe<Address>& address) {
+  void setRITAddress(const mozilla::Maybe<RITAddress>& address) {
     ritAddress_ = address;
   }
 

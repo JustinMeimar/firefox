@@ -928,6 +928,13 @@ class DirectWasmJitCallFrameLayout {
 
 class ICStub;
 
+#if defined(ENABLE_JS_AOT) && !defined(JS_CODEGEN_ARM64)
+// Baseline stub frames hold the RIT address, except on arm64, where the extra
+// slot would break stack alignment. Stub code there finds it in the caller's
+// baseline frame instead.
+#  define JS_BASELINE_STUB_FRAME_HAS_RIT
+#endif
+
 class BaselineStubFrameLayout : public CommonFrameLayout {
   // Info on the stack
   //
@@ -939,7 +946,7 @@ class BaselineStubFrameLayout : public CommonFrameLayout {
   // | - CallerFramePtr                          | <= Frame pointer points here
   // +-------------------------------------------+
   // | - StubPtr                                 | <= Technically these fields
-  // | - RITBase (AOT builds only)               |    precede the FrameLayout in
+  // | - RITBase (see above)                     |    precede the FrameLayout in
   // | - InlinedICScript or LocallyTracedValue   |    memory.
   // |                      LocallyTracedValue...|
   // +-------------------------------------------+
@@ -953,7 +960,7 @@ class BaselineStubFrameLayout : public CommonFrameLayout {
  public:
   static constexpr size_t ICStubOffset = sizeof(void*);
   static constexpr int ICStubOffsetFromFP = -int(ICStubOffset);
-#ifdef ENABLE_JS_AOT
+#ifdef JS_BASELINE_STUB_FRAME_HAS_RIT
   static constexpr int RITOffsetFromFP = 2 * -int(sizeof(void*));
   static constexpr int InlinedICScriptOffsetFromFP = 3 * -int(sizeof(void*));
   static constexpr size_t LocallyTracedValueOffset = 3 * sizeof(void*);

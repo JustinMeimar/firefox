@@ -16,7 +16,11 @@ using namespace js::jit;
 
 void MacroAssembler::emitLoadRITBase(Register dest) {
   MOZ_RELEASE_ASSERT(ritAddress_);
-  MacroAssemblerSpecific::loadPtr(*ritAddress_, dest);
+  MacroAssemblerSpecific::loadPtr(ritAddress_->slot, dest);
+  if (ritAddress_->inCallerFrame) {
+    MacroAssemblerSpecific::loadPtr(
+        Address(dest, BaselineFrame::reverseOffsetOfRITBase()), dest);
+  }
 }
 
 void MacroAssembler::emitLoadRITSlot(RITSlot slot, Register dest) {

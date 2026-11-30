@@ -109,10 +109,14 @@ static mozilla::Maybe<Address> RITInBaselineFrame(Register framePtr) {
 #endif
 }
 
-static mozilla::Maybe<Address> RITInStubFrame() {
-#ifdef ENABLE_JS_AOT
+static mozilla::Maybe<RITAddress> RITInStubFrame() {
+#if defined(JS_BASELINE_STUB_FRAME_HAS_RIT)
   return mozilla::Some(
       Address(FramePointer, BaselineStubFrameLayout::RITOffsetFromFP));
+#elif defined(ENABLE_JS_AOT)
+  return mozilla::Some(RITAddress(
+      Address(FramePointer, CommonFrameLayout::offsetOfCallerFramePtr()),
+      /* inCallerFrame = */ true));
 #else
   return mozilla::Nothing();
 #endif
