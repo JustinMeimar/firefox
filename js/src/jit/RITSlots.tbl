@@ -110,10 +110,3 @@ RIT_SLOT(Ptr_TypedArrayClasses_Resizable_Float64,       &TypedArrayObject::resiz
 RIT_SLOT(Ptr_TypedArrayClasses_Resizable_Uint8Clamped,  &TypedArrayObject::resizableClasses[Scalar::Uint8Clamped])
 RIT_SLOT(Ptr_TypedArrayClasses_Resizable_BigInt64,      &TypedArrayObject::resizableClasses[Scalar::BigInt64])
 RIT_SLOT(Ptr_TypedArrayClasses_Resizable_Float16,       &TypedArrayObject::resizableClasses[Scalar::Float16])
-
-RIT_SLOT(TrialInliningWarmUpThreshold, &JitOptions.trialInliningWarmUpThreshold)
-RIT_SLOT(BaselineJitWarmUpThreshold, &JitOptions.baselineJitWarmUpThreshold)
-RIT_SLOT(BaselineQueueCapacity, &JitOptions.baselineQueueCapacity)
-RIT_SLOT(BaselineJit, &JitOptions.baselineJit)
-RIT_SLOT(BaselineBatching, &JitOptions.baselineBatching)
-RIT_SLOT(DisableInlining, &JitOptions.disableInlining)

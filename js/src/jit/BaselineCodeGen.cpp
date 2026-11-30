@@ -1695,61 +1695,6 @@ bool BaselineCodeGen<Handler>::emitInterruptCheck() {
   return true;
 }
 
-template <typename Handler>
-void BaselineCodeGen<Handler>::branch32JitOption(Assembler::Condition cond,
-                                                 Register lhs,
-                                                 const uint32_t& option,
-                                                 Register scratch, Label* label,
-                                                 bool doubled) {
-  if (masm.isAOT()) {
-    MOZ_ASSERT(lhs != scratch);
-    masm.movePtr(ImmPtr(&option), scratch);
-    masm.load32(Address(scratch, 0), scratch);
-    if (doubled) {
-      masm.add32(scratch, scratch);
-    }
-    masm.branch32(cond, lhs, scratch, label);
-    return;
-  }
-  masm.branch32(cond, lhs, Imm32(doubled ? option * 2 : option), label);
-}
-
-template <typename Handler>
-template <typename F1, typename F2>
-bool BaselineCodeGen<Handler>::emitTestJitOption(const bool& option,
-                                                 const F1& ifSet,
-                                                 const F2& ifNotSet,
-                                                 Register scratch) {
-  if (masm.isAOT()) {
-    Label notSet, done;
-    masm.movePtr(ImmPtr(&option), scratch);
-    masm.branch8(Assembler::Equal, Address(scratch, 0), Imm32(0), &notSet);
-    if (!ifSet()) {
-      return false;
-    }
-    masm.jump(&done);
-    masm.bind(&notSet);
-    if (!ifNotSet()) {
-      return false;
-    }
-    masm.bind(&done);
-    return true;
-  }
-  return option ? ifSet() : ifNotSet();
-}
-
-template <typename Handler>
-template <typename F>
-bool BaselineCodeGen<Handler>::emitTestJitOption(const bool& option,
-                                                 bool value, const F& emit,
-                                                 Register scratch) {
-  auto emitNothing = [] { return true; };
-  if (value) {
-    return emitTestJitOption(option, emit, emitNothing, scratch);
-  }
-  return emitTestJitOption(option, emitNothing, emit, scratch);
-}
-
 template <>
 bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
   frame.assertSyncedStack();
@@ -1786,15 +1731,15 @@ bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
   masm.add32(Imm32(1), countReg);
   masm.store32(countReg, warmUpCounterAddr);
 
-  auto emitTrialInlining = [&]() {
+  if (!JitOptions.disableInlining) {
     // Consider trial inlining.
     // Note: unlike other warmup thresholds, where we try to enter a
     // higher tier whenever we are higher than a given warmup count,
     // trial inlining triggers once when reaching the threshold.
     Label noTrialInlining;
-    branch32JitOption(Assembler::NotEqual, countReg,
-                      JitOptions.trialInliningWarmUpThreshold, R1.scratchReg(),
-                      &noTrialInlining);
+    masm.branch32(Assembler::NotEqual, countReg,
+                  Imm32(JitOptions.trialInliningWarmUpThreshold),
+                  &noTrialInlining);
     prepareVMCall();
 
     masm.PushBaselineFramePtr(FramePointer, R1.scratchReg());
@@ -1807,11 +1752,6 @@ bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
     masm.loadPtr(frame.addressOfICScript(), scriptReg);
     masm.load32(warmUpCounterAddr, countReg);
     masm.bind(&noTrialInlining);
-    return true;
-  };
-  if (!emitTestJitOption(JitOptions.disableInlining, false, emitTrialInlining,
-                         R1.scratchReg())) {
-    return false;
   }
 
   if (JSOp(*pc) == JSOp::LoopHead) {
@@ -1944,7 +1884,12 @@ bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
 }
 
 template <>
-bool BaselineInterpreterCodeGen::emitBaselineJitWarmUpCounterIncrement() {
+bool BaselineInterpreterCodeGen::emitWarmUpCounterIncrement() {
+  // Emit no warm-up counter increments if Baseline is disabled.
+  if (!JitOptions.baselineJit) {
+    return true;
+  }
+
   Register scriptReg = R2.scratchReg();
   Register countReg = R0.scratchReg();
 
@@ -1958,15 +1903,15 @@ bool BaselineInterpreterCodeGen::emitBaselineJitWarmUpCounterIncrement() {
   masm.add32(Imm32(1), countReg);
   masm.store32(countReg, warmUpCounterAddr);
 
-  auto emitTrialInlining = [&]() {
+  if (!JitOptions.disableInlining) {
     // Consider trial inlining.
     // Note: unlike other warmup thresholds, where we try to enter a
     // higher tier whenever we are higher than a given warmup count,
     // trial inlining triggers once when reaching the threshold.
     Label noTrialInlining;
-    branch32JitOption(Assembler::NotEqual, countReg,
-                      JitOptions.trialInliningWarmUpThreshold, R1.scratchReg(),
-                      &noTrialInlining);
+    masm.branch32(Assembler::NotEqual, countReg,
+                  Imm32(JitOptions.trialInliningWarmUpThreshold),
+                  &noTrialInlining);
     prepareVMCall();
 
     masm.PushBaselineFramePtr(FramePointer, R1.scratchReg());
@@ -1980,21 +1925,16 @@ bool BaselineInterpreterCodeGen::emitBaselineJitWarmUpCounterIncrement() {
     masm.loadJitScript(scriptReg, scriptReg);
     masm.load32(warmUpCounterAddr, countReg);
     masm.bind(&noTrialInlining);
-    return true;
-  };
-  if (!emitTestJitOption(JitOptions.disableInlining, false, emitTrialInlining,
-                         R1.scratchReg())) {
-    return false;
   }
 
-  auto emitBatchedCompile = [&]() {
+  if (JitOptions.baselineBatching) {
     Register scratch = R1.scratchReg();
     Label done, compileBatch;
     Address baselineScriptAddr(scriptReg, JitScript::offsetOfBaselineScript());
 
     // If the script is not warm enough to compile, we're done.
-    branch32JitOption(Assembler::BelowOrEqual, countReg,
-                      JitOptions.baselineJitWarmUpThreshold, scratch, &done);
+    masm.branch32(Assembler::BelowOrEqual, countReg,
+                  Imm32(JitOptions.baselineJitWarmUpThreshold), &done);
 
     // Decide what to do based on the state of the baseline script field.
     Label notSpecial;
@@ -2006,12 +1946,12 @@ bool BaselineInterpreterCodeGen::emitBaselineJitWarmUpCounterIncrement() {
     // compiling. If it's queued and the warmup count is high enough,
     // trigger a batch compilation with whatever is currently queued.
     // Otherwise, we're done.
+    uint32_t eagerWarmUpThreshold = JitOptions.baselineJitWarmUpThreshold * 2;
     masm.branchPtr(Assembler::NotEqual, scratch,
                    ImmPtr(BaselineQueuedScriptPtr), &done);
 
-    branch32JitOption(Assembler::Below, countReg,
-                      JitOptions.baselineJitWarmUpThreshold, scratch, &done,
-                      true);
+    masm.branch32(Assembler::Below, countReg, Imm32(eagerWarmUpThreshold),
+                  &done);
 
     masm.jump(&compileBatch);
 
@@ -2061,9 +2001,8 @@ bool BaselineInterpreterCodeGen::emitBaselineJitWarmUpCounterIncrement() {
     // and we don't need a postbarrier because the script is always tenured.
 #ifdef DEBUG
     Label queueIsNotFull;
-    branch32JitOption(Assembler::Below, countReg,
-                      JitOptions.baselineQueueCapacity, scriptReg,
-                      &queueIsNotFull);
+    masm.branch32(Assembler::Below, countReg,
+                  Imm32(JitOptions.baselineQueueCapacity), &queueIsNotFull);
     masm.assumeUnreachable("Compile queue should be drained when full");
     masm.bind(&queueIsNotFull);
     Label queueSlotIsEmpty;
@@ -2080,8 +2019,8 @@ bool BaselineInterpreterCodeGen::emitBaselineJitWarmUpCounterIncrement() {
     masm.store32(countReg, numQueuedAddr);
 
     // If the queue is now full, trigger a batch compilation.
-    branch32JitOption(Assembler::Below, countReg,
-                      JitOptions.baselineQueueCapacity, scriptReg, &done);
+    masm.branch32(Assembler::Below, countReg,
+                  Imm32(JitOptions.baselineQueueCapacity), &done);
 
     masm.bind(&compileBatch);
     prepareVMCall();
@@ -2092,58 +2031,43 @@ bool BaselineInterpreterCodeGen::emitBaselineJitWarmUpCounterIncrement() {
     }
     masm.bind(&done);
     return true;
-  };
+  }
 
-  auto emitDirectCompile = [&]() {
-    // If the script is warm enough for Baseline compilation, call into the VM
-    // to compile it.
-    Label done;
-    branch32JitOption(Assembler::BelowOrEqual, countReg,
-                      JitOptions.baselineJitWarmUpThreshold, R1.scratchReg(),
-                      &done);
+  // If the script is warm enough for Baseline compilation, call into the VM to
+  // compile it.
+  Label done;
+  masm.branch32(Assembler::BelowOrEqual, countReg,
+                Imm32(JitOptions.baselineJitWarmUpThreshold), &done);
 
-    masm.branchTestPtr(Assembler::NonZero,
-                       Address(scriptReg, JitScript::offsetOfBaselineScript()),
-                       Imm32(SpecialScriptBit), &done);
-    {
-      prepareVMCall();
+  masm.branchTestPtr(Assembler::NonZero,
+                     Address(scriptReg, JitScript::offsetOfBaselineScript()),
+                     Imm32(SpecialScriptBit), &done);
+  {
+    prepareVMCall();
 
-      masm.PushBaselineFramePtr(FramePointer, R0.scratchReg());
+    masm.PushBaselineFramePtr(FramePointer, R0.scratchReg());
 
-      using Fn = bool (*)(JSContext*, BaselineFrame*, uint8_t**);
-      if (!callVM<Fn, BaselineCompileFromBaselineInterpreter>()) {
-        return false;
-      }
-
-      // If the function returned nullptr we either skipped compilation or were
-      // unable to compile the script. Continue running in the interpreter.
-      masm.branchTestPtr(Assembler::Zero, ReturnReg, ReturnReg, &done);
-
-      // Success! Switch from interpreter to JIT code by jumping to the
-      // corresponding code in the BaselineScript.
-      //
-      // This works because BaselineCompiler uses the same frame layout (stack
-      // is synced at OSR points) and BaselineCompileFromBaselineInterpreter
-      // has already cleared the RUNNING_IN_INTERPRETER flag for us.
-      // See BaselineFrame::prepareForBaselineInterpreterToJitOSR.
-      masm.jump(ReturnReg);
+    using Fn = bool (*)(JSContext*, BaselineFrame*, uint8_t**);
+    if (!callVM<Fn, BaselineCompileFromBaselineInterpreter>()) {
+      return false;
     }
 
-    masm.bind(&done);
-    return true;
-  };
+    // If the function returned nullptr we either skipped compilation or were
+    // unable to compile the script. Continue running in the interpreter.
+    masm.branchTestPtr(Assembler::Zero, ReturnReg, ReturnReg, &done);
 
-  return emitTestJitOption(JitOptions.baselineBatching, emitBatchedCompile,
-                           emitDirectCompile, R1.scratchReg());
-}
+    // Success! Switch from interpreter to JIT code by jumping to the
+    // corresponding code in the BaselineScript.
+    //
+    // This works because BaselineCompiler uses the same frame layout (stack is
+    // synced at OSR points) and BaselineCompileFromBaselineInterpreter has
+    // already cleared the RUNNING_IN_INTERPRETER flag for us.
+    // See BaselineFrame::prepareForBaselineInterpreterToJitOSR.
+    masm.jump(ReturnReg);
+  }
 
-template <>
-bool BaselineInterpreterCodeGen::emitWarmUpCounterIncrement() {
-  // Emit no warm-up counter increments if Baseline is disabled.
-  return emitTestJitOption(
-      JitOptions.baselineJit, true,
-      [this]() { return emitBaselineJitWarmUpCounterIncrement(); },
-      R1.scratchReg());
+  masm.bind(&done);
+  return true;
 }
 
 bool BaselineCompiler::emitDebugTrap() {

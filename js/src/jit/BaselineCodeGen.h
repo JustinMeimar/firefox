@@ -194,16 +194,6 @@ class BaselineCodeGen {
   [[nodiscard]] bool emitTestScriptFlag(JSScript::MutableFlags flag, bool value,
                                         const F& emit, Register scratch);
 
-  // AOT code tests the option at run time, so it serves every setting.
-  template <typename F1, typename F2>
-  [[nodiscard]] bool emitTestJitOption(const bool& option, const F1& ifSet,
-                                       const F2& ifNotSet, Register scratch);
-
-  // If |option == value|, execute the code emitted by |emit|.
-  template <typename F>
-  [[nodiscard]] bool emitTestJitOption(const bool& option, bool value,
-                                       const F& emit, Register scratch);
-
   void emitInterpJumpToResumeEntry(Register script, Register resumeIndex,
                                    Register scratch);
   void emitJumpToInterpretOpLabel();
@@ -216,10 +206,6 @@ class BaselineCodeGen {
   [[nodiscard]] bool emitNextIC();
   [[nodiscard]] bool emitInterruptCheck();
   [[nodiscard]] bool emitWarmUpCounterIncrement();
-  [[nodiscard]] bool emitBaselineJitWarmUpCounterIncrement();
-  void branch32JitOption(Assembler::Condition cond, Register lhs,
-                         const uint32_t& option, Register scratch, Label* label,
-                         bool doubled = false);
 
 #define EMIT_OP(op, ...) bool emit_##op();
   FOR_EACH_OPCODE(EMIT_OP)
