@@ -151,12 +151,13 @@ bool AOTBaselineArtifactRecorder::init(JSContext* cx, const char* dir) {
                         error.error ? strerror(error.error) : "");
     return false;
   }
-  matchesCorpusContext_ = result.unwrap();
-  if (!matchesCorpusContext_) {
+  if (!result.unwrap()) {
     JitSpew(JitSpew_BaselineAOT,
             "AOT corpus was recorded under other JIT options; recording "
             "nothing");
+    return true;
   }
+  corpusContext_.emplace(context);
   return true;
 }
 
@@ -165,7 +166,9 @@ bool AOTBaselineArtifactRecorder::record(JSContext* cx, JitCode* code,
                                          AOTBaselineArtifactKind kind,
                                          uint32_t probeHash, const Key& key,
                                          const Metadata& metadata) {
-  if (failed_ || !matchesCorpusContext_) {
+  // Options can change while running, so the context is checked for each
+  // artifact rather than once.
+  if (failed_ || corpusContext_ != mozilla::Some(CurrentAOTContext())) {
     return true;
   }
 

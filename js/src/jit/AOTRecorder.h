@@ -7,6 +7,7 @@
 #ifndef jit_AOTRecorder_h
 #define jit_AOTRecorder_h
 
+#include "mozilla/Maybe.h"
 #include "mozilla/Span.h"
 
 #include <cstdint>
@@ -80,7 +81,7 @@ class AOTBaselineArtifactRecorder {
                             const Key& key, const Metadata& metadata);
 
   std::string directory_;
-  bool matchesCorpusContext_ = false;
+  mozilla::Maybe<AOTContext> corpusContext_;
   bool failed_ = false;
   bool selfHostedComplete_ = false;
 };
