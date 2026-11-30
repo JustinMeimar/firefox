@@ -383,6 +383,8 @@ class alignas(uintptr_t) JitScript final
     // True if the eager Baseline compile of this script waits for its ICs to
     // be warm, as its monomorphic hint asks.
     bool eagerBaselineDeferred : 1;
+    // True if this script had a monomorphic hint when it was created.
+    bool hasMonoHint : 1;
   };
   Flags flags_ = {};  // Zero-initialize flags.
 
@@ -433,6 +435,8 @@ class alignas(uintptr_t) JitScript final
   bool monoFailed() const { return flags_.monoFailed; }
   void setEagerBaselineDeferred() { flags_.eagerBaselineDeferred = true; }
   bool eagerBaselineDeferred() const { return flags_.eagerBaselineDeferred; }
+  void setHasMonoHint() { flags_.hasMonoHint = true; }
+  bool hasMonoHint() const { return flags_.hasMonoHint; }
 
   uint32_t numICEntries() const { return icScript_.numICEntries(); }
 

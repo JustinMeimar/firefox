@@ -366,7 +366,8 @@ uint8_t* MonoBaselineExit(BaselineFrame* frame, uint32_t pcOffset);
 uint8_t* MonoBailout(BaselineFrame* frame, uintptr_t* regs);
 
 // Gives the script a monomorphic hint if Baseline would compile it
-// monomorphic now. Called when trial inlining runs for the script.
+// monomorphic now, or would with a hint. Called when trial inlining runs for
+// the script.
 void MaybeRecordMonoHint(JSContext* cx, JSScript* script);
 
 // Makes the monomorphic code of a script whose IC stubs are discarded exit

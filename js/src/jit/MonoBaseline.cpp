@@ -240,6 +240,15 @@ static bool TooLongForMono(JSScript* script) {
          script->length() > JitOptions.baselineMonoMaxScriptLength;
 }
 
+// Scripts with monomorphic hints kept their monomorphic ICs before, so they
+// need only one.
+static bool HasMonoICs(JSScript* script) {
+  bool mixed = JitOptions.baselineMonoMixed ||
+               (JitOptions.baselineMonoMixedHinted &&
+                script->jitScript()->hasMonoHint());
+  return mixed ? HasMonomorphicIC(script) : IsMonomorphicScript(script);
+}
+
 MonoScriptReason js::jit::MonoReasonFor(JSContext* cx, JSScript* script,
                                         bool compileDebugInstrumentation) {
   if (!JitOptions.baselineMono) {
@@ -266,8 +275,7 @@ MonoScriptReason js::jit::MonoReasonFor(JSContext* cx, JSScript* script,
   if (TooLongForMono(script)) {
     return MonoScriptReason::TooLong;
   }
-  if (JitOptions.baselineMonoMixed ? !HasMonomorphicIC(script)
-                                   : !IsMonomorphicScript(script)) {
+  if (!HasMonoICs(script)) {
     return MonoScriptReason::NotMonomorphic;
   }
   return MonoScriptReason::Mono;
@@ -490,8 +498,10 @@ void js::jit::MaybeRecordMonoHint(JSContext* cx, JSScript* script) {
       script->hasIonScript()) {
     return;
   }
-  if (MonoReasonFor(cx, script, script->isDebuggee()) !=
-      MonoScriptReason::Mono) {
+  MonoScriptReason reason = MonoReasonFor(cx, script, script->isDebuggee());
+  bool mixed = reason == MonoScriptReason::NotMonomorphic &&
+               JitOptions.baselineMonoMixedHinted && HasMonomorphicIC(script);
+  if (reason != MonoScriptReason::Mono && !mixed) {
     return;
   }
   cx->runtime()->jitRuntime()->getJitHintsMap()->recordMonoWarmUp(script);
@@ -553,7 +563,7 @@ bool js::jit::RunsMonoCode(JSScript* script) {
     return baselineScript->isMono() && !baselineScript->monoFailed();
   }
   return !script->jitScript()->monoFailed() && !TooLongForMono(script) &&
-         IsMonomorphicScript(script);
+         HasMonoICs(script);
 }
 
 static uint8_t* ContinueInInterpreter(BaselineFrame* frame,

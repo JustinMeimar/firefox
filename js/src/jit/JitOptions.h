@@ -78,6 +78,7 @@ struct DefaultJitOptions {
   bool baselineBatching;
   bool baselineMono;
   bool baselineMonoMixed;
+  bool baselineMonoMixedHinted;
   bool baselineMonoTemplates;
   bool baselineMonoDeferEager;
   bool baselineMonoExitTables;

@@ -148,6 +148,7 @@ bool JSScript::createJitScript(JSContext* cx) {
       cx->runtime()->jitRuntime()->getJitHintsMap()->getMonoThresholdHint(
           this, monoThreshold)) {
     jitScript->setBaselineThreshold(monoThreshold);
+    jitScript->setHasMonoHint();
   }
 
   // Ensure concurrent marking doesn't see uninitialized jitScript.

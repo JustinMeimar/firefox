@@ -181,6 +181,10 @@ DefaultJitOptions::DefaultJitOptions() {
   // monomorphic IC, not only for those whose ICs are all monomorphic.
   SET_DEFAULT(baselineMonoMixed, false);
 
+  // Whether monomorphic Baseline code is compiled for scripts with any
+  // monomorphic IC if they have a monomorphic hint.
+  SET_DEFAULT(baselineMonoMixedHinted, true);
+
   // Whether monomorphic Baseline code copies its inline stubs from templates.
   // See MonoTemplates.h.
   SET_DEFAULT(baselineMonoTemplates, true);
