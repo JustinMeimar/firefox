@@ -823,7 +823,14 @@ void MacroAssembler::branchTestProxyHandlerFamily(Condition cond,
 void MacroAssembler::branchTestNeedsMarkingBarrier(Condition cond,
                                                    Label* label) {
   if (!maybeZone_) {
-    branchTestNeedsMarkingBarrierAnyZone(cond, label, ScratchReg);
+#ifdef JS_CODEGEN_ARM64
+    // arm64 hands its scratch registers out on demand, so one must be held
+    // for the zone address to survive the test.
+    ScratchRegisterScope scratch(*this);
+#else
+    Register scratch = ScratchReg;
+#endif
+    branchTestNeedsMarkingBarrierAnyZone(cond, label, scratch);
     return;
   }
   MOZ_ASSERT(cond == Zero || cond == NonZero);
