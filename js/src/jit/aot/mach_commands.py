@@ -189,7 +189,7 @@ def _reporting_errors(command):
         try:
             return command(command_context, *args, **kwargs)
         except AmberMonkeyError as exc:
-            command_context.log(logging.ERROR, COMMAND, {}, str(exc))
+            command_context.log(logging.ERROR, COMMAND, {"error": str(exc)}, "{error}")
             return 1
 
     return wrapper
