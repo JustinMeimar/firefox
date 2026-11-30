@@ -2729,8 +2729,8 @@ static bool MaybeDoEagerBaselineCompilations(JSContext* cx,
       if (!jitHints->mightHaveEagerBaselineHint(script)) {
         continue;
       }
-      // Scripts whose monomorphic code reached Ion wait for their ICs to be
-      // warm, and are compiled off thread then.
+      // Scripts with monomorphic hints wait for their ICs to be warm, and are
+      // compiled off thread then.
       uint32_t monoThreshold;
       if (jit::JitOptions.baselineMono &&
           jit::JitOptions.baselineMonoDeferEager &&

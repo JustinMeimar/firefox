@@ -2167,6 +2167,24 @@ bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
     masm.bind(&noTrialInlining);
   }
 
+  if (handler.isMono()) {
+    Label noMonoHint;
+    masm.branch32(Assembler::NotEqual, countReg,
+                  Imm32(JitOptions.baselineMonoHintWarmUpThreshold),
+                  &noMonoHint);
+    prepareVMCall();
+
+    masm.PushBaselineFramePtr(FramePointer, R1.scratchReg());
+
+    using Fn = bool (*)(JSContext*, BaselineFrame*);
+    if (!callVMNonOp<Fn, RecordMonoWarmUp>()) {
+      return false;
+    }
+    masm.loadPtr(frame.addressOfICScript(), scriptReg);
+    masm.load32(warmUpCounterAddr, countReg);
+    masm.bind(&noMonoHint);
+  }
+
   if (JSOp(*pc) == JSOp::LoopHead) {
     // If this is a loop where we can't OSR (for example because it's inside a
     // catch or finally block), increment the warmup counter but don't attempt

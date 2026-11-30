@@ -54,6 +54,8 @@ bool JitHintsMap::recordIonCompilation(JSScript* script) {
     return true;
   }
 
+  monoHintMap_.remove(key);
+
   // Only add hints for scripts that will be eager baseline compiled.
   if (!baselineHintMap_.mightContain(key)) {
     return true;
@@ -154,7 +156,7 @@ void JitHintsMap::recordInvalidation(JSScript* script) {
   }
 }
 
-void JitHintsMap::recordMonoIonCompilation(JSScript* script) {
+void JitHintsMap::recordMonoWarmUp(JSScript* script) {
   ScriptKey key = getScriptKey(script);
   if (!key) {
     return;

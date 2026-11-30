@@ -188,12 +188,12 @@ class JitHintsMap {
 
   /* Mono Hints
    * --------------------------------------------------------------------------
-   * Scripts whose monomorphic Baseline code ran until Ion compiled them map
-   * to the warmup count at which they compile again: the count when their
-   * last IC stub was attached. Scripts whose monomorphic code did not reach
-   * Ion get no hint, as their wait in the interpreter does not pay off. A
-   * script loses its hint when its monomorphic code fails, and the map is
-   * cleared when it grows too large.
+   * Scripts whose monomorphic Baseline code reached the monomorphic hint
+   * warmup threshold map to the warmup count at which they compile again:
+   * the count when their last IC stub was attached. Their wait in the
+   * interpreter pays off only if they run long in Baseline, so a script
+   * loses its hint when Ion compiles it or when its monomorphic code fails,
+   * and the map is cleared when it grows too large.
    */
   using ScriptToMonoThresholdMap =
       HashMap<ScriptKey, uint32_t, js::DefaultHasher<ScriptKey>,
@@ -212,7 +212,7 @@ class JitHintsMap {
   void setEagerBaselineHint(JSScript* script);
   bool mightHaveEagerBaselineHint(JSScript* script) const;
 
-  void recordMonoIonCompilation(JSScript* script);
+  void recordMonoWarmUp(JSScript* script);
   bool getMonoThresholdHint(JSScript* script, uint32_t& thresholdOut) const;
   void recordMonoFailure(JSScript* script);
 

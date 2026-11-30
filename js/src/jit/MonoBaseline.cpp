@@ -485,6 +485,14 @@ void MonoStub::DiscardList(JSRuntime* rt, MonoStub* list) {
   }
 }
 
+bool js::jit::RecordMonoWarmUp(JSContext* cx, BaselineFrame* frame) {
+  if (cx->runtime()->jitRuntime()->hasJitHintsMap()) {
+    cx->runtime()->jitRuntime()->getJitHintsMap()->recordMonoWarmUp(
+        frame->script());
+  }
+  return true;
+}
+
 void js::jit::DiscardMonoStubs(JSRuntime* rt, JSScript* script) {
   BaselineScript* baselineScript = script->baselineScript();
   MOZ_ASSERT(baselineScript->isMono());
