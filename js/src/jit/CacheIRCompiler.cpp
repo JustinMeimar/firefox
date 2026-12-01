@@ -8850,8 +8850,8 @@ bool CacheIRCompiler::emitLoadObjectTruthyResult(ObjOperandId objId) {
   AutoScratchRegisterMaybeOutput scratch(allocator, masm, output);
 
   Label emulatesUndefined, slowPath, done;
-  emitBranchIfObjectEmulatesUndefined(obj, scratch, &slowPath,
-                                      &emulatesUndefined);
+  masm.branchIfObjectEmulatesUndefined(obj, scratch, &slowPath,
+                                       &emulatesUndefined);
   masm.moveValue(BooleanValue(true), output.valueReg());
   masm.jump(&done);
 
@@ -8862,19 +8862,24 @@ bool CacheIRCompiler::emitLoadObjectTruthyResult(ObjOperandId objId) {
     masm.jump(&done);
     masm.bind(&slowPath);
 
-    LiveRegisterSet volatileRegs = liveVolatileRegs();
-    volatileRegs.takeUnchecked(scratch);
-    volatileRegs.takeUnchecked(output);
-    masm.PushRegsInMask(volatileRegs);
+    if (callsMonoThunks()) {
+      callMonoThunk(MonoThunk::EmulatesUndefined, obj);
+      masm.pop(scratch);
+    } else {
+      LiveRegisterSet volatileRegs = liveVolatileRegs();
+      volatileRegs.takeUnchecked(scratch);
+      volatileRegs.takeUnchecked(output);
+      masm.PushRegsInMask(volatileRegs);
 
-    using Fn = bool (*)(JSObject* obj);
-    masm.setupUnalignedABICall(scratch);
-    masm.passABIArg(obj);
-    masm.callWithABI<Fn, js::EmulatesUndefined>();
-    masm.storeCallBoolResult(scratch);
+      using Fn = bool (*)(JSObject* obj);
+      masm.setupUnalignedABICall(scratch);
+      masm.passABIArg(obj);
+      masm.callWithABI<Fn, js::EmulatesUndefined>();
+      masm.storeCallBoolResult(scratch);
+
+      masm.PopRegsInMask(volatileRegs);
+    }
     masm.xor32(Imm32(1), scratch);
-
-    masm.PopRegsInMask(volatileRegs);
 
     masm.tagValue(JSVAL_TYPE_BOOLEAN, scratch, output.valueReg());
   }
@@ -8946,25 +8951,30 @@ bool CacheIRCompiler::emitLoadValueTruthyResult(ValOperandId inputId) {
       Register obj = masm.extractObject(value, scratch1);
 
       Label slowPath;
-      emitBranchIfObjectEmulatesUndefined(obj, scratch2, &slowPath, &ifFalse);
+      masm.branchIfObjectEmulatesUndefined(obj, scratch2, &slowPath, &ifFalse);
       masm.jump(&ifTrue);
 
       if (slowPath.used()) {
         masm.bind(&slowPath);
 
-        LiveRegisterSet volatileRegs = liveVolatileRegs();
-        volatileRegs.takeUnchecked(scratch1);
-        volatileRegs.takeUnchecked(scratch2);
-        volatileRegs.takeUnchecked(output);
-        masm.PushRegsInMask(volatileRegs);
+        if (callsMonoThunks()) {
+          callMonoThunk(MonoThunk::EmulatesUndefined, obj);
+          masm.pop(scratch2);
+        } else {
+          LiveRegisterSet volatileRegs = liveVolatileRegs();
+          volatileRegs.takeUnchecked(scratch1);
+          volatileRegs.takeUnchecked(scratch2);
+          volatileRegs.takeUnchecked(output);
+          masm.PushRegsInMask(volatileRegs);
 
-        using Fn = bool (*)(JSObject* obj);
-        masm.setupUnalignedABICall(scratch2);
-        masm.passABIArg(obj);
-        masm.callWithABI<Fn, js::EmulatesUndefined>();
-        masm.storeCallPointerResult(scratch2);
+          using Fn = bool (*)(JSObject* obj);
+          masm.setupUnalignedABICall(scratch2);
+          masm.passABIArg(obj);
+          masm.callWithABI<Fn, js::EmulatesUndefined>();
+          masm.storeCallPointerResult(scratch2);
 
-        masm.PopRegsInMask(volatileRegs);
+          masm.PopRegsInMask(volatileRegs);
+        }
 
         masm.branchIfTrueBool(scratch2, &ifFalse);
         masm.jump(&ifTrue);
@@ -9365,8 +9375,8 @@ bool CacheIRCompiler::emitCompareNullUndefinedResult(JSOp op, bool isUndefined,
       ScratchTagScopeRelease _(&tag);
 
       masm.unboxObject(input, scratch);
-      emitBranchIfObjectEmulatesUndefined(scratch, scratch2, failure->label(),
-                                          &nullOrLikeUndefined);
+      masm.branchIfObjectEmulatesUndefined(scratch, scratch2, failure->label(),
+                                           &nullOrLikeUndefined);
       masm.jump(&notNullOrLikeUndefined);
     }
   }
@@ -9440,9 +9450,14 @@ void CacheIRCompiler::emitMonoThunkCall(MonoThunk thunk) {
 template <typename T>
 void CacheIRCompiler::emitValuePreBarrier(const T& addr) {
   if (callsMonoThunks()) {
-    ScratchRegisterScope scratch(masm);
-    masm.computeEffectiveAddress(addr, scratch);
-    callMonoThunk(MonoThunk::ValuePreBarrier, Register(scratch));
+    Label done;
+    masm.branchTestNeedsMarkingBarrier(Assembler::Zero, &done);
+    {
+      ScratchRegisterScope scratch(masm);
+      masm.computeEffectiveAddress(addr, scratch);
+      callMonoThunk(MonoThunk::ValuePreBarrier, Register(scratch));
+    }
+    masm.bind(&done);
     return;
   }
   EmitPreBarrier(masm, addr, MIRType::Value);
@@ -9451,53 +9466,15 @@ void CacheIRCompiler::emitValuePreBarrier(const T& addr) {
 template void CacheIRCompiler::emitValuePreBarrier(const Address& addr);
 template void CacheIRCompiler::emitValuePreBarrier(const BaseIndex& addr);
 
-void CacheIRCompiler::emitBranchIfObjectEmulatesUndefined(Register obj,
-                                                          Register scratch,
-                                                          Label* slowCheck,
-                                                          Label* label) {
-  if (!callsMonoThunks()) {
-    masm.branchIfObjectEmulatesUndefined(obj, scratch, slowCheck, label);
-    return;
-  }
-  Label done;
-  masm.loadRuntimeFuse(
-      RuntimeFuses::FuseIndex::HasSeenObjectEmulateUndefinedFuse, scratch);
-  masm.branchPtr(Assembler::Equal, scratch, ImmPtr(nullptr), &done);
-  callMonoThunk(MonoThunk::EmulatesUndefined, obj);
-  masm.pop(scratch);
-  masm.branchTest32(Assembler::NonZero, scratch, scratch, label);
-  masm.bind(&done);
-}
-
-void js::jit::EmitPostWriteBarrier(MacroAssembler& masm, JSRuntime* rt,
-                                   Register obj,
-                                   const TypedOrValueRegister& val,
-                                   Register index, Register scratch,
-                                   const LiveRegisterSet& save) {
-  Label skipBarrier;
-  if (val.hasValue()) {
-    masm.branchValueIsNurseryCell(Assembler::NotEqual, val.valueReg(), scratch,
-                                  &skipBarrier);
-  } else {
-    masm.branchPtrInNurseryChunk(Assembler::NotEqual, val.typedReg().gpr(),
-                                 scratch, &skipBarrier);
-  }
-  masm.branchPtrInNurseryChunk(Assembler::Equal, obj, scratch, &skipBarrier);
-
-  // Check one element cache to avoid VM call.
-  auto* lastCellAddr = rt->gc.addressOfLastBufferedWholeCell();
-  masm.branchPtr(Assembler::Equal, AbsoluteAddress(lastCellAddr), obj,
-                 &skipBarrier);
-
-  EmitPostWriteBarrierCall(masm, rt, obj, index, scratch, save);
-
-  masm.bind(&skipBarrier);
-}
-
 void js::jit::EmitPostWriteBarrierCall(MacroAssembler& masm, JSRuntime* rt,
                                        Register obj, Register index,
                                        Register scratch,
                                        const LiveRegisterSet& save) {
+  // Check one element cache to avoid VM call.
+  Label done;
+  auto* lastCellAddr = rt->gc.addressOfLastBufferedWholeCell();
+  masm.branchPtr(Assembler::Equal, AbsoluteAddress(lastCellAddr), obj, &done);
+
   // Call one of these, depending on index:
   //
   //   void PostWriteBarrier(JSRuntime* rt, JSObject* obj);
@@ -9517,6 +9494,8 @@ void js::jit::EmitPostWriteBarrierCall(MacroAssembler& masm, JSRuntime* rt,
     masm.callWithABI<Fn, PostWriteBarrier>();
   }
   masm.PopRegsInMask(save);
+
+  masm.bind(&done);
 }
 
 void CacheIRCompiler::emitPostBarrierShared(Register obj,
@@ -9536,25 +9515,26 @@ void CacheIRCompiler::emitPostBarrierShared(Register obj,
     return;
   }
 
-  if (callsMonoThunks()) {
-    if (maybeIndex == InvalidReg) {
-      if (reg.hasValue()) {
-        callMonoThunk(MonoThunk::ValuePostBarrier, obj, reg.valueReg());
-      } else {
-        callMonoThunk(MonoThunk::CellPostBarrier, obj, reg.typedReg().gpr());
-      }
-    } else if (reg.hasValue()) {
-      callMonoThunk(MonoThunk::ValueElementPostBarrier, obj, maybeIndex,
-                    reg.valueReg());
-    } else {
-      callMonoThunk(MonoThunk::CellElementPostBarrier, obj, maybeIndex,
-                    reg.typedReg().gpr());
-    }
-    return;
+  Label skipBarrier;
+  if (reg.hasValue()) {
+    masm.branchValueIsNurseryCell(Assembler::NotEqual, reg.valueReg(), scratch,
+                                  &skipBarrier);
+  } else {
+    masm.branchPtrInNurseryChunk(Assembler::NotEqual, reg.typedReg().gpr(),
+                                 scratch, &skipBarrier);
+  }
+  masm.branchPtrInNurseryChunk(Assembler::Equal, obj, scratch, &skipBarrier);
+
+  if (!callsMonoThunks()) {
+    EmitPostWriteBarrierCall(masm, cx_->runtime(), obj, maybeIndex, scratch,
+                             liveVolatileRegs());
+  } else if (maybeIndex == InvalidReg) {
+    callMonoThunk(MonoThunk::PostBarrier, obj);
+  } else {
+    callMonoThunk(MonoThunk::ElementPostBarrier, obj, maybeIndex);
   }
 
-  EmitPostWriteBarrier(masm, cx_->runtime(), obj, reg, maybeIndex, scratch,
-                       liveVolatileRegs());
+  masm.bind(&skipBarrier);
 }
 
 bool CacheIRCompiler::emitWrapResult() {

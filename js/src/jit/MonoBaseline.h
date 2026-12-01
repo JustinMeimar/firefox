@@ -127,22 +127,20 @@ enum class CacheKind : uint8_t;
 // use those registers or collect garbage. Locals and arguments are still
 // stored when they are set, so exits find them in the frame.
 
-// Thunks that inline stubs call for paths they rarely take, instead of
-// emitting those paths inline. A thunk preserves every register but the
-// assembler's scratch register, saving only those its path uses. It takes its
-// arguments on the stack, pushed in order, and pops them, except that a thunk
-// with a result leaves it in place of its first argument for the caller to
-// pop.
+// Thunks holding the cold parts of paths whose hot filters inline stubs keep
+// inline. A thunk preserves every register but the assembler's scratch
+// register. It takes its arguments on the stack, pushed in order, and pops
+// them, except that a thunk with a result leaves it in place of its first
+// argument for the caller to pop.
 enum class MonoThunk : uint8_t {
-  // Takes the address of a Value about to be overwritten.
+  // Takes the address of a Value about to be overwritten while marking.
   ValuePreBarrier,
-  // Take an object and a Value or cell stored into one of its slots.
-  ValuePostBarrier,
-  CellPostBarrier,
-  // Take an object, an index, and a Value or cell stored into that element.
-  ValueElementPostBarrier,
-  CellElementPostBarrier,
-  // Takes an object and gives whether it emulates undefined, as 0 or 1.
+  // Takes a tenured object a nursery cell was stored into a slot of.
+  PostBarrier,
+  // Takes a tenured object and the index of an element a nursery cell was
+  // stored into.
+  ElementPostBarrier,
+  // Takes a proxy and gives whether it emulates undefined, as 0 or 1.
   EmulatesUndefined,
   Count
 };

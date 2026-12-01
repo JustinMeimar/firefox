@@ -1231,25 +1231,8 @@ void JitRuntime::generateMonoThunks(JSContext* cx, MacroAssembler& masm) {
   for (MonoThunk thunk : mozilla::MakeEnumeratedRange(MonoThunk::Count)) {
     monoThunkOffsets_[thunk] = startTrampolineCode(masm);
 
-    uint32_t numArgs = 0;
-    bool hasResult = false;
-    switch (thunk) {
-      case MonoThunk::ValuePreBarrier:
-      case MonoThunk::EmulatesUndefined:
-        numArgs = 1;
-        hasResult = thunk == MonoThunk::EmulatesUndefined;
-        break;
-      case MonoThunk::ValuePostBarrier:
-      case MonoThunk::CellPostBarrier:
-        numArgs = 2;
-        break;
-      case MonoThunk::ValueElementPostBarrier:
-      case MonoThunk::CellElementPostBarrier:
-        numArgs = 3;
-        break;
-      case MonoThunk::Count:
-        MOZ_CRASH();
-    }
+    uint32_t numArgs = thunk == MonoThunk::ElementPostBarrier ? 2 : 1;
+    bool hasResult = thunk == MonoThunk::EmulatesUndefined;
 
     masm.setFramePushed(0);
     auto arg = [&](uint32_t i) {
@@ -1259,9 +1242,7 @@ void JitRuntime::generateMonoThunks(JSContext* cx, MacroAssembler& masm) {
 
     switch (thunk) {
       case MonoThunk::ValuePreBarrier: {
-        Label done, noBarrier;
-        masm.branchTestNeedsMarkingBarrierAnyZone(Assembler::Zero, &done,
-                                                  ScratchReg);
+        Label noBarrier;
         masm.Push(PreBarrierReg);
         masm.loadPtr(arg(0), PreBarrierReg);
         masm.branchTestGCThing(Assembler::NotEqual, Address(PreBarrierReg, 0),
@@ -1269,80 +1250,39 @@ void JitRuntime::generateMonoThunks(JSContext* cx, MacroAssembler& masm) {
         masm.call(&valuePreBarrier);
         masm.bind(&noBarrier);
         masm.Pop(PreBarrierReg);
-        masm.bind(&done);
         break;
       }
-      case MonoThunk::ValuePostBarrier:
-      case MonoThunk::CellPostBarrier:
-      case MonoThunk::ValueElementPostBarrier:
-      case MonoThunk::CellElementPostBarrier: {
-        bool value = thunk == MonoThunk::ValuePostBarrier ||
-                     thunk == MonoThunk::ValueElementPostBarrier;
+      case MonoThunk::PostBarrier:
+      case MonoThunk::ElementPostBarrier: {
         Register obj = rax;
-        Register temp = rcx;
+        Register index =
+            thunk == MonoThunk::ElementPostBarrier ? rdx : InvalidReg;
         masm.Push(obj);
-        masm.Push(temp);
-
-        Label skip;
-        if (value) {
-          masm.branchValueIsNurseryCell(Assembler::NotEqual, arg(numArgs - 1),
-                                        temp, &skip);
-        } else {
-          masm.loadPtr(arg(numArgs - 1), obj);
-          masm.branchPtrInNurseryChunk(Assembler::NotEqual, obj, temp, &skip);
-        }
         masm.loadPtr(arg(0), obj);
-        masm.branchPtrInNurseryChunk(Assembler::Equal, obj, temp, &skip);
-        masm.branchPtr(Assembler::Equal,
-                       AbsoluteAddress(
-                           cx->runtime()->gc.addressOfLastBufferedWholeCell()),
-                       obj, &skip);
-
-        Register index = numArgs == 3 ? rdx : InvalidReg;
         if (index != InvalidReg) {
           masm.Push(index);
           masm.loadPtr(arg(1), index);
         }
-        EmitPostWriteBarrierCall(masm, cx->runtime(), obj, index, temp,
+        EmitPostWriteBarrierCall(masm, cx->runtime(), obj, index, rcx,
                                  volatileRegs);
         if (index != InvalidReg) {
           masm.Pop(index);
         }
-
-        masm.bind(&skip);
-        masm.Pop(temp);
         masm.Pop(obj);
         break;
       }
       case MonoThunk::EmulatesUndefined: {
         Register obj = rax;
-        Register scratch = rcx;
-        masm.Push(obj);
-        masm.Push(scratch);
-        masm.loadPtr(arg(0), obj);
-        Label emulates, slowCheck, done;
-        masm.branchIfObjectEmulatesUndefined(obj, scratch, &slowCheck,
-                                             &emulates);
-        masm.storePtr(ImmWord(0), arg(0));
-        masm.jump(&done);
-
-        masm.bind(&emulates);
-        masm.storePtr(ImmWord(1), arg(0));
-        masm.jump(&done);
-
-        masm.bind(&slowCheck);
+        Register result = rcx;
         masm.PushRegsInMask(volatileRegs);
+        masm.loadPtr(arg(0), obj);
         using Fn = bool (*)(JSObject* obj);
-        masm.setupUnalignedABICall(scratch);
+        masm.setupUnalignedABICall(result);
         masm.passABIArg(obj);
         masm.callWithABI<Fn, js::EmulatesUndefined>();
-        masm.storeCallBoolResult(scratch);
-        masm.storePtr(scratch, arg(0));
+        masm.storeCallBoolResult(result);
+        masm.storePtr(result, arg(0));
         masm.PopRegsInMask(volatileRegs);
-
-        masm.bind(&done);
-        masm.Pop(scratch);
-        masm.Pop(obj);
         break;
       }
       case MonoThunk::Count:

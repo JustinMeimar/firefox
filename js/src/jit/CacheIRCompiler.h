@@ -913,7 +913,6 @@ class MOZ_RAII CacheIRCompiler {
   bool callsMonoThunks() const;
 
   void pushMonoThunkArg(Register reg) { masm.push(reg); }
-  void pushMonoThunkArg(ValueOperand val) { masm.pushValue(val); }
 
   template <typename... Args>
   void callMonoThunk(MonoThunk thunk, Args... args) {
@@ -925,10 +924,6 @@ class MOZ_RAII CacheIRCompiler {
 
   template <typename T>
   void emitValuePreBarrier(const T& addr);
-
-  // As the masm method, but stubs that call thunks don't branch to slowCheck.
-  void emitBranchIfObjectEmulatesUndefined(Register obj, Register scratch,
-                                           Label* slowCheck, Label* label);
 
   template <typename T>
   void emitPostBarrierSlot(Register obj, const T& val, Register scratch) {
@@ -1635,14 +1630,9 @@ class CacheIRStubInfo {
                                uint64_t oldBits, uint64_t newBits) const;
 };
 
-// Emits the post barrier of a store of val into a slot of obj, or into its
-// element at index unless index is InvalidReg, saving the registers in save
-// around the call.
-void EmitPostWriteBarrier(MacroAssembler& masm, JSRuntime* rt, Register obj,
-                          const TypedOrValueRegister& val, Register index,
-                          Register scratch, const LiveRegisterSet& save);
-
-// The call of the post-barrier above, made once its filters have passed.
+// Emits the cold part of the post barrier of a store of a nursery cell into a
+// slot of the tenured obj, or into its element at index unless index is
+// InvalidReg, saving the registers in save around the call.
 void EmitPostWriteBarrierCall(MacroAssembler& masm, JSRuntime* rt, Register obj,
                               Register index, Register scratch,
                               const LiveRegisterSet& save);
