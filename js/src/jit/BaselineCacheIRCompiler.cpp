@@ -16,6 +16,7 @@
 #include "jit/JitRuntime.h"
 #include "jit/JitZone.h"
 #include "jit/Linker.h"
+#include "jit/MonoBaseline.h"
 #include "jit/MonoStats.h"
 #include "jit/MoveEmitter.h"
 #include "jit/RegExpStubConstants.h"
@@ -327,12 +328,26 @@ bool BaselineCacheIRCompiler::compileInline(
   MOZ_ASSERT(inputTypes.size() <= source_.numInputOperands());
 
   allocator.setInlined();
+  for (Register reg : MonoSlotRegs()) {
+    if (MonoUnboxesValues()) {
+      allocator.makeFallbackReg(reg);
+    }
+  }
   for (size_t i = 0; i < inputTypes.size(); i++) {
     if (inputTypes[i] == JSVAL_TYPE_UNKNOWN) {
       continue;
     }
-    allocator.setInputKnownType(i, inputTypes[i]);
     OperandLocation loc = allocator.origInputLocation(i);
+    if (MonoInputUnboxed(i, inputTypes[i])) {
+      MOZ_ASSERT(loc.kind() == OperandLocation::ValueReg &&
+                 loc.valueReg() == (i == 0 ? R0 : R1));
+      Register reg = MonoUnboxedInputReg(i);
+      allocator.takeAvailableReg(reg);
+      allocator.addAvailableReg(loc.valueReg().valueReg());
+      allocator.initInputLocation(i, reg, inputTypes[i]);
+      continue;
+    }
+    allocator.setInputKnownType(i, inputTypes[i]);
     if (loc.kind() == OperandLocation::ValueReg) {
       masm.debugAssertValueType(loc.valueReg(), inputTypes[i]);
     }

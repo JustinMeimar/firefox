@@ -397,24 +397,74 @@ void js::jit::TraceMonoICs(JSTracer* trc, MonoIC* ics, size_t numICs) {
   }
 }
 
+bool js::jit::MonoUnboxesValues() {
+#ifdef JS_CODEGEN_X64
+  return JitOptions.baselineMonoUnboxed && JitOptions.baselineMonoExitTables;
+#else
+  return false;
+#endif
+}
+
+bool js::jit::MonoInputUnboxed(size_t input, JSValueType type) {
+  if (input >= 2 || !MonoUnboxesValues()) {
+    return false;
+  }
+  switch (type) {
+    case JSVAL_TYPE_INT32:
+    case JSVAL_TYPE_BOOLEAN:
+    case JSVAL_TYPE_OBJECT:
+    case JSVAL_TYPE_STRING:
+    case JSVAL_TYPE_SYMBOL:
+    case JSVAL_TYPE_BIGINT:
+      return true;
+    default:
+      return false;
+  }
+}
+
+Register js::jit::MonoUnboxedInputReg(size_t input) {
+#ifdef JS_CODEGEN_X64
+  static constexpr Register regs[] = {rax, rdx};
+  MOZ_ASSERT(input < std::size(regs));
+  return regs[input];
+#else
+  MOZ_CRASH("Monomorphic code keeps no unboxed values");
+#endif
+}
+
+mozilla::Span<const Register> js::jit::MonoSlotRegs() {
+#ifdef JS_CODEGEN_X64
+  static constexpr Register regs[] = {r12, r13, r14, r15};
+  return mozilla::Span(regs);
+#else
+  return {};
+#endif
+}
+
 bool js::jit::EmitInlinedMonoStub(JSContext* cx, MacroAssembler& masm,
                                   TempAllocator& alloc, ICCacheIRStub* stub,
                                   mozilla::Span<const JSValueType> inputTypes,
                                   InlinedInputVector& origInputs,
-                                  InlinedFailureVector& failures) {
+                                  InlinedFailureVector& failures,
+                                  bool* clobbersSlotRegs) {
   const CacheIRStubInfo* info = stub->stubInfo();
   BaselineCacheIRCompiler compiler(
       cx, alloc, CacheIRSource(info, stub->stubDataStart()), 0, &masm);
-  return compiler.init(info->kind()) &&
-         compiler.compileInline(inputTypes, origInputs, failures);
+  if (!compiler.init(info->kind()) ||
+      !compiler.compileInline(inputTypes, origInputs, failures)) {
+    return false;
+  }
+  *clobbersSlotRegs = compiler.clobbersMonoSlotRegs();
+  return true;
 }
 
 bool js::jit::EmitInlinedMonoStubWithExitTable(
     JSContext* cx, MacroAssembler& masm, TempAllocator& alloc, JS::Zone* zone,
     ICCacheIRStub* stub, const MonoStubTemplate* templ,
     mozilla::Span<const JSValueType> inputTypes, CompactBufferWriter& states,
-    MonoExitJumpVector& jumps) {
+    MonoExitJumpVector& jumps, bool* clobbersSlotRegs) {
   if (templ) {
+    *clobbersSlotRegs = templ->clobbersSlotRegs();
     return templ->instantiate(masm, zone, stub->stubDataStart(), states, jumps);
   }
 
@@ -422,7 +472,7 @@ bool js::jit::EmitInlinedMonoStubWithExitTable(
   InlinedInputVector origInputs;
   InlinedFailureVector failures;
   return EmitInlinedMonoStub(cx, masm, alloc, stub, inputTypes, origInputs,
-                             failures) &&
+                             failures, clobbersSlotRegs) &&
          MonoExitTableWriter::encodeStates(masm, origInputs, failures, states,
                                            jumps);
 }

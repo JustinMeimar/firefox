@@ -13173,6 +13173,10 @@ bool InitOptionParser(OptionParser& op) {
       !op.addBoolOption('\0', "no-baseline-mono-exit-tables",
                         "Give the inline stubs of monomorphic Baseline code "
                         "exits of their own instead of an exit table") ||
+      !op.addBoolOption('\0', "baseline-mono-unboxed",
+                        "Keep values of known type unboxed in registers "
+                        "across the inline stubs of monomorphic Baseline "
+                        "code") ||
       !op.addIntOption('\0', "baseline-mono-max-script-length", "LENGTH",
                        "Leave scripts with more bytecode than LENGTH out of "
                        "monomorphic Baseline compilation (default: no limit)",
@@ -14427,6 +14431,9 @@ bool SetContextJITOptions(JSContext* cx, const OptionParser& op) {
   }
   if (op.getBoolOption("no-baseline-mono-exit-tables")) {
     jit::JitOptions.baselineMonoExitTables = false;
+  }
+  if (op.getBoolOption("baseline-mono-unboxed")) {
+    jit::JitOptions.baselineMonoUnboxed = true;
   }
   int32_t monoMaxScriptLength =
       op.getIntOption("baseline-mono-max-script-length");

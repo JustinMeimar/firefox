@@ -353,6 +353,11 @@ class MOZ_RAII CacheRegisterAllocator {
   // then restored when returning from the stub.
   AllocatableGeneralRegisterSet availableRegsAfterSpill_;
 
+  // Registers that are available once all others are in use, and whether any
+  // of them was used.
+  AllocatableGeneralRegisterSet fallbackRegs_;
+  bool usedFallbackRegs_ = false;
+
   // Registers we took from availableRegsAfterSpill_ and spilled to the stack.
   SpilledRegisterVector spilledRegs_;
 
@@ -416,6 +421,13 @@ class MOZ_RAII CacheRegisterAllocator {
     availableRegs_ = available;
   }
   void initAvailableRegsAfterSpill();
+  void takeAvailableReg(Register reg) { availableRegs_.takeUnchecked(reg); }
+  void makeFallbackReg(Register reg) {
+    availableRegs_.takeUnchecked(reg);
+    fallbackRegs_.addUnchecked(reg);
+  }
+  bool usedFallbackRegs() const { return usedFallbackRegs_; }
+  void addAvailableReg(Register reg) { availableRegs_.addUnchecked(reg); }
 
   void fixupAliasedInputs(MacroAssembler& masm);
 

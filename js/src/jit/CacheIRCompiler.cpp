@@ -492,6 +492,11 @@ Register CacheRegisterAllocator::allocateRegister(MacroAssembler& masm) {
     freeDeadOperandLocations(masm);
   }
 
+  if (availableRegs_.empty() && !fallbackRegs_.empty()) {
+    availableRegs_.add(fallbackRegs_.takeAny());
+    usedFallbackRegs_ = true;
+  }
+
   if (availableRegs_.empty()) {
     // Still no registers available, try to spill unused operands to
     // the stack.
@@ -551,6 +556,13 @@ void CacheRegisterAllocator::allocateFixedRegister(MacroAssembler& masm,
 
   if (availableRegs_.has(reg)) {
     availableRegs_.take(reg);
+    currentOpRegs_.add(reg);
+    return;
+  }
+
+  if (fallbackRegs_.has(reg)) {
+    fallbackRegs_.take(reg);
+    usedFallbackRegs_ = true;
     currentOpRegs_.add(reg);
     return;
   }

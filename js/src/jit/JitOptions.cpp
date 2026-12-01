@@ -198,6 +198,11 @@ DefaultJitOptions::DefaultJitOptions() {
   // MonoBaseline.h.
   SET_DEFAULT(baselineMonoExitTables, true);
 
+  // Whether inline stubs of monomorphic Baseline code with an exit table take
+  // the inputs of known type in registers unboxed, and the code keeps the
+  // unboxed values of locals, arguments and |this| in registers within blocks.
+  SET_DEFAULT(baselineMonoUnboxed, false);
+
   // Whether scripts with more bytecode than baselineMonoMaxScriptLength are
   // left out of monomorphic Baseline compilation.
   SET_DEFAULT(baselineMonoCapScriptLength, false);

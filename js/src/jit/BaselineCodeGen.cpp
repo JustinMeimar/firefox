@@ -1027,6 +1027,23 @@ void BaselineCompilerHandler::createAllocSites() {
 }
 
 template <>
+void BaselineCompilerCodeGen::reboxUnboxedInputs() {
+  for (size_t i = 0; i < 2; i++) {
+    JSValueType type = frame.unboxedInput(i);
+    if (type != JSVAL_TYPE_UNKNOWN) {
+      masm.tagValue(type, MonoUnboxedInputReg(i), i == 0 ? R0 : R1);
+    }
+  }
+  frame.clearUnboxedInputs();
+  frame.forgetUnboxedSlots();
+}
+
+template <>
+void BaselineInterpreterCodeGen::reboxUnboxedInputs() {
+  MOZ_CRASH("Unexpected mono IC in the Baseline Interpreter");
+}
+
+template <>
 bool BaselineCompilerCodeGen::emitMonoIC(uint32_t entryIndex,
                                          MonoStatsIC& stats, bool* emitted) {
   *emitted = false;
@@ -1115,24 +1132,37 @@ bool BaselineCompilerCodeGen::emitMonoIC(uint32_t entryIndex,
           }
         }
       }
+      for (size_t i = 0; i < numStackInputs; i++) {
+        if (MonoInputUnboxed(i, inputTypes[i]) &&
+            frame.unboxedInput(i) == JSVAL_TYPE_UNKNOWN) {
+          masm.unboxNonDouble(i == 0 ? R0 : R1, MonoUnboxedInputReg(i),
+                              inputTypes[i]);
+        }
+      }
       uint32_t stubOffset = masm.nopPatchableToCall().offset();
+      bool clobbersSlotRegs = false;
       if (handler.monoExitTable()) {
         if (!EmitInlinedMonoStubWithExitTable(
                 handler.monoCx(), masm, handler.alloc(),
                 handler.script()->zoneFromAnyThread(), ic.stub, templ,
                 stackInputTypes, handler.monoExitStates(),
-                handler.monoExitJumps())) {
+                handler.monoExitJumps(), &clobbersSlotRegs)) {
           return false;
         }
       } else if (!EmitInlinedMonoStub(handler.monoCx(), masm, handler.alloc(),
                                       ic.stub, stackInputTypes,
                                       handler.monoExitInputs(),
-                                      handler.monoExitFailures())) {
+                                      handler.monoExitFailures(),
+                                      &clobbersSlotRegs)) {
         return false;
+      }
+      if (clobbersSlotRegs) {
+        frame.forgetUnboxedSlots();
       }
       if (!handler.addMonoExit(stubOffset, pcOffset, *operands, frame)) {
         return false;
       }
+      frame.clearUnboxedInputs();
       recordKnownTypes();
       stats.disposition = MonoICDisposition::Inline;
       *emitted = true;
@@ -1145,6 +1175,7 @@ bool BaselineCompilerCodeGen::emitMonoIC(uint32_t entryIndex,
   }
 
   // Copies exit with every stack value stored.
+  reboxUnboxedInputs();
   frame.setDeferSync(false);
   frame.syncStack(0);
   if (!ic.stub) {
@@ -1242,6 +1273,7 @@ bool BaselineCompilerCodeGen::emitNextIC() {
     if (emitted) {
       return recordStats();
     }
+    reboxUnboxedInputs();
     frame.syncStack(0);
   }
 
@@ -4977,6 +5009,7 @@ bool BaselineCompilerCodeGen::emit_SetLocal() {
   uint32_t local = GET_LOCALNO(handler.pc());
   frame.storeLocalType(local);
   frame.storeStackValue(-1, frame.addressOfLocal(local), R0);
+  frame.forgetUnboxedSlot(StackValue::LocalSlot, local);
   return true;
 }
 
@@ -5006,6 +5039,7 @@ bool BaselineCompilerCodeGen::emitFormalArgAccess(JSOp op) {
       frame.syncStack(1);
       frame.storeArgType(arg);
       frame.storeStackValue(-1, frame.addressOfArg(arg), R0);
+      frame.forgetUnboxedSlot(StackValue::ArgSlot, arg);
     }
 
     return true;
@@ -7622,6 +7656,42 @@ static bool MonoCanDeferSync(JSOp op) {
   }
 }
 
+// Whether the code of the op leaves the registers holding unboxed locals,
+// arguments and |this| alone and can't collect garbage, if its IC is inline.
+static bool MonoKeepsUnboxedSlots(JSOp op, JSScript* script) {
+  switch (op) {
+    case JSOp::GetLocal:
+    case JSOp::SetLocal:
+    case JSOp::GetFrameArg:
+    case JSOp::Pop:
+    case JSOp::PopN:
+    case JSOp::Dup:
+    case JSOp::Dup2:
+    case JSOp::Swap:
+    case JSOp::Nop:
+    case JSOp::Undefined:
+    case JSOp::Null:
+    case JSOp::True:
+    case JSOp::False:
+    case JSOp::Zero:
+    case JSOp::One:
+    case JSOp::Int8:
+    case JSOp::Uint16:
+    case JSOp::Uint24:
+    case JSOp::Int32:
+    case JSOp::Double:
+    case JSOp::String:
+      return true;
+    case JSOp::GetArg:
+    case JSOp::SetArg:
+      return !script->argsObjAliasesFormals();
+    case JSOp::FunctionThis:
+      return script->strict();
+    default:
+      return MonoCanDeferSync(op);
+  }
+}
+
 // Whether the IC of the op is emitted inline with its operands in registers,
 // so that the values below them need not be stored first.
 bool BaselineCompiler::monoInlinesIC(JSOp op) {
@@ -7833,7 +7903,15 @@ bool BaselineCompiler::emitBody() {
     }
 
     if (handler.isMono()) {
-      frame.setDeferSync(monoInlinesIC(op));
+      bool inlinesIC = monoInlinesIC(op);
+      frame.setDeferSync(inlinesIC);
+      // Not leaves out its IC for a boolean.
+      bool callsIC = op != JSOp::Not ||
+                     !frame.stackValueHasKnownType(-1, JSVAL_TYPE_BOOLEAN);
+      frame.setUnboxInputs(inlinesIC && callsIC && MonoUnboxesValues());
+      if (info->jumpTarget || !MonoKeepsUnboxedSlots(op, script)) {
+        frame.forgetUnboxedSlots();
+      }
     }
 
 #define EMIT_OP(OP, ...)                                \
@@ -7851,6 +7929,9 @@ bool BaselineCompiler::emitBody() {
 #undef EMIT_OP
 
     frame.setDeferSync(false);
+    MOZ_ASSERT(frame.unboxedInput(0) == JSVAL_TYPE_UNKNOWN &&
+               frame.unboxedInput(1) == JSVAL_TYPE_UNKNOWN);
+    frame.clearUnboxedInputs();
 
     BytecodeLocation loc(script, handler.pc());
     fallsThrough = loc.fallsThrough();

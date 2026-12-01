@@ -221,6 +221,9 @@ class BaselineCodeGen {
   [[nodiscard]] bool emitNextIC();
   [[nodiscard]] bool emitMonoIC(uint32_t entryIndex, MonoStatsIC& stats,
                                 bool* emitted);
+  // Boxes the inputs of the IC that were taken off the stack unboxed, before
+  // calling it, and forgets the unboxed values the call may clobber.
+  void reboxUnboxedInputs();
   [[nodiscard]] bool emitInterruptCheck();
   [[nodiscard]] bool emitWarmUpCounterIncrement();
 

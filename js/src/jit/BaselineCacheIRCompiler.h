@@ -192,6 +192,10 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   // and its inputs known to have the given types, if any. Appends the
   // original input locations and the failure paths, which are left unbound
   // for emitting out of line.
+  // Whether the inline code uses the registers in which monomorphic code keeps
+  // unboxed values, for lack of others.
+  bool clobbersMonoSlotRegs() const { return allocator.usedFallbackRegs(); }
+
   [[nodiscard]] bool compileInline(mozilla::Span<const JSValueType> inputTypes,
                                    InlinedInputVector& origInputs,
                                    InlinedFailureVector& failures);

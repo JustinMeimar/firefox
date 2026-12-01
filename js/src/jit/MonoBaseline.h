@@ -119,6 +119,13 @@ enum class CacheKind : uint8_t;
 //     call  trampoline             ; the input in R0
 //   state1:
 //     call  trampoline             ; the input in R0, unboxed as an object
+//
+// With baselineMonoUnboxed, inline stubs take their first two inputs unboxed
+// in registers of their own if their types are known, and the code keeps the
+// unboxed values of locals, arguments and |this| it gave stubs in registers
+// that inline stubs leave alone, until the end of the block or an op that may
+// use those registers or collect garbage. Locals and arguments are still
+// stored when they are set, so exits find them in the frame.
 
 // Where the operands an op took off the stack before its IC are when its stub
 // fails.
@@ -143,6 +150,20 @@ mozilla::Maybe<MonoOperands> MonoOperandsFor(CacheKind kind, uint32_t popped);
 
 // The most inputs a stub takes from the stack.
 static constexpr size_t MonoMaxStackInputs = 3;
+
+// Whether inline stubs take inputs of known type unboxed, and monomorphic code
+// keeps the unboxed values of locals, arguments and |this| in registers.
+bool MonoUnboxesValues();
+
+// Whether an inline stub takes the input, which it would take boxed in R0 if
+// it is the first and in R1 if it is the second, unboxed in the register
+// MonoUnboxedInputReg gives.
+bool MonoInputUnboxed(size_t input, JSValueType type);
+Register MonoUnboxedInputReg(size_t input);
+
+// The registers monomorphic code keeps unboxed values of locals, arguments and
+// |this| in, which inline stubs leave alone.
+mozilla::Span<const Register> MonoSlotRegs();
 
 // The type through which the edges of copied stubs are traced.
 class MonoStubCopy;
@@ -321,11 +342,13 @@ MonoNoInline WhyNotInlineMonoStub(const MonoIC& ic, CacheOp* op);
 
 // Emits the stub inline, with its inputs known to have the given types, if
 // any, appending its original input locations and its failure paths for
-// emitting out of line. Returns false on OOM.
+// emitting out of line, and sets *clobbersSlotRegs to whether it uses the
+// registers MonoSlotRegs gives. Returns false on OOM.
 [[nodiscard]] bool EmitInlinedMonoStub(
     JSContext* cx, MacroAssembler& masm, TempAllocator& alloc,
     ICCacheIRStub* stub, mozilla::Span<const JSValueType> inputTypes,
-    InlinedInputVector& origInputs, InlinedFailureVector& failures);
+    InlinedInputVector& origInputs, InlinedFailureVector& failures,
+    bool* clobbersSlotRegs);
 
 // Emits the stub inline for code with an exit table, copied from the template
 // if one is given, else compiled, appending its encoded exit states and its
@@ -334,7 +357,7 @@ MonoNoInline WhyNotInlineMonoStub(const MonoIC& ic, CacheOp* op);
     JSContext* cx, MacroAssembler& masm, TempAllocator& alloc, JS::Zone* zone,
     ICCacheIRStub* stub, const MonoStubTemplate* templ,
     mozilla::Span<const JSValueType> inputTypes, CompactBufferWriter& states,
-    MonoExitJumpVector& jumps);
+    MonoExitJumpVector& jumps, bool* clobbersSlotRegs);
 
 // The known types of the stubs of the info, computed once.
 const CacheIRKnownTypes& MonoStubKnownTypes(const CacheIRStubInfo* info);

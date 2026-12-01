@@ -8,6 +8,7 @@
 #include "mozilla/Attributes.h"
 #include "mozilla/Maybe.h"
 
+#include <iterator>
 #include <new>
 
 #include "jit/BaselineFrame.h"
@@ -249,6 +250,29 @@ class CompilerFrameInfo : public FrameInfo {
   MergeStateMap mergeStates_;
   TempAllocator* alloc_ = nullptr;
 
+  // A local, argument or |this| whose unboxed value monomorphic code keeps in
+  // a register until the end of the block or something that may clobber it.
+  // Its stored value stays up to date, so it is only forgotten.
+  struct UnboxedSlot {
+    // LocalSlot, ArgSlot or ThisSlot, or Stack if the register holds none.
+    StackValue::Kind kind;
+    uint32_t slot;
+    JSValueType type;
+  };
+  static constexpr size_t MaxUnboxedSlots = 4;
+  UnboxedSlot unboxedSlots_[MaxUnboxedSlots];
+  uint32_t nextUnboxedSlot_ = 0;
+
+  // Whether popping the operands of the current op into registers for its IC
+  // unboxes those its inline stub takes unboxed, and the types of the inputs
+  // it unboxed, by input, unknown for those it left boxed.
+  bool unboxInputs_ = false;
+  JSValueType unboxedInputs_[2];
+
+  void loadValue(const StackValue& val, ValueOperand dest);
+  void loadUnboxed(const StackValue& val, Register dest, JSValueType type);
+  void popUnboxedInputs(uint32_t uses);
+
   bool tracksSlotTypes() const { return slotTypes_.length() > 0; }
   JSValueType& localType(uint32_t local) { return slotTypes_[local]; }
   JSValueType& argType(uint32_t arg) { return slotTypes_[nlocals() + arg]; }
@@ -256,7 +280,10 @@ class CompilerFrameInfo : public FrameInfo {
 
  public:
   CompilerFrameInfo(JSScript* script, MacroAssembler& masm)
-      : FrameInfo(masm), script(script), spIndex(0) {}
+      : FrameInfo(masm), script(script), spIndex(0) {
+    forgetUnboxedSlots();
+    clearUnboxedInputs();
+  }
   [[nodiscard]] bool init(TempAllocator& alloc);
 
   size_t nlocals() const { return script->nfixed(); }
@@ -421,6 +448,21 @@ class CompilerFrameInfo : public FrameInfo {
   uint32_t numUnsyncedSlots();
 
   void setDeferSync(bool defer) { deferSync_ = defer; }
+
+  void setUnboxInputs(bool unbox) { unboxInputs_ = unbox; }
+  JSValueType unboxedInput(size_t input) const {
+    MOZ_ASSERT(input < std::size(unboxedInputs_));
+    return unboxedInputs_[input];
+  }
+  void clearUnboxedInputs() {
+    unboxInputs_ = false;
+    for (JSValueType& type : unboxedInputs_) {
+      type = JSVAL_TYPE_UNKNOWN;
+    }
+  }
+
+  void forgetUnboxedSlots();
+  void forgetUnboxedSlot(StackValue::Kind kind, uint32_t slot);
 
   // Appends the values not stored on the stack, from the bottom.
   template <typename Vec>

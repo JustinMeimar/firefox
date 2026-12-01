@@ -113,6 +113,9 @@ class alignas(uintptr_t) MonoStubTemplate final
     // Set when no template can be built for the key, which leaves the rest
     // empty.
     bool rejected;
+    // Whether the code uses the registers in which monomorphic code keeps
+    // unboxed values.
+    bool clobbersSlotRegs;
     mozilla::Span<const PendingJump> jumps;
     mozilla::Span<const Hole> holes;
     mozilla::Span<const MonoExitJump> exitJumps;
@@ -124,6 +127,7 @@ class alignas(uintptr_t) MonoStubTemplate final
   HashNumber hash_;
   uint32_t keySuffixLength_;
   bool rejected_;
+  bool clobbersSlotRegs_;
 
   Offset holesOffset_ = 0;
   Offset exitJumpsOffset_ = 0;
@@ -132,8 +136,12 @@ class alignas(uintptr_t) MonoStubTemplate final
   Offset exitStatesOffset_ = 0;
   Offset endOffset_ = 0;
 
-  MonoStubTemplate(HashNumber hash, uint32_t keySuffixLength, bool rejected)
-      : hash_(hash), keySuffixLength_(keySuffixLength), rejected_(rejected) {}
+  MonoStubTemplate(HashNumber hash, uint32_t keySuffixLength, bool rejected,
+                   bool clobbersSlotRegs)
+      : hash_(hash),
+        keySuffixLength_(keySuffixLength),
+        rejected_(rejected),
+        clobbersSlotRegs_(clobbersSlotRegs) {}
 
   static constexpr Offset jumpsOffset() { return sizeof(MonoStubTemplate); }
 
@@ -178,6 +186,7 @@ class alignas(uintptr_t) MonoStubTemplate final
   }
   HashNumber hash() const { return hash_; }
   bool rejected() const { return rejected_; }
+  bool clobbersSlotRegs() const { return clobbersSlotRegs_; }
 
   // Appends the code for the stub with the given stub data, its encoded exit
   // states and its jumps to them. Returns false on OOM.

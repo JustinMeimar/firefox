@@ -290,7 +290,8 @@ MonoStubTemplate* MonoStubTemplate::New(const Parts& parts) {
     return nullptr;
   }
   auto* templ = new (raw)
-      MonoStubTemplate(parts.hash, parts.keySuffixLength, parts.rejected);
+      MonoStubTemplate(parts.hash, parts.keySuffixLength, parts.rejected,
+                       parts.clobbersSlotRegs);
 
   Offset cursor = templ->initElements(jumpsOffset(), parts.jumps);
   templ->holesOffset_ = cursor;
@@ -429,6 +430,7 @@ class MOZ_RAII js::jit::MonoStubTemplateBuilder {
     Vector<MonoStubTemplate::PendingJump, 4, SystemAllocPolicy> jumps;
     CompactBufferWriter exitStates;
     MonoExitJumpVector exitJumps;
+    bool clobbersSlotRegs = false;
   };
   Compile compiles_[NumTemplateCompiles];
 
@@ -494,6 +496,7 @@ bool MonoStubTemplateBuilder::compile(size_t index, TempAllocator& alloc,
   if (masm.oom()) {
     return false;
   }
+  compile.clobbersSlotRegs = compiler.clobbersMonoSlotRegs();
   if (compiler.templateRejected() || masm.hasConstantPoolEntries() ||
       masm.numCodeLabels() != 0 || masm.embedsNurseryPointers()) {
     *rejected = true;
@@ -695,6 +698,7 @@ bool MonoStubTemplateBuilder::buildParts(TempAllocator& alloc,
   }
 
   const Compile& first = compiles_[0];
+  parts->clobbersSlotRegs = first.clobbersSlotRegs;
   size_t length = first.masm->size();
   for (size_t i = 1; i < NumTemplateCompiles; i++) {
     const Compile& other = compiles_[i];
