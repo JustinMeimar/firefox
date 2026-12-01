@@ -235,10 +235,11 @@ bool BaselineCompileTask::OffThreadBaselineCompilationAvailable(
 }
 
 static bool DispatchOffThreadBaselineCompile(JSContext* cx,
-                                             BaselineSnapshot& snapshot) {
+                                             BaselineSnapshot& snapshot,
+                                             bool isEager) {
   JSScript* script = snapshot.script();
   MOZ_ASSERT(BaselineCompileTask::OffThreadBaselineCompilationAvailable(
-      cx, script, script->jitScript()->eagerBaselineDeferred()));
+      cx, script, isEager));
 
   auto alloc = cx->make_unique<LifoAlloc>(TempAllocator::PreferredLifoChunkSize,
                                           js::BackgroundMallocArena);
@@ -446,7 +447,7 @@ MethodStatus jit::BaselineCompile(JSContext* cx, JSScript* script,
   if (BaselineCompileTask::OffThreadBaselineCompilationAvailable(cx, script,
                                                                  isEager) &&
       !forceMainThread) {
-    if (!DispatchOffThreadBaselineCompile(cx, snapshot)) {
+    if (!DispatchOffThreadBaselineCompile(cx, snapshot, isEager)) {
       ReportOutOfMemory(cx);
       return Method_Error;
     }
