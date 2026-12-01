@@ -207,6 +207,10 @@ DefaultJitOptions::DefaultJitOptions() {
   // Ion threshold is at least this. By default it never does.
   SET_DEFAULT(baselineMonoMinIonThreshold, UINT32_MAX);
 
+  // Monomorphic hints are only recorded for scripts whose warm-up threshold
+  // is at most this.
+  SET_DEFAULT(baselineMonoMaxHintThreshold, UINT32_MAX);
+
   // Whether Warp should use ICs instead of transpiling Baseline CacheIR.
   SET_DEFAULT(forceInlineCaches, false);
 

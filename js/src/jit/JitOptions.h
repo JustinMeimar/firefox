@@ -85,6 +85,7 @@ struct DefaultJitOptions {
   bool baselineMonoCapScriptLength;
   uint32_t baselineMonoMaxScriptLength;
   uint32_t baselineMonoMinIonThreshold;
+  uint32_t baselineMonoMaxHintThreshold;
   bool ion;
   bool jitForTrustedPrincipals;
   bool nativeRegExp;

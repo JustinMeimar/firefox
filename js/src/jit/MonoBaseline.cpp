@@ -546,7 +546,8 @@ void js::jit::MaybeRecordMonoHint(JSContext* cx, JSScript* script) {
     hint.threshold =
         std::max(hint.threshold, count < UINT8_MAX ? count : UINT32_MAX);
   }
-  if (!hasMonoIC || (!allMono && !JitOptions.baselineMonoMixedHinted)) {
+  if (!hasMonoIC || (!allMono && !JitOptions.baselineMonoMixedHinted) ||
+      hint.threshold > JitOptions.baselineMonoMaxHintThreshold) {
     return;
   }
   for (size_t i = 0; i < numICs; i++) {
