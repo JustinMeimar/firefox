@@ -19,6 +19,7 @@
 #include "jit/JitRuntime.h"
 #include "jit/JitSpewer.h"
 #include "jit/Linker.h"
+#include "jit/MonoBaseline.h"
 #include "jit/PerfSpewer.h"
 #include "jit/SharedICHelpers.h"
 #include "jit/SharedICRegisters.h"
@@ -453,6 +454,9 @@ void ICFallbackStub::trackNotAttached() { state().trackNotAttached(); }
 // by LICM would have been executed anyway.
 static void MaybeNotifyWarp(BaselineFrame* frame, ICFallbackStub* stub) {
   ICTraceFallback(frame, stub);
+  if (stub->state().monoHinted() && stub->numOptimizedStubs() != 0) {
+    RecordMonoICMiss(frame, stub);
+  }
   JSScript* script = frame->outerScript();
   if (stub->state().usedByTranspiler() && script->hasIonScript()) {
     script->ionScript()->noteBaselineFallback();

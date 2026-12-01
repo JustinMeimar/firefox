@@ -1032,8 +1032,9 @@ bool BaselineCompilerCodeGen::emitMonoIC(uint32_t entryIndex,
   *emitted = false;
   const MonoIC& ic = handler.monoIC(entryIndex);
   if (!ic.info) {
-    stats.disposition =
-        ic.empty ? MonoICDisposition::Empty : MonoICDisposition::Polymorphic;
+    stats.disposition = ic.empty      ? MonoICDisposition::Empty
+                        : ic.unhinted ? MonoICDisposition::Unhinted
+                                      : MonoICDisposition::Polymorphic;
     return true;
   }
 

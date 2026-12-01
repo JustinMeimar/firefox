@@ -156,39 +156,53 @@ void JitHintsMap::recordInvalidation(JSScript* script) {
   }
 }
 
-void JitHintsMap::recordMonoWarmUp(JSScript* script) {
+void JitHintsMap::recordMonoHint(ScriptKey key, MonoHint&& hint) {
+  if (monoHintMap_.count() >= MonoHintMaxEntries) {
+    monoHintMap_.clear();
+  }
+  hint.threshold =
+      std::min(hint.threshold, JitOptions.baselineJitWarmUpThreshold);
+  (void)monoHintMap_.put(key, std::move(hint));
+}
+
+void JitHintsMap::removeMonoHint(ScriptKey key) { monoHintMap_.remove(key); }
+
+const JitHintsMap::MonoHint* JitHintsMap::getMonoHint(JSScript* script) const {
+  ScriptKey key = getScriptKey(script);
+  if (!key) {
+    return nullptr;
+  }
+
+  auto p = monoHintMap_.lookup(key);
+  if (!p || p->value().numICs != script->numICEntries()) {
+    return nullptr;
+  }
+  return &p->value();
+}
+
+void JitHintsMap::recordMonoICMiss(JSScript* script, size_t icIndex) {
   ScriptKey key = getScriptKey(script);
   if (!key) {
     return;
   }
-
-  if (monoHintMap_.count() >= MonoHintMaxEntries) {
-    monoHintMap_.clear();
-  }
-
-  uint32_t threshold = std::min(script->warmUpCountAtLastICStub(),
-                                JitOptions.baselineJitWarmUpThreshold);
-  (void)monoHintMap_.put(key, threshold);
-}
-
-bool JitHintsMap::getMonoThresholdHint(JSScript* script,
-                                       uint32_t& thresholdOut) const {
-  ScriptKey key = getScriptKey(script);
-  if (!key) {
-    return false;
-  }
-
   auto p = monoHintMap_.lookup(key);
-  if (!p) {
-    return false;
+  if (!p || p->value().numICs != script->numICEntries()) {
+    return;
   }
-  thresholdOut = p->value();
-  return true;
+  MonoHint& hint = p->value();
+  hint.monoICs[icIndex / 32] &= ~(uint32_t(1) << (icIndex % 32));
+  bool hasMonoIC = false;
+  for (uint32_t word : hint.monoICs) {
+    hasMonoIC |= word != 0;
+  }
+  if (!hasMonoIC || !JitOptions.baselineMonoMixedHinted) {
+    monoHintMap_.remove(p);
+  }
 }
 
 void JitHintsMap::recordMonoFailure(JSScript* script) {
   if (ScriptKey key = getScriptKey(script)) {
-    monoHintMap_.remove(key);
+    removeMonoHint(key);
   }
 }
 

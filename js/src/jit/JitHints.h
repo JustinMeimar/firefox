@@ -34,10 +34,22 @@ class ICScript;
  */
 
 class JitHintsMap {
+ public:
   // ScriptKey is a hash on the filename+sourceStart.
   using ScriptKey = HashNumber;
   ScriptKey getScriptKey(JSScript* script) const;
 
+  struct MonoHint {
+    // Warmup count at which the script compiles.
+    uint32_t threshold = 0;
+    uint32_t numICs = 0;
+    // Bit i is set if IC i stayed monomorphic.
+    Vector<uint32_t, 1, SystemAllocPolicy> monoICs;
+
+    bool isMonoIC(size_t i) const { return (monoICs[i / 32] >> (i % 32)) & 1; }
+  };
+
+ private:
   static constexpr uint32_t ICModeHintMaxEntries = 128;
 
   /* Ion Hints
@@ -188,20 +200,24 @@ class JitHintsMap {
 
   /* Mono Hints
    * --------------------------------------------------------------------------
-   * Scripts that Baseline would compile monomorphic when they reach the
-   * trial inlining warmup threshold map to the warmup count at which they
-   * compile again: the count when their last IC stub was attached. Their
-   * wait in the interpreter pays off only if they run long in Baseline, so
-   * a script loses its hint when Ion compiles it or when its monomorphic
-   * code fails, and the map is cleared when it grows too large.
+   * Scripts that Baseline would compile monomorphic, with a hint, when they
+   * reach the trial inlining warmup threshold are given one. The hint is the
+   * set of ICs that are monomorphic then, which monomorphic code inlines, and
+   * the warmup count at which the script compiles again: the count when the
+   * last stub of those ICs was attached. An IC leaves the set when its
+   * fallback is entered although it has a stub, in any instance of the
+   * script, as monomorphic code would have failed there. Their wait in the
+   * interpreter pays off only if they run long in Baseline, so a script loses
+   * its hint when Ion compiles it, when its monomorphic code fails, or when
+   * its set is empty, and the map is cleared when it grows too large.
    */
-  using ScriptToMonoThresholdMap =
-      HashMap<ScriptKey, uint32_t, js::DefaultHasher<ScriptKey>,
+  using ScriptToMonoHintMap =
+      HashMap<ScriptKey, MonoHint, js::DefaultHasher<ScriptKey>,
               js::SystemAllocPolicy>;
 
   static constexpr uint32_t MonoHintMaxEntries = 5000;
 
-  ScriptToMonoThresholdMap monoHintMap_;
+  ScriptToMonoHintMap monoHintMap_;
 
   void updateAsRecentlyUsed(IonHint* hint);
   IonHint* addIonHint(ScriptKey key, ScriptToHintMap::AddPtr& p);
@@ -212,8 +228,10 @@ class JitHintsMap {
   void setEagerBaselineHint(JSScript* script);
   bool mightHaveEagerBaselineHint(JSScript* script) const;
 
-  void recordMonoWarmUp(JSScript* script);
-  bool getMonoThresholdHint(JSScript* script, uint32_t& thresholdOut) const;
+  void recordMonoHint(ScriptKey key, MonoHint&& hint);
+  void removeMonoHint(ScriptKey key);
+  const MonoHint* getMonoHint(JSScript* script) const;
+  void recordMonoICMiss(JSScript* script, size_t icIndex);
   void recordMonoFailure(JSScript* script);
 
   bool recordIonCompilation(JSScript* script);

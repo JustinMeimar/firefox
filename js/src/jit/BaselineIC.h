@@ -228,6 +228,10 @@ class ICFallbackStub final : public ICStub {
   // The state of this IC.
   ICState state_{};
 
+  // The warmup count of the script when a stub was last attached to this IC,
+  // saturating at 255.
+  uint8_t warmUpCountAtLastStub_ = 0;
+
  public:
   explicit ICFallbackStub(uint32_t pcOffset, TrampolinePtr stubCode)
       : ICStub(stubCode.value, /* isFallback = */ true), pcOffset_(pcOffset) {}
@@ -239,6 +243,12 @@ class ICFallbackStub final : public ICStub {
   ICState& state() { return state_; }
 
   uint32_t pcOffset() const { return pcOffset_; }
+
+  void updateLastStubCounter(uint32_t warmUpCount) {
+    warmUpCountAtLastStub_ =
+        warmUpCount < UINT8_MAX ? uint8_t(warmUpCount) : UINT8_MAX;
+  }
+  uint32_t warmUpCountAtLastStub() const { return warmUpCountAtLastStub_; }
 
   // Add a new stub to the IC chain terminated by this fallback stub.
   inline void addNewStub(ICEntry* icEntry, ICCacheIRStub* stub);

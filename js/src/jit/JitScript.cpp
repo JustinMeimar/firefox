@@ -141,14 +141,20 @@ bool JSScript::createJitScript(JSContext* cx) {
       jit::OptimizationInfo::baseWarmUpThresholdForScript(cx, this);
   jitScript->setIonThreshold(baseWarmUpThreshold);
 
-  uint32_t monoThreshold;
   if (JitOptions.baselineMono && JitOptions.baselineMonoDeferEager &&
       cx->runtime()->hasJitRuntime() &&
-      cx->runtime()->jitRuntime()->hasJitHintsMap() &&
-      cx->runtime()->jitRuntime()->getJitHintsMap()->getMonoThresholdHint(
-          this, monoThreshold)) {
-    jitScript->setBaselineThreshold(monoThreshold);
-    jitScript->setHasMonoHint();
+      cx->runtime()->jitRuntime()->hasJitHintsMap()) {
+    if (const JitHintsMap::MonoHint* hint =
+            cx->runtime()->jitRuntime()->getJitHintsMap()->getMonoHint(this)) {
+      jitScript->setBaselineThreshold(hint->threshold);
+      jitScript->setHasMonoHint();
+      ICScript* icScript = jitScript->icScript();
+      for (size_t i = 0; i < hint->numICs; i++) {
+        if (hint->isMonoIC(i)) {
+          icScript->fallbackStub(i)->state().setMonoHinted();
+        }
+      }
+    }
   }
 
   // Ensure concurrent marking doesn't see uninitialized jitScript.

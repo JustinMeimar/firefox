@@ -33,6 +33,7 @@
 #include "util/Memory.h"
 #include "vm/HelperThreads.h"
 
+#include "jit/JitHints-inl.h"
 #include "jit/JitScript-inl.h"
 #include "jit/JSJitFrameIter-inl.h"
 #include "jit/MacroAssembler-inl.h"
@@ -240,13 +241,22 @@ static bool TooLongForMono(JSScript* script) {
          script->length() > JitOptions.baselineMonoMaxScriptLength;
 }
 
+// Monomorphic code of a script with a monomorphic hint inlines only the ICs
+// that stayed monomorphic before.
+static bool IsInlinableMonoIC(JSScript* script, size_t entryIndex) {
+  ICScript* icScript = script->jitScript()->icScript();
+  return IsMonomorphicIC(icScript, entryIndex) &&
+         (!script->jitScript()->hasMonoHint() ||
+          icScript->fallbackStub(entryIndex)->state().monoHinted());
+}
+
 // Scripts with monomorphic hints kept their monomorphic ICs before, so they
 // need only one.
 static bool HasMonoICs(JSScript* script) {
   bool mixed = JitOptions.baselineMonoMixed ||
                (JitOptions.baselineMonoMixedHinted &&
                 script->jitScript()->hasMonoHint());
-  return mixed ? HasMonomorphicIC(script) : IsMonomorphicScript(script);
+  return mixed ? HasInlinableMonoIC(script) : IsMonomorphicScript(script);
 }
 
 MonoScriptReason js::jit::MonoReasonFor(JSContext* cx, JSScript* script,
@@ -332,8 +342,13 @@ MonoIC* js::jit::TakeMonoICs(JSContext* cx, JSScript* script,
     MonoIC& ic = ics[i];
     ic = MonoIC{.info = nullptr,
                 .stub = nullptr,
-                .empty = icScript->icEntry(i).firstStub()->isFallback()};
+                .empty = icScript->icEntry(i).firstStub()->isFallback(),
+                .unhinted = false};
     if (!IsMonomorphicIC(icScript, i)) {
+      continue;
+    }
+    if (!IsInlinableMonoIC(script, i)) {
+      ic.unhinted = true;
       continue;
     }
 
@@ -499,12 +514,59 @@ void js::jit::MaybeRecordMonoHint(JSContext* cx, JSScript* script) {
     return;
   }
   MonoScriptReason reason = MonoReasonFor(cx, script, script->isDebuggee());
-  bool mixed = reason == MonoScriptReason::NotMonomorphic &&
-               JitOptions.baselineMonoMixedHinted && HasMonomorphicIC(script);
-  if (reason != MonoScriptReason::Mono && !mixed) {
+  if (reason != MonoScriptReason::Mono &&
+      reason != MonoScriptReason::NotMonomorphic) {
     return;
   }
-  cx->runtime()->jitRuntime()->getJitHintsMap()->recordMonoWarmUp(script);
+  JitHintsMap* hints = cx->runtime()->jitRuntime()->getJitHintsMap();
+  JitHintsMap::ScriptKey key = hints->getScriptKey(script);
+  if (!key || hints->getMonoHint(script)) {
+    return;
+  }
+  ICScript* icScript = script->jitScript()->icScript();
+  size_t numICs = icScript->numICEntries();
+  JitHintsMap::MonoHint hint;
+  hint.numICs = numICs;
+  if (!hint.monoICs.appendN(0, (numICs + 31) / 32)) {
+    return;
+  }
+  bool hasMonoIC = false;
+  bool allMono = true;
+  for (size_t i = 0; i < numICs; i++) {
+    if (icScript->icEntry(i).firstStub()->isFallback()) {
+      continue;
+    }
+    if (!IsMonomorphicIC(icScript, i)) {
+      allMono = false;
+      continue;
+    }
+    hasMonoIC = true;
+    hint.monoICs[i / 32] |= uint32_t(1) << (i % 32);
+    uint32_t count = icScript->fallbackStub(i)->warmUpCountAtLastStub();
+    hint.threshold =
+        std::max(hint.threshold, count < UINT8_MAX ? count : UINT32_MAX);
+  }
+  if (!hasMonoIC || (!allMono && !JitOptions.baselineMonoMixedHinted)) {
+    return;
+  }
+  for (size_t i = 0; i < numICs; i++) {
+    if (hint.isMonoIC(i)) {
+      icScript->fallbackStub(i)->state().setMonoHinted();
+    }
+  }
+  hints->recordMonoHint(key, std::move(hint));
+}
+
+void js::jit::RecordMonoICMiss(BaselineFrame* frame, ICFallbackStub* stub) {
+  stub->state().clearMonoHinted();
+  JSContext* cx = TlsContext.get();
+  ICScript* icScript = frame->icScript();
+  if (icScript->isInlined() || !cx->runtime()->jitRuntime()->hasJitHintsMap()) {
+    return;
+  }
+  size_t icIndex = icScript->icEntryForStub(stub) - icScript->icEntries();
+  cx->runtime()->jitRuntime()->getJitHintsMap()->recordMonoICMiss(
+      frame->script(), icIndex);
 }
 
 void js::jit::DiscardMonoStubs(JSRuntime* rt, JSScript* script) {
@@ -544,10 +606,9 @@ bool js::jit::IsMonomorphicScript(JSScript* script) {
   return hasStub;
 }
 
-bool js::jit::HasMonomorphicIC(JSScript* script) {
-  ICScript* icScript = script->jitScript()->icScript();
-  for (size_t i = 0; i < icScript->numICEntries(); i++) {
-    if (IsMonomorphicIC(icScript, i)) {
+bool js::jit::HasInlinableMonoIC(JSScript* script) {
+  for (size_t i = 0; i < script->jitScript()->numICEntries(); i++) {
+    if (IsInlinableMonoIC(script, i)) {
       return true;
     }
   }
@@ -566,8 +627,7 @@ bool js::jit::RunsMonoCode(JSScript* script) {
          HasMonoICs(script);
 }
 
-static uint8_t* ContinueInInterpreter(BaselineFrame* frame,
-                                      uint32_t pcOffset) {
+static uint8_t* ContinueInInterpreter(BaselineFrame* frame, uint32_t pcOffset) {
   JSContext* cx = TlsContext.get();
   JSScript* script = frame->script();
   JitScript* jitScript = script->jitScript();
@@ -604,8 +664,8 @@ uint8_t* js::jit::MonoBaselineExit(BaselineFrame* frame, uint32_t pcOffset) {
 
 MonoExitTable* MonoExitTable::New(mozilla::Span<const uint64_t> constants,
                                   const CompactBufferWriter& sites) {
-  size_t bytes = sizeof(MonoExitTable) + constants.size() * sizeof(Value) +
-                 sites.length();
+  size_t bytes =
+      sizeof(MonoExitTable) + constants.size() * sizeof(Value) + sites.length();
   uint8_t* mem = js_pod_malloc<uint8_t>(bytes);
   if (!mem) {
     return nullptr;
@@ -615,8 +675,7 @@ MonoExitTable* MonoExitTable::New(mozilla::Span<const uint64_t> constants,
     table->constants()[i] = Value::fromRawBits(constants[i]);
   }
   if (sites.length() != 0) {
-    memcpy(const_cast<uint8_t*>(table->data()), sites.buffer(),
-           sites.length());
+    memcpy(const_cast<uint8_t*>(table->data()), sites.buffer(), sites.length());
   }
   return table;
 }
@@ -883,8 +942,8 @@ static Value ReadMonoExitInput(const MonoExitInput& input, uintptr_t* regs,
     case OperandLocation::PayloadReg:
       return BoxPayload(input.type, regs[input.reg]);
     case OperandLocation::PayloadStack:
-      return BoxPayload(input.type, *reinterpret_cast<uintptr_t*>(
-                                        stackTop - input.offset));
+      return BoxPayload(input.type,
+                        *reinterpret_cast<uintptr_t*>(stackTop - input.offset));
     case OperandLocation::ValueStack:
       return *reinterpret_cast<Value*>(stackTop - input.offset);
     case OperandLocation::BaselineFrame:
@@ -913,8 +972,8 @@ uint8_t* js::jit::MonoBailout(BaselineFrame* frame, uintptr_t* regs) {
     const MonoExitValueSource& source = exit.values[i];
     switch (source.kind) {
       case MonoExitValue::Input:
-        values[i] = ReadMonoExitInput(exit.inputs[source.index], regs,
-                                      stackTop);
+        values[i] =
+            ReadMonoExitInput(exit.inputs[source.index], regs, stackTop);
         break;
       case MonoExitValue::Local:
         values[i] = *reinterpret_cast<Value*>(

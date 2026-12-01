@@ -2731,10 +2731,9 @@ static bool MaybeDoEagerBaselineCompilations(JSContext* cx,
       }
       // Scripts with monomorphic hints wait for their ICs to be warm, and are
       // compiled off thread then.
-      uint32_t monoThreshold;
       if (jit::JitOptions.baselineMono &&
           jit::JitOptions.baselineMonoDeferEager &&
-          jitHints->getMonoThresholdHint(script, monoThreshold)) {
+          jitHints->getMonoHint(script)) {
         if (!script->ensureHasJitScript(cx, keepJitScript)) {
           return false;
         }

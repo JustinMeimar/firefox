@@ -2500,6 +2500,7 @@ ICAttachResult js::jit::AttachBaselineCacheIRStubLocked(
                            : outerScript;
       }
       cx->zone()->jitZone()->clearStubFoldingBailoutData();
+      stub->updateLastStubCounter(outerScript->jitScript()->warmUpCount());
       LogMonoAttach(outerScript, icScript, stub,
                     icEntry->firstStub()->toCacheIRStub(), /* folded = */ true);
       if (stub->usedByTranspiler() && hadGuardMultipleShapesBailout) {
@@ -2566,6 +2567,7 @@ ICAttachResult js::jit::AttachBaselineCacheIRStubLocked(
   }
 
   stub->addNewStub(icEntry, newStub);
+  stub->updateLastStubCounter(outerScript->jitScript()->warmUpCount());
   LogMonoAttach(outerScript, icScript, stub, newStub, /* folded = */ false);
 
   JSScript* owningScript = icScript->isInlined()

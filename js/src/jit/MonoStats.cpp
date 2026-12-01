@@ -41,8 +41,8 @@ static const char* const MonoScriptReasonNames[] = {
     "realm-ind", "generator", "async", "not-mono", "too-long"};
 
 static const char* const MonoICDispositionNames[] = {
-    "chain", "empty",  "polymorphic", "inline",
-    "copy",  "pushed", "operands",    "nocopy"};
+    "chain",  "empty",    "polymorphic", "inline",  "copy",
+    "pushed", "operands", "nocopy",      "unhinted"};
 
 static const char* const MonoNoInlineNames[] = {"", "gc", "nocopy", "op"};
 static const char* const MonoTemplateUseNames[] = {"", "hit", "built",

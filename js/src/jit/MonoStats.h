@@ -77,6 +77,9 @@ enum class MonoICDisposition : uint8_t {
   Operands,
   // Monomorphic code, but the stub couldn't be copied.
   NoCopy,
+  // Monomorphic code, but the monomorphic hint of the script says the IC
+  // didn't stay monomorphic, so its chain is called.
+  Unhinted,
 };
 
 // Why the stub of a monomorphic IC wasn't emitted inline.

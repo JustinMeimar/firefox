@@ -49,6 +49,9 @@ class ICState {
   // exact.
   bool mayHaveFoldedStub_ : 1;
 
+  // Whether this IC is in the monomorphic hint of the script.
+  bool monoHinted_ : 1 = false;
+
   // Number of optimized stubs currently attached to this IC.
   uint8_t numOptimizedStubs_;
 
@@ -175,6 +178,10 @@ class ICState {
   void clearMayHaveFoldedStub() { mayHaveFoldedStub_ = false; }
   void setMayHaveFoldedStub() { mayHaveFoldedStub_ = true; }
   bool mayHaveFoldedStub() const { return mayHaveFoldedStub_; }
+
+  void setMonoHinted() { monoHinted_ = true; }
+  void clearMonoHinted() { monoHinted_ = false; }
+  bool monoHinted() const { return monoHinted_; }
 
   TrialInliningState trialInliningState() const {
     return TrialInliningState(trialInliningState_);

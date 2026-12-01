@@ -297,6 +297,9 @@ struct MonoIC {
   ICCacheIRStub* stub;
   // Whether the IC has no stub.
   bool empty;
+  // Whether the IC is monomorphic, but the monomorphic hint of the script
+  // says it didn't stay monomorphic.
+  bool unhinted;
 };
 
 // Why the script is or isn't compiled monomorphic.
@@ -347,8 +350,8 @@ bool IsMonomorphicIC(ICScript* icScript, size_t entryIndex);
 // Whether every IC of the script that has a stub is monomorphic, and one has.
 bool IsMonomorphicScript(JSScript* script);
 
-// Whether any IC of the script is monomorphic.
-bool HasMonomorphicIC(JSScript* script);
+// Whether monomorphic code of the script would inline the stub of any IC.
+bool HasInlinableMonoIC(JSScript* script);
 
 // Whether the script runs monomorphic code, or would if Baseline compiled it
 // now. Monomorphic code profiles only into the ICScript of its script.
@@ -365,10 +368,14 @@ uint8_t* MonoBaselineExit(BaselineFrame* frame, uint32_t pcOffset);
 // returns the address at which the Baseline Interpreter continues.
 uint8_t* MonoBailout(BaselineFrame* frame, uintptr_t* regs);
 
-// Gives the script a monomorphic hint if Baseline would compile it
-// monomorphic now, or would with a hint. Called when trial inlining runs for
-// the script.
+// Gives the script a monomorphic hint with the ICs that are monomorphic, if
+// it has none and Baseline would compile it monomorphic with a hint. Called
+// when trial inlining runs for the script.
 void MaybeRecordMonoHint(JSContext* cx, JSScript* script);
+
+// Removes the IC from the monomorphic hint of the script, as its fallback was
+// entered although it has a stub.
+void RecordMonoICMiss(BaselineFrame* frame, ICFallbackStub* stub);
 
 // Makes the monomorphic code of a script whose IC stubs are discarded exit
 // without running its stubs, and stops entering it.
