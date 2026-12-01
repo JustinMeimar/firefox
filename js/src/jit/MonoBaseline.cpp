@@ -333,6 +333,7 @@ MonoIC* js::jit::TakeMonoICs(JSContext* cx, JSScript* script,
                              LifoAlloc& alloc) {
   ICScript* icScript = script->jitScript()->icScript();
   size_t numICs = icScript->numICEntries();
+  LifoAlloc::AutoFallibleScope fallible(&alloc);
   MonoIC* ics = alloc.newArrayUninitialized<MonoIC>(numICs);
   if (!ics) {
     return nullptr;
