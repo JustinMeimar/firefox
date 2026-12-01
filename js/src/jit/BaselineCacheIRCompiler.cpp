@@ -321,35 +321,35 @@ bool BaselineCacheIRCompiler::emitOps() {
 }
 
 bool BaselineCacheIRCompiler::compileInline(
-    mozilla::Span<const JSValueType> inputTypes, InlinedInputVector& origInputs,
+    mozilla::Span<const MonoInput> inputs, InlinedInputVector& origInputs,
     InlinedFailureVector& failures) {
   AutoCreatedBy acb(masm, "BaselineCacheIRCompiler::compileInline");
   MOZ_ASSERT(!JitOptions.enableICFramePointers);
-  MOZ_ASSERT(inputTypes.size() <= source_.numInputOperands());
+  MOZ_ASSERT(inputs.size() <= source_.numInputOperands());
 
   allocator.setInlined();
   for (Register reg : MonoSlotRegs()) {
-    if (MonoUnboxesValues()) {
-      allocator.makeFallbackReg(reg);
-    }
+    allocator.makeFallbackReg(reg);
   }
-  for (size_t i = 0; i < inputTypes.size(); i++) {
-    if (inputTypes[i] == JSVAL_TYPE_UNKNOWN) {
+  for (size_t i = 0; i < inputs.size(); i++) {
+    JSValueType type = inputs[i].type;
+    if (type == JSVAL_TYPE_UNKNOWN) {
+      MOZ_ASSERT(!inputs[i].unboxed);
       continue;
     }
     OperandLocation loc = allocator.origInputLocation(i);
-    if (MonoInputUnboxed(i, inputTypes[i])) {
+    if (inputs[i].unboxed) {
       MOZ_ASSERT(loc.kind() == OperandLocation::ValueReg &&
                  loc.valueReg() == (i == 0 ? R0 : R1));
       Register reg = MonoUnboxedInputReg(i);
       allocator.takeAvailableReg(reg);
       allocator.addAvailableReg(loc.valueReg().valueReg());
-      allocator.initInputLocation(i, reg, inputTypes[i]);
+      allocator.initInputLocation(i, reg, type);
       continue;
     }
-    allocator.setInputKnownType(i, inputTypes[i]);
+    allocator.setInputKnownType(i, type);
     if (loc.kind() == OperandLocation::ValueReg) {
-      masm.debugAssertValueType(loc.valueReg(), inputTypes[i]);
+      masm.debugAssertValueType(loc.valueReg(), type);
     }
   }
   if (!emitOps()) {

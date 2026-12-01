@@ -113,9 +113,9 @@ class alignas(uintptr_t) MonoStubTemplate final
     // Set when no template can be built for the key, which leaves the rest
     // empty.
     bool rejected;
-    // Whether the code uses the registers in which monomorphic code keeps
-    // unboxed values.
-    bool clobbersSlotRegs;
+    // The registers in which monomorphic code keeps unboxed values that the
+    // code uses.
+    GeneralRegisterSet clobbers;
     mozilla::Span<const PendingJump> jumps;
     mozilla::Span<const Hole> holes;
     mozilla::Span<const MonoExitJump> exitJumps;
@@ -127,7 +127,7 @@ class alignas(uintptr_t) MonoStubTemplate final
   HashNumber hash_;
   uint32_t keySuffixLength_;
   bool rejected_;
-  bool clobbersSlotRegs_;
+  GeneralRegisterSet clobbers_;
 
   Offset holesOffset_ = 0;
   Offset exitJumpsOffset_ = 0;
@@ -137,11 +137,11 @@ class alignas(uintptr_t) MonoStubTemplate final
   Offset endOffset_ = 0;
 
   MonoStubTemplate(HashNumber hash, uint32_t keySuffixLength, bool rejected,
-                   bool clobbersSlotRegs)
+                   GeneralRegisterSet clobbers)
       : hash_(hash),
         keySuffixLength_(keySuffixLength),
         rejected_(rejected),
-        clobbersSlotRegs_(clobbersSlotRegs) {}
+        clobbers_(clobbers) {}
 
   static constexpr Offset jumpsOffset() { return sizeof(MonoStubTemplate); }
 
@@ -186,7 +186,7 @@ class alignas(uintptr_t) MonoStubTemplate final
   }
   HashNumber hash() const { return hash_; }
   bool rejected() const { return rejected_; }
-  bool clobbersSlotRegs() const { return clobbersSlotRegs_; }
+  GeneralRegisterSet clobbers() const { return clobbers_; }
 
   // Whether the first bytes of the code, which discarding an instance writes a
   // call over, hold no GC thing or jump.
@@ -222,7 +222,7 @@ class MonoStubTemplates {
   // none and cx is given. Sets *templ to it if the stub can be copied from it,
   // else to nullptr, and *use to why. Returns false on OOM.
   [[nodiscard]] bool lookup(JSContext* cx, ICCacheIRStub* stub,
-                            mozilla::Span<const JSValueType> inputTypes,
+                            mozilla::Span<const MonoInput> inputs,
                             const MonoStubTemplate** templ,
                             MonoTemplateUse* use);
 };

@@ -250,28 +250,55 @@ class CompilerFrameInfo : public FrameInfo {
   MergeStateMap mergeStates_;
   TempAllocator* alloc_ = nullptr;
 
-  // A local, argument or |this| whose unboxed value monomorphic code keeps in
-  // a register until the end of the block or something that may clobber it.
-  // Its stored value stays up to date, so it is only forgotten.
-  struct UnboxedSlot {
+ public:
+  static constexpr size_t MaxSlotRegs = 4;
+  static constexpr uint8_t NoSlotReg = UINT8_MAX;
+
+ private:
+  // The local, argument or |this| whose unboxed value monomorphic code holds
+  // in each slot register, a location of it besides its stored value, which
+  // stays up to date, so that locations are only forgotten.
+  struct SlotLocation {
     // LocalSlot, ArgSlot or ThisSlot, or Stack if the register holds none.
     StackValue::Kind kind;
     uint32_t slot;
     JSValueType type;
   };
-  static constexpr size_t MaxUnboxedSlots = 4;
-  UnboxedSlot unboxedSlots_[MaxUnboxedSlots];
-  uint32_t nextUnboxedSlot_ = 0;
+  SlotLocation slotLocations_[MaxSlotRegs];
 
-  // Whether popping the operands of the current op into registers for its IC
-  // unboxes those its inline stub takes unboxed, and the types of the inputs
-  // it unboxed, by input, unknown for those it left boxed.
-  bool unboxInputs_ = false;
-  JSValueType unboxedInputs_[2];
+  // How the IC of the current op takes the first two values it takes off the
+  // stack: unboxed with the type, or boxed if it is unknown, and the slot
+  // register to hold a local, argument or |this| among them in, if any.
+  struct OpInput {
+    JSValueType unboxedType;
+    uint8_t slotReg;
+  };
+  OpInput opInputs_[2];
 
-  void loadValue(const StackValue& val, ValueOperand dest);
-  void loadUnboxed(const StackValue& val, Register dest, JSValueType type);
-  void popUnboxedInputs(uint32_t uses);
+  Address addressOfSlot(const StackValue& val) const {
+    switch (val.kind()) {
+      case StackValue::LocalSlot:
+        return addressOfLocal(val.localSlot());
+      case StackValue::ArgSlot:
+        return addressOfArg(val.argSlot());
+      case StackValue::ThisSlot:
+        return addressOfThis();
+      default:
+        MOZ_CRASH("Not a slot");
+    }
+  }
+  static uint32_t slotIndex(const StackValue& val) {
+    switch (val.kind()) {
+      case StackValue::LocalSlot:
+        return val.localSlot();
+      case StackValue::ArgSlot:
+        return val.argSlot();
+      default:
+        return 0;
+    }
+  }
+
+  void popInput(size_t input);
 
   bool tracksSlotTypes() const { return slotTypes_.length() > 0; }
   JSValueType& localType(uint32_t local) { return slotTypes_[local]; }
@@ -281,8 +308,8 @@ class CompilerFrameInfo : public FrameInfo {
  public:
   CompilerFrameInfo(JSScript* script, MacroAssembler& masm)
       : FrameInfo(masm), script(script), spIndex(0) {
-    forgetUnboxedSlots();
-    clearUnboxedInputs();
+    forgetSlotLocations();
+    clearOpInputs();
   }
   [[nodiscard]] bool init(TempAllocator& alloc);
 
@@ -441,6 +468,15 @@ class CompilerFrameInfo : public FrameInfo {
                    BaselineFrame::reverseOffsetOfLocal(nlocals() + slot));
   }
 
+  // Emits the code putting the value in dest boxed, popping it if it is on
+  // the stack.
+  void materialize(const StackValue& val, ValueOperand dest);
+  // Emits the code putting the value, of the known type, in dest unboxed. A
+  // local, argument or |this| is taken from the slot register holding it, if
+  // any, or else loaded into the slot register given, if any.
+  void materialize(const StackValue& val, Register dest, JSValueType type,
+                   uint8_t slotReg);
+
   void popValue(ValueOperand dest);
 
   void sync(StackValue* val);
@@ -449,20 +485,14 @@ class CompilerFrameInfo : public FrameInfo {
 
   void setDeferSync(bool defer) { deferSync_ = defer; }
 
-  void setUnboxInputs(bool unbox) { unboxInputs_ = unbox; }
-  JSValueType unboxedInput(size_t input) const {
-    MOZ_ASSERT(input < std::size(unboxedInputs_));
-    return unboxedInputs_[input];
-  }
-  void clearUnboxedInputs() {
-    unboxInputs_ = false;
-    for (JSValueType& type : unboxedInputs_) {
-      type = JSVAL_TYPE_UNKNOWN;
-    }
-  }
+  // Sets how the IC of the current op takes the input when popRegsAndSync
+  // takes it off the stack.
+  void setOpInput(size_t input, JSValueType unboxedType, uint8_t slotReg);
+  void clearOpInputs();
 
-  void forgetUnboxedSlots();
-  void forgetUnboxedSlot(StackValue::Kind kind, uint32_t slot);
+  void forgetSlotLocations();
+  void forgetSlotLocations(GeneralRegisterSet regs);
+  void forgetSlotLocation(StackValue::Kind kind, uint32_t slot);
 
   // Appends the values not stored on the stack, from the bottom.
   template <typename Vec>

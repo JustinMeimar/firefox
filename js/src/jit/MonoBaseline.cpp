@@ -446,36 +446,36 @@ mozilla::Span<const Register> js::jit::MonoSlotRegs() {
 
 bool js::jit::EmitInlinedMonoStub(JSContext* cx, MacroAssembler& masm,
                                   TempAllocator& alloc, ICCacheIRStub* stub,
-                                  mozilla::Span<const JSValueType> inputTypes,
+                                  mozilla::Span<const MonoInput> inputs,
                                   InlinedInputVector& origInputs,
                                   InlinedFailureVector& failures,
-                                  bool* clobbersSlotRegs) {
+                                  GeneralRegisterSet* clobbers) {
   const CacheIRStubInfo* info = stub->stubInfo();
   BaselineCacheIRCompiler compiler(
       cx, alloc, CacheIRSource(info, stub->stubDataStart()), 0, &masm);
   if (!compiler.init(info->kind()) ||
-      !compiler.compileInline(inputTypes, origInputs, failures)) {
+      !compiler.compileInline(inputs, origInputs, failures)) {
     return false;
   }
-  *clobbersSlotRegs = compiler.clobbersMonoSlotRegs();
+  *clobbers = compiler.clobberedMonoSlotRegs();
   return true;
 }
 
 bool js::jit::EmitInlinedMonoStubWithExitTable(
     JSContext* cx, MacroAssembler& masm, TempAllocator& alloc, JS::Zone* zone,
     ICCacheIRStub* stub, const MonoStubTemplate* templ,
-    mozilla::Span<const JSValueType> inputTypes, CompactBufferWriter& states,
-    MonoExitJumpVector& jumps, bool* clobbersSlotRegs) {
+    mozilla::Span<const MonoInput> inputs, CompactBufferWriter& states,
+    MonoExitJumpVector& jumps, GeneralRegisterSet* clobbers) {
   if (templ) {
-    *clobbersSlotRegs = templ->clobbersSlotRegs();
+    *clobbers = templ->clobbers();
     return templ->instantiate(masm, zone, stub->stubDataStart(), states, jumps);
   }
 
   MOZ_ASSERT(cx);
   InlinedInputVector origInputs;
   InlinedFailureVector failures;
-  return EmitInlinedMonoStub(cx, masm, alloc, stub, inputTypes, origInputs,
-                             failures, clobbersSlotRegs) &&
+  return EmitInlinedMonoStub(cx, masm, alloc, stub, inputs, origInputs,
+                             failures, clobbers) &&
          MonoExitTableWriter::encodeStates(masm, origInputs, failures, states,
                                            jumps);
 }

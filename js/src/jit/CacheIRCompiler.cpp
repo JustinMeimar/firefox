@@ -493,8 +493,9 @@ Register CacheRegisterAllocator::allocateRegister(MacroAssembler& masm) {
   }
 
   if (availableRegs_.empty() && !fallbackRegs_.empty()) {
-    availableRegs_.add(fallbackRegs_.takeAny());
-    usedFallbackRegs_ = true;
+    Register reg = fallbackRegs_.takeAny();
+    usedFallbackRegs_.addRegisterIndex(reg);
+    availableRegs_.add(reg);
   }
 
   if (availableRegs_.empty()) {
@@ -562,7 +563,7 @@ void CacheRegisterAllocator::allocateFixedRegister(MacroAssembler& masm,
 
   if (fallbackRegs_.has(reg)) {
     fallbackRegs_.take(reg);
-    usedFallbackRegs_ = true;
+    usedFallbackRegs_.addRegisterIndex(reg);
     currentOpRegs_.add(reg);
     return;
   }

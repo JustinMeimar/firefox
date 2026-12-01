@@ -195,19 +195,15 @@ uint32_t CompilerFrameInfo::numUnsyncedSlots() {
   return i;
 }
 
-void CompilerFrameInfo::loadValue(const StackValue& val, ValueOperand dest) {
+void CompilerFrameInfo::materialize(const StackValue& val, ValueOperand dest) {
   switch (val.kind()) {
     case StackValue::Constant:
       masm.moveValue(val.constant(), dest);
       break;
     case StackValue::LocalSlot:
-      masm.loadValue(addressOfLocal(val.localSlot()), dest);
-      break;
     case StackValue::ArgSlot:
-      masm.loadValue(addressOfArg(val.argSlot()), dest);
-      break;
     case StackValue::ThisSlot:
-      masm.loadValue(addressOfThis(), dest);
+      masm.loadValue(addressOfSlot(val), dest);
       break;
     case StackValue::Stack:
       masm.popValue(dest);
@@ -220,30 +216,10 @@ void CompilerFrameInfo::loadValue(const StackValue& val, ValueOperand dest) {
   }
 }
 
-void CompilerFrameInfo::popValue(ValueOperand dest) {
-  loadValue(*peek(-1), dest);
-
-  // masm.popValue already adjusted the stack pointer, don't do it twice.
-  pop(DontAdjustStack);
-}
-
-void CompilerFrameInfo::forgetUnboxedSlots() {
-  for (UnboxedSlot& slot : unboxedSlots_) {
-    slot.kind = StackValue::Stack;
-  }
-}
-
-void CompilerFrameInfo::forgetUnboxedSlot(StackValue::Kind kind,
-                                          uint32_t slot) {
-  for (UnboxedSlot& unboxed : unboxedSlots_) {
-    if (unboxed.kind == kind && unboxed.slot == slot) {
-      unboxed.kind = StackValue::Stack;
-    }
-  }
-}
-
-void CompilerFrameInfo::loadUnboxed(const StackValue& val, Register dest,
-                                    JSValueType type) {
+void CompilerFrameInfo::materialize(const StackValue& val, Register dest,
+                                    JSValueType type, uint8_t slotReg) {
+#ifdef JS_CODEGEN_X64
+  MOZ_ASSERT(val.hasKnownType(type));
   switch (val.kind()) {
     case StackValue::Constant: {
       Value v = val.constant();
@@ -259,6 +235,10 @@ void CompilerFrameInfo::loadUnboxed(const StackValue& val, Register dest,
     case StackValue::Register:
       masm.unboxNonDouble(val.reg(), dest, type);
       return;
+    case StackValue::Stack:
+      masm.popValue(ValueOperand(dest));
+      masm.unboxNonDouble(ValueOperand(dest), dest, type);
+      return;
     case StackValue::LocalSlot:
     case StackValue::ArgSlot:
     case StackValue::ThisSlot:
@@ -267,89 +247,89 @@ void CompilerFrameInfo::loadUnboxed(const StackValue& val, Register dest,
       MOZ_CRASH("Invalid kind");
   }
 
-  uint32_t slot = 0;
-  Address addr = addressOfThis();
-  if (val.kind() == StackValue::LocalSlot) {
-    slot = val.localSlot();
-    addr = addressOfLocal(slot);
-  } else if (val.kind() == StackValue::ArgSlot) {
-    slot = val.argSlot();
-    addr = addressOfArg(slot);
+  Address addr = addressOfSlot(val);
+  uint32_t slot = slotIndex(val);
+  mozilla::Span<const Register> regs = MonoSlotRegs();
+  for (size_t i = 0; i < regs.size(); i++) {
+    const SlotLocation& loc = slotLocations_[i];
+    if (loc.kind == val.kind() && loc.slot == slot && loc.type == type) {
+#  ifdef DEBUG
+      Label ok;
+      masm.unboxNonDouble(addr, dest, type);
+      masm.branchPtr(Assembler::Equal, dest, regs[i], &ok);
+      masm.assumeUnreachable("Slot register differs from its slot");
+      masm.bind(&ok);
+#  endif
+      masm.movePtr(regs[i], dest);
+      return;
+    }
   }
 
-  mozilla::Span<const Register> regs = MonoSlotRegs();
-  MOZ_ASSERT(regs.size() <= MaxUnboxedSlots);
-  if (regs.empty()) {
+  if (slotReg == NoSlotReg) {
     masm.unboxNonDouble(addr, dest, type);
     return;
   }
-
-  // A stub that always fails can give the slot another type, after which the
-  // register is loaded again.
-  size_t i = 0;
-  for (; i < regs.size(); i++) {
-    const UnboxedSlot& unboxed = unboxedSlots_[i];
-    if (unboxed.kind == val.kind() && unboxed.slot == slot) {
-      if (unboxed.type == type) {
-        masm.movePtr(regs[i], dest);
-        return;
-      }
-      break;
-    }
-  }
-  if (i == regs.size()) {
-    i = nextUnboxedSlot_;
-    nextUnboxedSlot_ = (nextUnboxedSlot_ + 1) % regs.size();
-  }
-  unboxedSlots_[i] = UnboxedSlot{val.kind(), slot, type};
-  masm.unboxNonDouble(addr, regs[i], type);
-  masm.movePtr(regs[i], dest);
+  slotLocations_[slotReg] = SlotLocation{val.kind(), slot, type};
+  masm.unboxNonDouble(addr, regs[slotReg], type);
+  masm.movePtr(regs[slotReg], dest);
+#else
+  MOZ_CRASH("Monomorphic code keeps no unboxed values");
+#endif
 }
 
-void CompilerFrameInfo::popUnboxedInputs(uint32_t uses) {
-  // The inputs are the top values, from the deepest.
-  bool unboxed[2] = {false, false};
-  JSValueType types[2] = {JSVAL_TYPE_UNKNOWN, JSVAL_TYPE_UNKNOWN};
-  for (uint32_t i = 0; i < uses; i++) {
-    const StackValue* val = peek(int32_t(i) - int32_t(uses));
-    if (val->hasKnownType() && MonoInputUnboxed(i, val->knownType())) {
-      unboxed[i] = true;
-      types[i] = val->knownType();
-    }
-    unboxedInputs_[i] = types[i];
-  }
+void CompilerFrameInfo::popValue(ValueOperand dest) {
+  materialize(*peek(-1), dest);
 
-  // The registers inputs are unboxed into hold no stack values, so those not
-  // on the native stack are unboxed first.
-  for (int32_t i = int32_t(uses) - 1; i >= 0; i--) {
-    const StackValue* val = peek(i - int32_t(uses));
-    if (unboxed[i] && val->kind() != StackValue::Stack) {
-      loadUnboxed(*val, MonoUnboxedInputReg(i), types[i]);
-    }
-  }
+  // masm.popValue already adjusted the stack pointer, don't do it twice.
+  pop(DontAdjustStack);
+}
 
-  // If the first input is to be in R0 and is in R1, move it to R2 so that
-  // it's not clobbered by the second.
-  if (uses == 2 && !unboxed[0] && !unboxed[1]) {
-    StackValue* val = peek(-2);
-    if (val->kind() == StackValue::Register && val->reg() == R1) {
-      masm.moveValue(R1, ValueOperand(R2));
-      val->setRegister(
-          R2, val->hasKnownType() ? val->knownType() : JSVAL_TYPE_UNKNOWN);
-    }
+void CompilerFrameInfo::forgetSlotLocations() {
+  for (SlotLocation& loc : slotLocations_) {
+    loc.kind = StackValue::Stack;
   }
+}
 
-  for (int32_t i = int32_t(uses) - 1; i >= 0; i--) {
-    const StackValue* val = peek(-1);
-    if (!unboxed[i]) {
-      loadValue(*val, i == 0 ? R0 : R1);
-    } else if (val->kind() == StackValue::Stack) {
-      Register reg = MonoUnboxedInputReg(i);
-      masm.popValue(ValueOperand(reg));
-      masm.unboxNonDouble(ValueOperand(reg), reg, types[i]);
+void CompilerFrameInfo::forgetSlotLocations(GeneralRegisterSet regs) {
+  mozilla::Span<const Register> slotRegs = MonoSlotRegs();
+  for (size_t i = 0; i < slotRegs.size(); i++) {
+    if (regs.hasRegisterIndex(slotRegs[i])) {
+      slotLocations_[i].kind = StackValue::Stack;
     }
-    pop(DontAdjustStack);
   }
+}
+
+void CompilerFrameInfo::forgetSlotLocation(StackValue::Kind kind,
+                                           uint32_t slot) {
+  for (SlotLocation& loc : slotLocations_) {
+    if (loc.kind == kind && loc.slot == slot) {
+      loc.kind = StackValue::Stack;
+    }
+  }
+}
+
+void CompilerFrameInfo::setOpInput(size_t input, JSValueType unboxedType,
+                                   uint8_t slotReg) {
+  MOZ_ASSERT(input < std::size(opInputs_));
+  opInputs_[input] = OpInput{unboxedType, slotReg};
+}
+
+void CompilerFrameInfo::clearOpInputs() {
+  for (OpInput& input : opInputs_) {
+    input = OpInput{JSVAL_TYPE_UNKNOWN, NoSlotReg};
+  }
+}
+
+void CompilerFrameInfo::popInput(size_t input) {
+  const OpInput& rep = opInputs_[input];
+  ValueOperand boxed = input == 0 ? R0 : R1;
+  if (rep.unboxedType == JSVAL_TYPE_UNKNOWN) {
+    popValue(boxed);
+    return;
+  }
+  materialize(*peek(-1), MonoUnboxedInputReg(input), rep.unboxedType,
+              rep.slotReg);
+  pop(DontAdjustStack);
 }
 
 void CompilerFrameInfo::popRegsAndSync(uint32_t uses) {
@@ -362,26 +342,22 @@ void CompilerFrameInfo::popRegsAndSync(uint32_t uses) {
 
   syncStack(uses);
 
-  if (unboxInputs_) {
-    popUnboxedInputs(uses);
-    return;
-  }
-
   switch (uses) {
     case 1:
-      popValue(R0);
+      popInput(0);
       break;
     case 2: {
       // If the second value is in R1, move it to R2 so that it's not
       // clobbered by the first popValue.
       StackValue* val = peek(-2);
-      if (val->kind() == StackValue::Register && val->reg() == R1) {
+      if (val->kind() == StackValue::Register && val->reg() == R1 &&
+          opInputs_[1].unboxedType == JSVAL_TYPE_UNKNOWN) {
         masm.moveValue(R1, ValueOperand(R2));
         val->setRegister(
             R2, val->hasKnownType() ? val->knownType() : JSVAL_TYPE_UNKNOWN);
       }
-      popValue(R1);
-      popValue(R0);
+      popInput(1);
+      popInput(0);
       break;
     }
     default:

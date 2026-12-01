@@ -34,6 +34,7 @@ class CacheIRWriter;
 class ICFallbackStub;
 class ICScript;
 class JitCode;
+struct MonoInput;
 class Label;
 class MacroAssembler;
 
@@ -188,15 +189,16 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
 
   JitCode* compile();
 
-  // Emits the stub inline in Baseline code, with its stub fields as constants
-  // and its inputs known to have the given types, if any. Appends the
-  // original input locations and the failure paths, which are left unbound
-  // for emitting out of line.
-  // Whether the inline code uses the registers in which monomorphic code keeps
-  // unboxed values, for lack of others.
-  bool clobbersMonoSlotRegs() const { return allocator.usedFallbackRegs(); }
+  // The registers in which monomorphic code keeps unboxed values that the
+  // inline code uses, for lack of others.
+  GeneralRegisterSet clobberedMonoSlotRegs() const {
+    return allocator.usedFallbackRegs();
+  }
 
-  [[nodiscard]] bool compileInline(mozilla::Span<const JSValueType> inputTypes,
+  // Emits the stub inline in Baseline code, with its stub fields as constants,
+  // taking the given inputs. Appends the original input locations and the
+  // failure paths, which are left unbound for emitting out of line.
+  [[nodiscard]] bool compileInline(mozilla::Span<const MonoInput> inputs,
                                    InlinedInputVector& origInputs,
                                    InlinedFailureVector& failures);
 

@@ -221,9 +221,6 @@ class BaselineCodeGen {
   [[nodiscard]] bool emitNextIC();
   [[nodiscard]] bool emitMonoIC(uint32_t entryIndex, MonoStatsIC& stats,
                                 bool* emitted);
-  // Boxes the inputs of the IC that were taken off the stack unboxed, before
-  // calling it, and forgets the unboxed values the call may clobber.
-  void reboxUnboxedInputs();
   [[nodiscard]] bool emitInterruptCheck();
   [[nodiscard]] bool emitWarmUpCounterIncrement();
 
@@ -392,14 +389,49 @@ class BaselineCompilerHandler {
   StackValue opOperands_[MonoMaxStackInputs];
   uint32_t numOpOperands_ = 0;
 
+ public:
+  // The contract of the stub of an IC of monomorphic code: the inputs it
+  // takes, whether it is emitted inline, and the template it is copied from,
+  // if any.
+  struct MonoStubContract {
+    uint32_t entryIndex;
+    uint8_t numInputs;
+    MonoInput inputs[MonoMaxStackInputs];
+    MonoNoInline noInline;
+    CacheOp noInlineOp;
+    const MonoStubTemplate* templ;
+    MonoTemplateUse templateUse;
+    bool inlined;
+  };
+
+  // A local, argument or |this| that the region of monomorphic code being
+  // compiled keeps in a slot register, as an input of the IC of the op at the
+  // offset.
+  struct MonoSlotUse {
+    uint32_t pcOffset;
+    uint8_t input;
+    uint8_t slotReg;
+  };
+  using MonoSlotUseVector = Vector<MonoSlotUse, 16, SystemAllocPolicy>;
+
+ private:
+  // The contract of the stub of the current op's IC, if its operands are
+  // taken off the stack as its inputs.
+  mozilla::Maybe<MonoStubContract> opStubContract_;
+
+  // The uses of slot registers in the current region, if any, and the first
+  // not reached yet.
+  mozilla::Maybe<MonoSlotUseVector> monoRegion_;
+  size_t nextMonoSlotUse_ = 0;
+
   MonoStub* monoStubs_ = nullptr;
 
   // Stubs called as copies off thread for lack of a template, with their
   // input types, whose templates are built when the code is linked.
   struct MissingMonoTemplate {
     ICCacheIRStub* stub;
-    uint8_t numInputTypes;
-    JSValueType inputTypes[MonoMaxStackInputs];
+    uint8_t numInputs;
+    MonoInput inputs[MonoMaxStackInputs];
   };
   Vector<MissingMonoTemplate, 0, SystemAllocPolicy> missingMonoTemplates_;
 
@@ -681,12 +713,51 @@ class BaselineCompilerHandler {
   bool monoExitTable() const { return monoExitTable_; }
   MonoExitTableWriter& monoExitTableWriter() { return monoExitTableWriter_; }
   [[nodiscard]] bool addMissingMonoTemplate(
-      ICCacheIRStub* stub, mozilla::Span<const JSValueType> inputTypes) {
-    MissingMonoTemplate missing{.stub = stub,
-                                .numInputTypes = uint8_t(inputTypes.size()),
-                                .inputTypes = {}};
-    std::copy(inputTypes.begin(), inputTypes.end(), missing.inputTypes);
+      ICCacheIRStub* stub, mozilla::Span<const MonoInput> inputs) {
+    MissingMonoTemplate missing{
+        .stub = stub, .numInputs = uint8_t(inputs.size()), .inputs = {}};
+    std::copy(inputs.begin(), inputs.end(), missing.inputs);
     return missingMonoTemplates_.append(missing);
+  }
+
+  void setOpStubContract(const MonoStubContract& contract) {
+    opStubContract_ = mozilla::Some(contract);
+  }
+  void clearOpStubContract() { opStubContract_.reset(); }
+  const MonoStubContract* opStubContract(uint32_t entryIndex) const {
+    return opStubContract_ && opStubContract_->entryIndex == entryIndex
+               ? opStubContract_.ptr()
+               : nullptr;
+  }
+
+  bool inMonoRegion() const { return monoRegion_.isSome(); }
+  void enterMonoRegion(MonoSlotUseVector&& uses) {
+    monoRegion_.emplace(std::move(uses));
+    nextMonoSlotUse_ = 0;
+  }
+  // Ends the region at code that may clobber its registers.
+  void leaveMonoRegion() {
+    monoRegion_.reset();
+    frame_.forgetSlotLocations();
+  }
+  // The slot register the region gives the input of the IC of the op at the
+  // offset, if any. Ops are asked about in order.
+  uint8_t monoSlotReg(uint32_t pcOffset, size_t input) {
+    if (!monoRegion_) {
+      return CompilerFrameInfo::NoSlotReg;
+    }
+    const MonoSlotUseVector& uses = *monoRegion_;
+    while (nextMonoSlotUse_ < uses.length() &&
+           uses[nextMonoSlotUse_].pcOffset < pcOffset) {
+      nextMonoSlotUse_++;
+    }
+    for (size_t i = nextMonoSlotUse_;
+         i < uses.length() && uses[i].pcOffset == pcOffset; i++) {
+      if (uses[i].input == input) {
+        return uses[i].slotReg;
+      }
+    }
+    return CompilerFrameInfo::NoSlotReg;
   }
   [[nodiscard]] bool buildMissingMonoTemplates(JSContext* cx);
   MonoStub* releaseMonoStubs() {
@@ -754,7 +825,16 @@ class BaselineCompiler final : private BaselineCompilerCodeGen {
   // edges to it, and emits the checks OSR entering it makes.
   [[nodiscard]] bool enterLoopHead(bool fallsThrough);
 
-  bool monoInlinesIC(JSOp op);
+  // Whether the IC of the op at the pc, whose entry is at or after
+  // *entryIndex, is emitted inline with its operands taken off the stack as
+  // its inputs. Advances *entryIndex to the entry and sets *numInputs.
+  bool monoInlinesIC(jsbytecode* pc, uint32_t* entryIndex, size_t* numInputs);
+
+  // Resolves the contract of the current op before it is compiled, ending the
+  // region at ops that may clobber its registers and planning one where the
+  // next starts. Returns false on OOM.
+  [[nodiscard]] bool enterMonoOp(JSOp op, bool jumpTarget);
+  [[nodiscard]] bool planMonoRegion();
   [[nodiscard]] bool emitMonoExit(
       const BaselineCompilerHandler::MonoExit& exit);
   [[nodiscard]] bool emitMonoExitStates(

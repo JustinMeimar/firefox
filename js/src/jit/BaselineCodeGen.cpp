@@ -1003,10 +1003,9 @@ bool BaselineCompilerHandler::buildMissingMonoTemplates(JSContext* cx) {
   for (const MissingMonoTemplate& missing : missingMonoTemplates_) {
     const MonoStubTemplate* templ;
     MonoTemplateUse use;
-    if (!templates.lookup(
-            cx, missing.stub,
-            mozilla::Span(missing.inputTypes, missing.numInputTypes), &templ,
-            &use)) {
+    if (!templates.lookup(cx, missing.stub,
+                          mozilla::Span(missing.inputs, missing.numInputs),
+                          &templ, &use)) {
       return false;
     }
   }
@@ -1026,21 +1025,49 @@ void BaselineCompilerHandler::createAllocSites() {
   }
 }
 
-template <>
-void BaselineCompilerCodeGen::reboxUnboxedInputs() {
-  for (size_t i = 0; i < 2; i++) {
-    JSValueType type = frame.unboxedInput(i);
-    if (type != JSVAL_TYPE_UNKNOWN) {
-      masm.tagValue(type, MonoUnboxedInputReg(i), i == 0 ? R0 : R1);
+// Resolves the contract of the stub of the IC, whose inputs are the top stack
+// values before the op, from the deepest. They are taken unboxed where
+// MonoInputUnboxed says so if unboxInputs is set, else boxed. Returns false on
+// OOM.
+static bool ResolveMonoStub(
+    BaselineCompilerHandler& handler, CompileRuntime* runtime,
+    uint32_t entryIndex, size_t numStackInputs, bool unboxInputs,
+    BaselineCompilerHandler::MonoStubContract* contract) {
+  const MonoIC& ic = handler.monoIC(entryIndex);
+  *contract = {.entryIndex = entryIndex,
+               .numInputs = uint8_t(numStackInputs),
+               .inputs = {},
+               .noInline = MonoNoInline::None,
+               .noInlineOp = CacheOp(0),
+               .templ = nullptr,
+               .templateUse = MonoTemplateUse::None,
+               .inlined = false};
+  for (size_t i = 0; i < numStackInputs; i++) {
+    const StackValue& input =
+        handler.opOperand(int32_t(i) - int32_t(numStackInputs));
+    JSValueType type =
+        input.hasKnownType() ? input.knownType() : JSVAL_TYPE_UNKNOWN;
+    contract->inputs[i] = {.type = type,
+                           .unboxed = unboxInputs && MonoInputUnboxed(i, type)};
+  }
+
+  contract->noInline = WhyNotInlineMonoStub(ic, &contract->noInlineOp);
+  if (contract->noInline != MonoNoInline::None) {
+    return true;
+  }
+  if (handler.monoExitTable() && JitOptions.baselineMonoTemplates) {
+    MonoStubTemplates& templates = runtime->jitRuntime()->monoStubTemplates();
+    if (!templates.lookup(handler.monoCx(), ic.stub,
+                          mozilla::Span(contract->inputs, contract->numInputs),
+                          &contract->templ, &contract->templateUse)) {
+      return false;
     }
   }
-  frame.clearUnboxedInputs();
-  frame.forgetUnboxedSlots();
-}
 
-template <>
-void BaselineInterpreterCodeGen::reboxUnboxedInputs() {
-  MOZ_CRASH("Unexpected mono IC in the Baseline Interpreter");
+  // Off thread, stubs can only be copied from templates. A stub without one
+  // is called as a copy, and its template is built when the code is linked.
+  contract->inlined = contract->templ || handler.monoCx();
+  return true;
 }
 
 template <>
@@ -1078,17 +1105,22 @@ bool BaselineCompilerCodeGen::emitMonoIC(uint32_t entryIndex,
   auto stackInput = [&](size_t i) -> const StackValue& {
     return handler.opOperand(int32_t(i) - int32_t(numStackInputs));
   };
-  JSValueType inputTypes[MonoMaxStackInputs];
-  for (size_t i = 0; i < numStackInputs; i++) {
-    const StackValue& input = stackInput(i);
-    inputTypes[i] =
-        input.hasKnownType() ? input.knownType() : JSVAL_TYPE_UNKNOWN;
+  BaselineCompilerHandler::MonoStubContract resolved;
+  const BaselineCompilerHandler::MonoStubContract* contract =
+      handler.opStubContract(entryIndex);
+  if (!contract) {
+    if (!ResolveMonoStub(handler, runtime, entryIndex, numStackInputs,
+                         /* unboxInputs = */ false, &resolved)) {
+      return false;
+    }
+    contract = &resolved;
   }
-  mozilla::Span<const JSValueType> stackInputTypes(inputTypes, numStackInputs);
+  MOZ_ASSERT(contract->numInputs == numStackInputs);
+  mozilla::Span<const MonoInput> inputs(contract->inputs, numStackInputs);
   static_assert(MonoMaxStackInputs <= std::size(MonoStatsIC{}.inputTypes));
   stats.numInputTypes = numStackInputs;
   for (size_t i = 0; i < numStackInputs; i++) {
-    stats.inputTypes[i] = uint8_t(inputTypes[i]);
+    stats.inputTypes[i] = uint8_t(inputs[i].type);
   }
 
   // Once the stub ran, the locals, arguments and |this| it took as inputs
@@ -1105,89 +1137,66 @@ bool BaselineCompilerCodeGen::emitMonoIC(uint32_t entryIndex,
     handler.setICResultType(knownTypes.result);
   };
 
-  stats.noInline = WhyNotInlineMonoStub(ic, &stats.noInlineOp);
-  if (stats.noInline == MonoNoInline::None) {
-    const MonoStubTemplate* templ = nullptr;
-    if (handler.monoExitTable() && JitOptions.baselineMonoTemplates) {
-      MonoStubTemplates& templates = runtime->jitRuntime()->monoStubTemplates();
-      if (!templates.lookup(handler.monoCx(), ic.stub, stackInputTypes, &templ,
-                            &stats.templateUse)) {
-        return false;
+  stats.noInline = contract->noInline;
+  stats.noInlineOp = contract->noInlineOp;
+  stats.templateUse = contract->templateUse;
+  if (contract->inlined) {
+    const MonoStubTemplate* templ = contract->templ;
+    // The exit table can't hold nursery things, so such values are stored.
+    if (handler.monoExitTable()) {
+      for (uint32_t i = 1; i <= frame.numUnsyncedSlots(); i++) {
+        const StackValue& value = frame.peekValue(-int32_t(i));
+        if (value.kind() == StackValue::Constant &&
+            value.constant().isGCThing() &&
+            IsInsideNursery(value.constant().toGCThing())) {
+          frame.setDeferSync(false);
+          frame.syncStack(0);
+          break;
+        }
       }
     }
-
-    // Off thread, stubs can only be copied from templates. A stub without one
-    // is called as a copy, and its template is built when the code is linked.
-    if (templ || handler.monoCx()) {
-      // The exit table can't hold nursery things, so such values are stored.
-      if (handler.monoExitTable()) {
-        for (uint32_t i = 1; i <= frame.numUnsyncedSlots(); i++) {
-          const StackValue& value = frame.peekValue(-int32_t(i));
-          if (value.kind() == StackValue::Constant &&
-              value.constant().isGCThing() &&
-              IsInsideNursery(value.constant().toGCThing())) {
-            frame.setDeferSync(false);
-            frame.syncStack(0);
-            break;
-          }
-        }
-      }
-      for (size_t i = 0; i < numStackInputs; i++) {
-        if (MonoInputUnboxed(i, inputTypes[i]) &&
-            frame.unboxedInput(i) == JSVAL_TYPE_UNKNOWN) {
-          masm.unboxNonDouble(i == 0 ? R0 : R1, MonoUnboxedInputReg(i),
-                              inputTypes[i]);
-        }
-      }
-      // Discarding the stub writes a call over a nop before it, or over its
-      // first bytes. The call returns to the stub offset.
-      bool patchHead = templ && templ->patchableHead();
-      uint32_t stubStart = masm.currentOffset();
-      uint32_t stubOffset = patchHead ? 0 : masm.nopPatchableToCall().offset();
-      bool clobbersSlotRegs = false;
-      if (handler.monoExitTable()) {
-        if (!EmitInlinedMonoStubWithExitTable(
-                handler.monoCx(), masm, handler.alloc(),
-                handler.script()->zoneFromAnyThread(), ic.stub, templ,
-                stackInputTypes, handler.monoExitStates(),
-                handler.monoExitJumps(), &clobbersSlotRegs)) {
-          return false;
-        }
-      } else if (!EmitInlinedMonoStub(handler.monoCx(), masm, handler.alloc(),
-                                      ic.stub, stackInputTypes,
-                                      handler.monoExitInputs(),
-                                      handler.monoExitFailures(),
-                                      &clobbersSlotRegs)) {
+    // Discarding the stub writes a call over a nop before it, or over its
+    // first bytes. The call returns to the stub offset.
+    bool patchHead = templ && templ->patchableHead();
+    uint32_t stubStart = masm.currentOffset();
+    uint32_t stubOffset = patchHead ? 0 : masm.nopPatchableToCall().offset();
+    GeneralRegisterSet clobbers;
+    if (handler.monoExitTable()) {
+      if (!EmitInlinedMonoStubWithExitTable(
+              handler.monoCx(), masm, handler.alloc(),
+              handler.script()->zoneFromAnyThread(), ic.stub, templ, inputs,
+              handler.monoExitStates(), handler.monoExitJumps(), &clobbers)) {
         return false;
       }
-      if (patchHead) {
-#ifdef JS_CODEGEN_X64
-        stubOffset = stubStart + Assembler::PatchWrite_NearCallSize();
-        while (masm.currentOffset() < stubOffset) {
-          masm.nop();
-        }
-#endif
-      }
-      if (clobbersSlotRegs) {
-        frame.forgetUnboxedSlots();
-      }
-      if (!handler.addMonoExit(stubOffset, pcOffset, *operands, frame)) {
-        return false;
-      }
-      frame.clearUnboxedInputs();
-      recordKnownTypes();
-      stats.disposition = MonoICDisposition::Inline;
-      *emitted = true;
-      return true;
-    }
-    if (stats.templateUse == MonoTemplateUse::Missing &&
-        !handler.addMissingMonoTemplate(ic.stub, stackInputTypes)) {
+    } else if (!EmitInlinedMonoStub(handler.monoCx(), masm, handler.alloc(),
+                                    ic.stub, inputs, handler.monoExitInputs(),
+                                    handler.monoExitFailures(), &clobbers)) {
       return false;
     }
+    if (patchHead) {
+#ifdef JS_CODEGEN_X64
+      stubOffset = stubStart + Assembler::PatchWrite_NearCallSize();
+      while (masm.currentOffset() < stubOffset) {
+        masm.nop();
+      }
+#endif
+    }
+    frame.forgetSlotLocations(clobbers);
+    if (!handler.addMonoExit(stubOffset, pcOffset, *operands, frame)) {
+      return false;
+    }
+    recordKnownTypes();
+    stats.disposition = MonoICDisposition::Inline;
+    *emitted = true;
+    return true;
+  }
+  if (contract->templateUse == MonoTemplateUse::Missing &&
+      !handler.addMissingMonoTemplate(ic.stub, inputs)) {
+    return false;
   }
 
   // Copies exit with every stack value stored.
-  reboxUnboxedInputs();
+  handler.leaveMonoRegion();
   frame.setDeferSync(false);
   frame.syncStack(0);
   if (!ic.stub) {
@@ -1285,7 +1294,7 @@ bool BaselineCompilerCodeGen::emitNextIC() {
     if (emitted) {
       return recordStats();
     }
-    reboxUnboxedInputs();
+    handler.leaveMonoRegion();
     frame.syncStack(0);
   }
 
@@ -5021,7 +5030,7 @@ bool BaselineCompilerCodeGen::emit_SetLocal() {
   uint32_t local = GET_LOCALNO(handler.pc());
   frame.storeLocalType(local);
   frame.storeStackValue(-1, frame.addressOfLocal(local), R0);
-  frame.forgetUnboxedSlot(StackValue::LocalSlot, local);
+  frame.forgetSlotLocation(StackValue::LocalSlot, local);
   return true;
 }
 
@@ -5051,7 +5060,7 @@ bool BaselineCompilerCodeGen::emitFormalArgAccess(JSOp op) {
       frame.syncStack(1);
       frame.storeArgType(arg);
       frame.storeStackValue(-1, frame.addressOfArg(arg), R0);
-      frame.forgetUnboxedSlot(StackValue::ArgSlot, arg);
+      frame.forgetSlotLocation(StackValue::ArgSlot, arg);
     }
 
     return true;
@@ -7668,9 +7677,21 @@ static bool MonoCanDeferSync(JSOp op) {
   }
 }
 
-// Whether the code of the op leaves the registers holding unboxed locals,
-// arguments and |this| alone and can't collect garbage, if its IC is inline.
-static bool MonoKeepsUnboxedSlots(JSOp op, JSScript* script) {
+// What the code of an op in monomorphic code does to the slot registers.
+enum class MonoOpContract : uint8_t {
+  // May use them, call or collect garbage, which ends the region.
+  Default,
+  // Leaves them alone and can't collect garbage.
+  Keeps,
+  // Takes its operands off the stack as the inputs of its IC, which leaves
+  // them alone if its stub is emitted inline, but for the registers it uses.
+  InlineIC,
+};
+
+static MonoOpContract MonoOpContractFor(JSOp op, JSScript* script) {
+  if (MonoCanDeferSync(op)) {
+    return MonoOpContract::InlineIC;
+  }
   switch (op) {
     case JSOp::GetLocal:
     case JSOp::SetLocal:
@@ -7693,47 +7714,284 @@ static bool MonoKeepsUnboxedSlots(JSOp op, JSScript* script) {
     case JSOp::Int32:
     case JSOp::Double:
     case JSOp::String:
-      return true;
+      return MonoOpContract::Keeps;
     case JSOp::GetArg:
     case JSOp::SetArg:
-      return !script->argsObjAliasesFormals();
+      return script->argsObjAliasesFormals() ? MonoOpContract::Default
+                                             : MonoOpContract::Keeps;
     case JSOp::FunctionThis:
-      return script->strict();
+      return script->strict() ? MonoOpContract::Keeps : MonoOpContract::Default;
     default:
-      return MonoCanDeferSync(op);
+      return MonoOpContract::Default;
   }
 }
 
-// Whether the IC of the op is emitted inline with its operands in registers,
-// so that the values below them need not be stored first.
-bool BaselineCompiler::monoInlinesIC(JSOp op) {
-  if (!MonoCanDeferSync(op)) {
-    return false;
-  }
+bool BaselineCompiler::monoInlinesIC(jsbytecode* pc, uint32_t* entryIndex,
+                                     size_t* numInputs) {
   JSScript* script = handler.script();
-  uint32_t pcOffset = script->pcToOffset(handler.pc());
+  uint32_t pcOffset = script->pcToOffset(pc);
   ICScript* icScript = script->jitScript()->icScript();
-  for (uint32_t i = handler.icEntryIndex(); i < icScript->numICEntries(); i++) {
-    uint32_t entryPcOffset = icScript->fallbackStub(i)->pcOffset();
+  for (; *entryIndex < icScript->numICEntries(); (*entryIndex)++) {
+    uint32_t entryPcOffset = icScript->fallbackStub(*entryIndex)->pcOffset();
     if (entryPcOffset < pcOffset) {
       continue;
     }
     if (entryPcOffset > pcOffset) {
       return false;
     }
-    const MonoIC& ic = handler.monoIC(i);
+    const MonoIC& ic = handler.monoIC(*entryIndex);
     if (!ic.info) {
       return false;
     }
     CacheKind kind = ic.info->kind();
-    mozilla::Maybe<MonoOperands> operands =
-        MonoOperandsFor(kind, NumInputsForCacheKind(kind));
+    *numInputs = NumInputsForCacheKind(kind);
+    mozilla::Maybe<MonoOperands> operands = MonoOperandsFor(kind, *numInputs);
     CacheOp noInlineOp;
     return operands &&
            (*operands == MonoOperands::R0 || *operands == MonoOperands::R0R1) &&
            WhyNotInlineMonoStub(ic, &noInlineOp) == MonoNoInline::None;
   }
   return false;
+}
+
+bool BaselineCompiler::enterMonoOp(JSOp op, bool jumpTarget) {
+  JSScript* script = handler.script();
+  MonoOpContract opContract = MonoOpContractFor(op, script);
+
+  // Not leaves out its IC for a boolean.
+  bool callsIC =
+      op != JSOp::Not || !frame.stackValueHasKnownType(-1, JSVAL_TYPE_BOOLEAN);
+  uint32_t entryIndex = handler.icEntryIndex();
+  size_t numInputs = 0;
+  bool inlinesIC = opContract == MonoOpContract::InlineIC && callsIC &&
+                   monoInlinesIC(handler.pc(), &entryIndex, &numInputs);
+  BaselineCompilerHandler::MonoStubContract contract;
+  if (inlinesIC) {
+    if (!ResolveMonoStub(handler, runtime, entryIndex, numInputs,
+                         MonoUnboxesValues(), &contract)) {
+      return false;
+    }
+    inlinesIC = contract.inlined;
+    handler.setOpStubContract(contract);
+  }
+  if (opContract == MonoOpContract::InlineIC && callsIC && !inlinesIC) {
+    opContract = MonoOpContract::Default;
+  }
+  frame.setDeferSync(inlinesIC);
+
+  if (jumpTarget || opContract == MonoOpContract::Default) {
+    handler.leaveMonoRegion();
+  }
+  if (!MonoUnboxesValues() || opContract == MonoOpContract::Default) {
+    return true;
+  }
+  if (!handler.inMonoRegion() && !planMonoRegion()) {
+    return false;
+  }
+  if (inlinesIC) {
+    uint32_t pcOffset = script->pcToOffset(handler.pc());
+    for (size_t i = 0; i < std::min(numInputs, size_t(2)); i++) {
+      const MonoInput& input = contract.inputs[i];
+      frame.setOpInput(i, input.unboxed ? input.type : JSVAL_TYPE_UNKNOWN,
+                       handler.monoSlotReg(pcOffset, i));
+    }
+  }
+  return true;
+}
+
+bool BaselineCompiler::planMonoRegion() {
+  JSScript* script = handler.script();
+
+  // The locals, arguments and |this| on the stack, or Stack for other values.
+  struct SlotRef {
+    StackValue::Kind kind;
+    uint32_t slot;
+    bool operator==(const SlotRef& other) const {
+      return kind == other.kind && slot == other.slot;
+    }
+  };
+  static constexpr SlotRef Other{StackValue::Stack, 0};
+  Vector<SlotRef, 16, SystemAllocPolicy> stack;
+  for (size_t i = 0; i < frame.stackDepth(); i++) {
+    const StackValue& val =
+        frame.peekValue(int32_t(i) - int32_t(frame.stackDepth()));
+    SlotRef ref = Other;
+    switch (val.kind()) {
+      case StackValue::LocalSlot:
+        ref = {StackValue::LocalSlot, val.localSlot()};
+        break;
+      case StackValue::ArgSlot:
+        ref = {StackValue::ArgSlot, val.argSlot()};
+        break;
+      case StackValue::ThisSlot:
+        ref = {StackValue::ThisSlot, 0};
+        break;
+      default:
+        break;
+    }
+    if (!stack.append(ref)) {
+      return false;
+    }
+  }
+
+  // The uses of a slot as an input from one to the last before a store to it,
+  // by op index within the region.
+  struct Interval {
+    SlotRef slot;
+    uint32_t start;
+    uint32_t end;
+    uint32_t numUses;
+    bool open;
+    uint8_t slotReg;
+  };
+  struct Use {
+    uint32_t pcOffset;
+    uint8_t input;
+    uint32_t interval;
+  };
+  Vector<Interval, 16, SystemAllocPolicy> intervals;
+  Vector<Use, 16, SystemAllocPolicy> uses;
+  auto addUse = [&](SlotRef slot, uint32_t index, uint32_t pcOffset,
+                    size_t input) {
+    size_t i = 0;
+    while (i < intervals.length() &&
+           !(intervals[i].open && intervals[i].slot == slot)) {
+      i++;
+    }
+    if (i == intervals.length() &&
+        !intervals.append(Interval{slot, index, index, 0, true,
+                                   CompilerFrameInfo::NoSlotReg})) {
+      return false;
+    }
+    intervals[i].end = index;
+    intervals[i].numUses++;
+    return uses.append(Use{pcOffset, uint8_t(input), uint32_t(i)});
+  };
+  auto store = [&](SlotRef slot) {
+    for (Interval& interval : intervals) {
+      if (interval.slot == slot) {
+        interval.open = false;
+      }
+    }
+  };
+  auto popPush = [&](size_t popped, size_t pushed) {
+    MOZ_ASSERT(popped <= stack.length());
+    stack.shrinkBy(popped);
+    return stack.appendN(Other, pushed);
+  };
+  auto forgetBelow = [&](size_t keep) {
+    for (size_t i = keep; i < stack.length(); i++) {
+      stack[stack.length() - 1 - i] = Other;
+    }
+  };
+
+  uint32_t entryIndex = handler.icEntryIndex();
+  BytecodeLocation begin(script, handler.pc());
+  BytecodeLocation end(script, script->codeEnd());
+  uint32_t index = 0;
+  for (BytecodeLocation loc : BytecodeLocationRange(begin, end)) {
+    BytecodeInfo* info = handler.analysis().maybeInfo(loc.toRawBytecode());
+    if (!info || (index > 0 && info->jumpTarget)) {
+      break;
+    }
+    JSOp op = loc.getOp();
+    MonoOpContract contract = MonoOpContractFor(op, script);
+    if (contract == MonoOpContract::Default) {
+      break;
+    }
+
+    // Ops start with at most the top two values not stored.
+    forgetBelow(2);
+
+    uint32_t pcOffset = loc.bytecodeToOffset(script);
+    size_t numUses = StackUses(op, loc.toRawBytecode());
+    size_t numDefs = StackDefs(op);
+    bool ok = true;
+    bool callsIC = false;
+    switch (op) {
+      case JSOp::GetLocal:
+        ok = stack.append(SlotRef{StackValue::LocalSlot, loc.local()});
+        break;
+      case JSOp::GetArg:
+      case JSOp::GetFrameArg:
+        ok = stack.append(SlotRef{StackValue::ArgSlot, loc.arg()});
+        break;
+      case JSOp::FunctionThis:
+        ok = stack.append(SlotRef{StackValue::ThisSlot, 0});
+        break;
+      case JSOp::SetLocal:
+      case JSOp::SetArg:
+        store(op == JSOp::SetLocal ? SlotRef{StackValue::LocalSlot, loc.local()}
+                                   : SlotRef{StackValue::ArgSlot, loc.arg()});
+        forgetBelow(1);
+        break;
+      case JSOp::Dup2:
+        forgetBelow(0);
+        ok = popPush(0, 2);
+        break;
+      default:
+        if (contract == MonoOpContract::InlineIC) {
+          size_t numInputs;
+          if (!monoInlinesIC(loc.toRawBytecode(), &entryIndex, &numInputs)) {
+            callsIC = true;
+            break;
+          }
+          MOZ_ASSERT(numInputs <= numUses);
+          for (size_t i = 0; i < std::min(numInputs, size_t(2)); i++) {
+            SlotRef ref = stack[stack.length() - numInputs + i];
+            if (ref.kind != StackValue::Stack &&
+                !addUse(ref, index, pcOffset, i)) {
+              return false;
+            }
+          }
+        }
+        ok = popPush(numUses, numDefs);
+        break;
+    }
+    if (!ok) {
+      return false;
+    }
+    if (callsIC) {
+      break;
+    }
+    index++;
+  }
+
+  // Gives the intervals of slots used more than once a slot register free
+  // from their start, in the order they start.
+  size_t numSlotRegs = MonoSlotRegs().size();
+  for (size_t i = 0; i < intervals.length(); i++) {
+    Interval& interval = intervals[i];
+    if (interval.numUses < 2) {
+      continue;
+    }
+    bool taken[CompilerFrameInfo::MaxSlotRegs] = {};
+    for (size_t j = 0; j < i; j++) {
+      const Interval& other = intervals[j];
+      if (other.slotReg != CompilerFrameInfo::NoSlotReg &&
+          other.end >= interval.start) {
+        taken[other.slotReg] = true;
+      }
+    }
+    for (size_t reg = 0; reg < numSlotRegs; reg++) {
+      if (!taken[reg]) {
+        interval.slotReg = uint8_t(reg);
+        break;
+      }
+    }
+  }
+
+  BaselineCompilerHandler::MonoSlotUseVector slotUses;
+  for (const Use& use : uses) {
+    uint8_t slotReg = intervals[use.interval].slotReg;
+    if (slotReg != CompilerFrameInfo::NoSlotReg &&
+        !slotUses.append(BaselineCompilerHandler::MonoSlotUse{
+            use.pcOffset, use.input, slotReg})) {
+      return false;
+    }
+  }
+  handler.enterMonoRegion(std::move(slotUses));
+  return true;
 }
 
 bool BaselineCompiler::mergeSlotTypesForJumps(BytecodeLocation loc) {
@@ -7914,16 +8172,8 @@ bool BaselineCompiler::emitBody() {
                                     handler.column(), frame);
     }
 
-    if (handler.isMono()) {
-      bool inlinesIC = monoInlinesIC(op);
-      frame.setDeferSync(inlinesIC);
-      // Not leaves out its IC for a boolean.
-      bool callsIC = op != JSOp::Not ||
-                     !frame.stackValueHasKnownType(-1, JSVAL_TYPE_BOOLEAN);
-      frame.setUnboxInputs(inlinesIC && callsIC && MonoUnboxesValues());
-      if (info->jumpTarget || !MonoKeepsUnboxedSlots(op, script)) {
-        frame.forgetUnboxedSlots();
-      }
+    if (handler.isMono() && !enterMonoOp(op, info->jumpTarget)) {
+      return false;
     }
 
 #define EMIT_OP(OP, ...)                                \
@@ -7941,9 +8191,8 @@ bool BaselineCompiler::emitBody() {
 #undef EMIT_OP
 
     frame.setDeferSync(false);
-    MOZ_ASSERT(frame.unboxedInput(0) == JSVAL_TYPE_UNKNOWN &&
-               frame.unboxedInput(1) == JSVAL_TYPE_UNKNOWN);
-    frame.clearUnboxedInputs();
+    frame.clearOpInputs();
+    handler.clearOpStubContract();
 
     BytecodeLocation loc(script, handler.pc());
     fallsThrough = loc.fallsThrough();

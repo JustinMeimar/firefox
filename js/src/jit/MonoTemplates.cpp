@@ -181,7 +181,7 @@ using TemplateKeySuffix = Vector<uint8_t, 64, SystemAllocPolicy>;
 // differ, and the uses of its fields. Returns false on OOM, and true with
 // *supported false if no template can hold its fields.
 static bool BuildKeySuffix(ICCacheIRStub* stub,
-                           mozilla::Span<const JSValueType> inputTypes,
+                           mozilla::Span<const MonoInput> inputs,
                            TemplateFieldVector& fields,
                            TemplateKeySuffix& suffix, bool* supported) {
   *supported = false;
@@ -205,11 +205,12 @@ static bool BuildKeySuffix(ICCacheIRStub* stub,
   }
   *supported = true;
 
-  if (!suffix.append(uint8_t(inputTypes.size()))) {
+  if (!suffix.append(uint8_t(inputs.size()))) {
     return false;
   }
-  for (JSValueType type : inputTypes) {
-    if (!suffix.append(uint8_t(type))) {
+  for (const MonoInput& input : inputs) {
+    if (!suffix.append(uint8_t(input.type)) ||
+        !suffix.append(uint8_t(input.unboxed))) {
       return false;
     }
   }
@@ -289,9 +290,8 @@ MonoStubTemplate* MonoStubTemplate::New(const Parts& parts) {
   if (!raw) {
     return nullptr;
   }
-  auto* templ = new (raw)
-      MonoStubTemplate(parts.hash, parts.keySuffixLength, parts.rejected,
-                       parts.clobbersSlotRegs);
+  auto* templ = new (raw) MonoStubTemplate(parts.hash, parts.keySuffixLength,
+                                           parts.rejected, parts.clobbers);
 
   Offset cursor = templ->initElements(jumpsOffset(), parts.jumps);
   templ->holesOffset_ = cursor;
@@ -441,7 +441,7 @@ static uint64_t Sentinel(const TemplateField& field, size_t index,
 class MOZ_RAII js::jit::MonoStubTemplateBuilder {
   JSContext* cx_;
   ICCacheIRStub* stub_;
-  mozilla::Span<const JSValueType> inputTypes_;
+  mozilla::Span<const MonoInput> inputs_;
   const TemplateFieldVector& fields_;
 
   struct Compile {
@@ -451,7 +451,7 @@ class MOZ_RAII js::jit::MonoStubTemplateBuilder {
     Vector<MonoStubTemplate::PendingJump, 4, SystemAllocPolicy> jumps;
     CompactBufferWriter exitStates;
     MonoExitJumpVector exitJumps;
-    bool clobbersSlotRegs = false;
+    GeneralRegisterSet clobbers;
   };
   Compile compiles_[NumTemplateCompiles];
 
@@ -476,9 +476,9 @@ class MOZ_RAII js::jit::MonoStubTemplateBuilder {
 
  public:
   MonoStubTemplateBuilder(JSContext* cx, ICCacheIRStub* stub,
-                          mozilla::Span<const JSValueType> inputTypes,
+                          mozilla::Span<const MonoInput> inputs,
                           const TemplateFieldVector& fields)
-      : cx_(cx), stub_(stub), inputTypes_(inputTypes), fields_(fields) {}
+      : cx_(cx), stub_(stub), inputs_(inputs), fields_(fields) {}
 
   // Builds the template whose key the parts hold, or a rejected one if no
   // template can be built for the key. Returns nullptr on OOM.
@@ -511,13 +511,13 @@ bool MonoStubTemplateBuilder::compile(size_t index, TempAllocator& alloc,
   InlinedInputVector origInputs;
   InlinedFailureVector failures;
   if (!compiler.init(info->kind()) ||
-      !compiler.compileInline(inputTypes_, origInputs, failures)) {
+      !compiler.compileInline(inputs_, origInputs, failures)) {
     return false;
   }
   if (masm.oom()) {
     return false;
   }
-  compile.clobbersSlotRegs = compiler.clobbersMonoSlotRegs();
+  compile.clobbers = compiler.clobberedMonoSlotRegs();
   if (compiler.templateRejected() || masm.hasConstantPoolEntries() ||
       masm.numCodeLabels() != 0 || masm.embedsNurseryPointers()) {
     *rejected = true;
@@ -719,7 +719,7 @@ bool MonoStubTemplateBuilder::buildParts(TempAllocator& alloc,
   }
 
   const Compile& first = compiles_[0];
-  parts->clobbersSlotRegs = first.clobbersSlotRegs;
+  parts->clobbers = first.clobbers;
   size_t length = first.masm->size();
   for (size_t i = 1; i < NumTemplateCompiles; i++) {
     const Compile& other = compiles_[i];
@@ -817,7 +817,7 @@ bool MonoStubTemplateBuilder::buildParts(TempAllocator& alloc,
 #endif  // JS_CODEGEN_X64
 
 bool MonoStubTemplates::lookup(JSContext* cx, ICCacheIRStub* stub,
-                               mozilla::Span<const JSValueType> inputTypes,
+                               mozilla::Span<const MonoInput> inputs,
                                const MonoStubTemplate** templ,
                                MonoTemplateUse* use) {
   *templ = nullptr;
@@ -827,7 +827,7 @@ bool MonoStubTemplates::lookup(JSContext* cx, ICCacheIRStub* stub,
   TemplateFieldVector fields;
   TemplateKeySuffix suffix;
   bool supported;
-  if (!BuildKeySuffix(stub, inputTypes, fields, suffix, &supported)) {
+  if (!BuildKeySuffix(stub, inputs, fields, suffix, &supported)) {
     return false;
   }
   if (!supported) {
@@ -860,7 +860,7 @@ bool MonoStubTemplates::lookup(JSContext* cx, ICCacheIRStub* stub,
     *use = MonoTemplateUse::Missing;
     return true;
   } else {
-    MonoStubTemplateBuilder builder(cx, stub, inputTypes, fields);
+    MonoStubTemplateBuilder builder(cx, stub, inputs, fields);
     UniquePtr<MonoStubTemplate> built(
         builder.build({.key = lookup.key,
                        .keySuffixLength = uint32_t(suffix.length()),
