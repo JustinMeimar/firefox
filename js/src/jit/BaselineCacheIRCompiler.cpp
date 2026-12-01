@@ -1106,12 +1106,12 @@ bool BaselineCacheIRCompiler::emitStoreSlotShared(bool isFixed,
 
   if (isFixed) {
     BaseIndex slot(obj, scratch1, TimesOne);
-    EmitPreBarrier(masm, slot, MIRType::Value);
+    emitValuePreBarrier(slot);
     masm.storeValue(val, slot);
   } else {
     masm.loadPtr(Address(obj, NativeObject::offsetOfSlots()), scratch2.ref());
     BaseIndex slot(scratch2.ref(), scratch1, TimesOne);
-    EmitPreBarrier(masm, slot, MIRType::Value);
+    emitValuePreBarrier(slot);
     masm.storeValue(val, slot);
   }
 

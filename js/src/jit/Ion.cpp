@@ -210,6 +210,10 @@ bool JitRuntime::generateTrampolines(JSContext* cx) {
   uint32_t monoExitsEnd = masm.currentOffset();
   rangeRecorder.recordOffset("Trampoline: MonoStubExits");
 
+  JitSpew(JitSpew_Codegen, "# Emitting mono thunks");
+  generateMonoThunks(cx, masm);
+  rangeRecorder.recordOffset("Trampoline: MonoThunks");
+
   JitSpew(JitSpew_Codegen, "# Emitting double-to-int32-value stub");
   generateDoubleToInt32ValueStub(masm);
   rangeRecorder.recordOffset("Trampoline: DoubleToInt32ValueStub");

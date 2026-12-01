@@ -29,6 +29,8 @@ enum class UnaryMathFunction : uint8_t;
 
 namespace jit {
 
+enum class MonoThunk : uint8_t;
+
 class BaselineCacheIRCompiler;
 class CacheIRStubInfo;
 class ICCacheIRStub;
@@ -906,6 +908,28 @@ class MOZ_RAII CacheIRCompiler {
   // Checks the output has the result type of the last op of the stub.
   void debugAssertResultType(CacheOp lastOp);
 
+  // Whether the stub calls thunks for its rare paths instead of emitting them
+  // inline.
+  bool callsMonoThunks() const;
+
+  void pushMonoThunkArg(Register reg) { masm.push(reg); }
+  void pushMonoThunkArg(ValueOperand val) { masm.pushValue(val); }
+
+  template <typename... Args>
+  void callMonoThunk(MonoThunk thunk, Args... args) {
+    MOZ_ASSERT(callsMonoThunks());
+    (pushMonoThunkArg(args), ...);
+    emitMonoThunkCall(thunk);
+  }
+  void emitMonoThunkCall(MonoThunk thunk);
+
+  template <typename T>
+  void emitValuePreBarrier(const T& addr);
+
+  // As the masm method, but stubs that call thunks don't branch to slowCheck.
+  void emitBranchIfObjectEmulatesUndefined(Register obj, Register scratch,
+                                           Label* slowCheck, Label* label);
+
   template <typename T>
   void emitPostBarrierSlot(Register obj, const T& val, Register scratch) {
     emitPostBarrierShared(obj, val, scratch, InvalidReg);
@@ -1610,6 +1634,18 @@ class CacheIRStubInfo {
   void replaceStubRawValueBits(uint8_t* stubData, uint32_t offset,
                                uint64_t oldBits, uint64_t newBits) const;
 };
+
+// Emits the post barrier of a store of val into a slot of obj, or into its
+// element at index unless index is InvalidReg, saving the registers in save
+// around the call.
+void EmitPostWriteBarrier(MacroAssembler& masm, JSRuntime* rt, Register obj,
+                          const TypedOrValueRegister& val, Register index,
+                          Register scratch, const LiveRegisterSet& save);
+
+// The call of the post-barrier above, made once its filters have passed.
+void EmitPostWriteBarrierCall(MacroAssembler& masm, JSRuntime* rt, Register obj,
+                              Register index, Register scratch,
+                              const LiveRegisterSet& save);
 
 template <typename T>
 void TraceCacheIRStub(JSTracer* trc, T* stub, const CacheIRStubInfo* stubInfo);

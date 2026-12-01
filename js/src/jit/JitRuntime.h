@@ -174,6 +174,10 @@ class JitRuntime {
   // Thunk that the exits of monomorphic Baseline code with an exit table call.
   WriteOnceData<uint32_t> monoBailoutOffset_{0};
 
+  using MonoThunkOffsets =
+      mozilla::EnumeratedArray<MonoThunk, uint32_t, size_t(MonoThunk::Count)>;
+  MonoThunkOffsets monoThunkOffsets_ = {};
+
   // Templates of the inline stubs of monomorphic Baseline code, which compiles
   // on any thread look up.
   mutable MonoStubTemplates monoStubTemplates_;
@@ -264,6 +268,7 @@ class JitRuntime {
   void generateLazyLinkStub(MacroAssembler& masm);
   void generateInterpreterStub(MacroAssembler& masm);
   void generateMonoStubExits(MacroAssembler& masm);
+  void generateMonoThunks(JSContext* cx, MacroAssembler& masm);
   void generateDoubleToInt32ValueStub(MacroAssembler& masm);
   void generateProfilerExitFrameTailStub(MacroAssembler& masm,
                                          Label* profilerExitTail);
@@ -476,6 +481,10 @@ class JitRuntime {
   }
   TrampolinePtr monoBailout() const {
     return trampolineCode(monoBailoutOffset_);
+  }
+  TrampolinePtr monoThunk(MonoThunk thunk) const {
+    MOZ_ASSERT(monoThunkOffsets_[thunk]);
+    return trampolineCode(monoThunkOffsets_[thunk]);
   }
   MonoStubTemplates& monoStubTemplates() const { return monoStubTemplates_; }
 
