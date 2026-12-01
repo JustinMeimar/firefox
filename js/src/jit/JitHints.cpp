@@ -54,7 +54,13 @@ bool JitHintsMap::recordIonCompilation(JSScript* script) {
     return true;
   }
 
-  monoHintMap_.remove(key);
+  uint32_t threshold = IonHintEagerThresholdValue(
+      script->warmUpCountAtLastICStub(),
+      script->jitScript()->hasPretenuredAllocSites());
+
+  if (threshold < JitOptions.baselineMonoMinIonThreshold) {
+    monoHintMap_.remove(key);
+  }
 
   // Only add hints for scripts that will be eager baseline compiled.
   if (!baselineHintMap_.mightContain(key)) {
@@ -72,10 +78,6 @@ bool JitHintsMap::recordIonCompilation(JSScript* script) {
       return false;
     }
   }
-
-  uint32_t threshold = IonHintEagerThresholdValue(
-      script->warmUpCountAtLastICStub(),
-      script->jitScript()->hasPretenuredAllocSites());
 
   // Megamorphic hints cause ICs to transition sooner, lowering
   // warmUpCountAtLastICStub. Allow the threshold to decrease in that case.

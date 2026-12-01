@@ -84,6 +84,7 @@ struct DefaultJitOptions {
   bool baselineMonoExitTables;
   bool baselineMonoCapScriptLength;
   uint32_t baselineMonoMaxScriptLength;
+  uint32_t baselineMonoMinIonThreshold;
   bool ion;
   bool jitForTrustedPrincipals;
   bool nativeRegExp;

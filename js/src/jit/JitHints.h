@@ -208,8 +208,9 @@ class JitHintsMap {
    * fallback is entered although it has a stub, in any instance of the
    * script, as monomorphic code would have failed there. Their wait in the
    * interpreter pays off only if they run long in Baseline, so a script loses
-   * its hint when Ion compiles it, when its monomorphic code fails, or when
-   * its set is empty, and the map is cleared when it grows too large.
+   * its hint when Ion compiles it before its last IC stub would let Ion
+   * compile it late, when its monomorphic code fails, or when its set is
+   * empty, and the map is cleared when it grows too large.
    */
   using ScriptToMonoHintMap =
       HashMap<ScriptKey, MonoHint, js::DefaultHasher<ScriptKey>,

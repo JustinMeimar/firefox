@@ -203,6 +203,10 @@ DefaultJitOptions::DefaultJitOptions() {
   SET_DEFAULT(baselineMonoCapScriptLength, false);
   SET_DEFAULT(baselineMonoMaxScriptLength, 2048);
 
+  // Ion compiling a script keeps its monomorphic hint if the script's eager
+  // Ion threshold is at least this. By default it never does.
+  SET_DEFAULT(baselineMonoMinIonThreshold, UINT32_MAX);
+
   // Whether Warp should use ICs instead of transpiling Baseline CacheIR.
   SET_DEFAULT(forceInlineCaches, false);
 
