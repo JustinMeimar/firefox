@@ -375,6 +375,27 @@ bool MonoStubTemplate::instantiate(MacroAssembler& masm, JS::Zone* zone,
 #endif
 }
 
+bool MonoStubTemplate::patchableHead() const {
+#ifdef JS_CODEGEN_X64
+  uint32_t callSize = Assembler::PatchWrite_NearCallSize();
+  for (const Hole& hole : holes()) {
+    if ((hole.kind == HoleKind::GCThingField ||
+         hole.kind == HoleKind::BoxedGCThingField) &&
+        hole.offset < callSize) {
+      return false;
+    }
+  }
+  for (const PendingJump& jump : jumps()) {
+    if (jump.offset < callSize + sizeof(int32_t)) {
+      return false;
+    }
+  }
+  return true;
+#else
+  return false;
+#endif
+}
+
 #ifdef JS_CODEGEN_X64
 
 static constexpr size_t NumTemplateCompiles = 3;

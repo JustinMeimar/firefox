@@ -925,7 +925,14 @@ void BaselineScript::discardMonoStubs(JSRuntime* rt) {
   for (uint32_t i = 0; i < numMonoInlineStubs_; i++) {
     const MonoInlineStub& stub = monoInlineStubs_[i];
     uint8_t* exit = stub.exitOffset ? method_->raw() + stub.exitOffset : bailout;
+#ifdef JS_CODEGEN_X64
+    uint8_t* call = method_->raw() + stub.stubOffset -
+                    Assembler::PatchWrite_NearCallSize();
+    Assembler::PatchWrite_NearCall(CodeLocationLabel(call),
+                                   CodeLocationLabel(exit));
+#else
     MacroAssembler::patchNopToCall(method_->raw() + stub.stubOffset, exit);
+#endif
   }
 }
 

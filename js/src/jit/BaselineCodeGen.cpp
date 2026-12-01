@@ -1139,7 +1139,11 @@ bool BaselineCompilerCodeGen::emitMonoIC(uint32_t entryIndex,
                               inputTypes[i]);
         }
       }
-      uint32_t stubOffset = masm.nopPatchableToCall().offset();
+      // Discarding the stub writes a call over a nop before it, or over its
+      // first bytes. The call returns to the stub offset.
+      bool patchHead = templ && templ->patchableHead();
+      uint32_t stubStart = masm.currentOffset();
+      uint32_t stubOffset = patchHead ? 0 : masm.nopPatchableToCall().offset();
       bool clobbersSlotRegs = false;
       if (handler.monoExitTable()) {
         if (!EmitInlinedMonoStubWithExitTable(
@@ -1155,6 +1159,14 @@ bool BaselineCompilerCodeGen::emitMonoIC(uint32_t entryIndex,
                                       handler.monoExitFailures(),
                                       &clobbersSlotRegs)) {
         return false;
+      }
+      if (patchHead) {
+#ifdef JS_CODEGEN_X64
+        stubOffset = stubStart + Assembler::PatchWrite_NearCallSize();
+        while (masm.currentOffset() < stubOffset) {
+          masm.nop();
+        }
+#endif
       }
       if (clobbersSlotRegs) {
         frame.forgetUnboxedSlots();

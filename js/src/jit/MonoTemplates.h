@@ -188,6 +188,10 @@ class alignas(uintptr_t) MonoStubTemplate final
   bool rejected() const { return rejected_; }
   bool clobbersSlotRegs() const { return clobbersSlotRegs_; }
 
+  // Whether the first bytes of the code, which discarding an instance writes a
+  // call over, hold no GC thing or jump.
+  bool patchableHead() const;
+
   // Appends the code for the stub with the given stub data, its encoded exit
   // states and its jumps to them. Returns false on OOM.
   [[nodiscard]] bool instantiate(MacroAssembler& masm, JS::Zone* zone,
