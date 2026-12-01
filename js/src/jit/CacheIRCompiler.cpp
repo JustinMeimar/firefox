@@ -2694,10 +2694,11 @@ bool CacheIRCompiler::emitCheckWeakValueResultForFixedSlot(
     ObjOperandId objId, uint32_t offsetOffset, uint32_t valOffset) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
 
-  // Ion IC stubs use a strong reference for UncheckedLoadWeakValueResult and
-  // UncheckedLoadWeakObjectResult (the value is baked into IC JIT code as a
-  // constant), so we don't need this check there.
-  if (isIon()) {
+  // Ion IC stubs and inline stubs use a strong reference for
+  // UncheckedLoadWeakValueResult and UncheckedLoadWeakObjectResult (the value
+  // is baked into IC JIT code as a constant), so we don't need this check
+  // there.
+  if (isIon() || allocator.inlined()) {
     return true;
   }
 
@@ -2723,10 +2724,11 @@ bool CacheIRCompiler::emitCheckWeakValueResultForDynamicSlot(
     ObjOperandId objId, uint32_t offsetOffset, uint32_t valOffset) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
 
-  // Ion IC stubs use a strong reference for UncheckedLoadWeakValueResult and
-  // UncheckedLoadWeakObjectResult (the value is baked into IC JIT code as a
-  // constant), so we don't need this check there.
-  if (isIon()) {
+  // Ion IC stubs and inline stubs use a strong reference for
+  // UncheckedLoadWeakValueResult and UncheckedLoadWeakObjectResult (the value
+  // is baked into IC JIT code as a constant), so we don't need this check
+  // there.
+  if (isIon() || allocator.inlined()) {
     return true;
   }
 
