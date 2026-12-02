@@ -24,6 +24,7 @@
 #include "jit/CacheIRReader.h"
 #include "jit/CacheIRWriter.h"
 #include "jit/Invalidation.h"
+#include "jit/IonOptimizationLevels.h"
 #include "jit/JitcodeMap.h"
 #include "jit/JitFrames.h"
 #include "jit/JitRuntime.h"
@@ -1126,6 +1127,81 @@ bool js::jit::MaybeDiscardFailedMonoBaseline(JSContext* cx, JSScript* script) {
   BaselineScript* cleared =
       script->jitScript()->clearBaselineScript(cx->gcContext(), script);
   MOZ_ASSERT(cleared == baselineScript);
+  BaselineScript::Destroy(cx->gcContext(), cleared);
+  return true;
+}
+
+void js::jit::ScheduleMonoRecompile(JSScript* script, uint32_t threshold) {
+  JitScript* jitScript = script->jitScript();
+  if (threshold <= jitScript->warmUpCount() ||
+      threshold >= jitScript->ionThreshold()) {
+    return;
+  }
+  jitScript->setIonThreshold(threshold);
+  jitScript->setMonoRecompilePending(true);
+}
+
+bool js::jit::MaybeRecompileMono(JSContext* cx, HandleScript script) {
+  JitScript* jitScript = script->jitScript();
+  MOZ_ASSERT(jitScript->monoRecompilePending());
+  jitScript->setMonoRecompilePending(false);
+  jitScript->setIonThreshold(
+      OptimizationInfo::baseWarmUpThresholdForScript(cx, script));
+  if (jitScript->monoRecompiling() || !script->hasBaselineScript() ||
+      script->baselineScript()->isMono()) {
+    return true;
+  }
+
+  // ICs that attached stubs in the later half of the warm-up may still be
+  // attaching their first ones, so wait as long again.
+  uint32_t warmUp = jitScript->warmUpCount();
+  if (jitScript->warmUpCountAtLastICStub() > warmUp / 2) {
+    ScheduleMonoRecompile(script, 2 * warmUp);
+    return true;
+  }
+  if (MonoReasonFor(cx, script, /* compileDebugInstrumentation = */ false) !=
+      MonoScriptReason::Mono) {
+    return true;
+  }
+  BaselineScript* baselineScript = script->baselineScript();
+  if (baselineScript->monoStatsId()) {
+    LogMonoScriptEvent("recompile", script, baselineScript);
+  }
+  return DispatchMonoRecompile(cx, script);
+}
+
+bool js::jit::MonoRecompileBlocked(JSContext* cx, JSScript* script) {
+  return script->hasBaselineScript() && !script->baselineScript()->isMono() &&
+         CountBaselineCodeFrames(cx, script);
+}
+
+bool js::jit::PrepareMonoRecompileLink(JSContext* cx, JSScript* script) {
+  if (!script->hasBaselineScript()) {
+    return false;
+  }
+  BaselineScript* baselineScript = script->baselineScript();
+  if (baselineScript->isMono()) {
+    return false;
+  }
+  const char* dropped = nullptr;
+  if (script->isDebuggee() || baselineScript->hasDebugInstrumentation()) {
+    dropped = "recompile-dropped-debug";
+  } else if (baselineScript->hasPendingIonCompileTask() ||
+             script->hasIonScript() || script->isIonCompilingOffThread()) {
+    dropped = "recompile-dropped-ion";
+  }
+  MOZ_ASSERT(!CountBaselineCodeFrames(cx, script));
+  if (dropped) {
+    if (baselineScript->monoStatsId()) {
+      LogMonoScriptEvent(dropped, script, baselineScript);
+    }
+    return false;
+  }
+  if (baselineScript->monoStatsId()) {
+    LogMonoScriptEvent("replace", script, baselineScript);
+  }
+  BaselineScript* cleared =
+      script->jitScript()->clearBaselineScript(cx->gcContext(), script);
   BaselineScript::Destroy(cx->gcContext(), cleared);
   return true;
 }

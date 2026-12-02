@@ -541,6 +541,10 @@ using BaselineOptions = EnumFlags<BaselineOption>;
 bool DispatchOffThreadBaselineBatchEager(JSContext* cx);
 bool DispatchOffThreadBaselineBatch(JSContext* cx);
 
+// Compiles the script, which has Baseline code with IC chains, monomorphic off
+// thread to replace that code. Returns false on OOM.
+[[nodiscard]] bool DispatchMonoRecompile(JSContext* cx, HandleScript script);
+
 MethodStatus BaselineCompile(JSContext* cx, JSScript* script,
                              BaselineOptions options);
 

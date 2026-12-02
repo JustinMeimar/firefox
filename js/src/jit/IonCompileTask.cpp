@@ -133,8 +133,9 @@ void jit::AttachFinishedCompilations(JSContext* cx) {
 
   AutoLockHelperThreadState lock;
 
+  size_t blockedBaselineTasks;
   while (true) {
-    AttachFinishedBaselineCompilations(cx, lock);
+    blockedBaselineTasks = AttachFinishedBaselineCompilations(cx, lock);
 
     MoveFinishedTasksToLazyLinkList(rt, lock);
 
@@ -148,7 +149,8 @@ void jit::AttachFinishedCompilations(JSContext* cx) {
     // again.
   }
 
-  MOZ_ASSERT(!rt->jitRuntime()->numFinishedOffThreadTasks());
+  MOZ_ASSERT(rt->jitRuntime()->numFinishedOffThreadTasks() ==
+             blockedBaselineTasks);
 }
 
 static UniquePtr<LifoAlloc> FreeIonCompileTask(IonCompileTask* task) {

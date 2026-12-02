@@ -6,6 +6,7 @@
 
 #include "jit/JitRuntime.h"
 #include "jit/JitScript.h"
+#include "jit/MonoBaseline.h"
 #include "vm/HelperThreadState.h"
 
 #include "vm/JSScript-inl.h"
@@ -89,7 +90,9 @@ void BaselineCompileTask::runTask() {
 void BaselineCompileTask::FinishOffThreadTask(BaselineCompileTask* task) {
   for (auto* snapshot : task->snapshots_) {
     JSScript* script = snapshot->script();
-    if (script->isBaselineCompilingOffThread()) {
+    if (snapshot->monoRecompile()) {
+      script->jitScript()->setMonoRecompiling(false);
+    } else if (script->isBaselineCompilingOffThread()) {
       script->jitScript()->clearIsBaselineCompiling(script);
     }
     snapshot->compiler_.reset();
@@ -104,14 +107,28 @@ void BaselineCompileTask::FinishOffThreadTask(BaselineCompileTask* task) {
 void BaselineCompileTask::finishOnMainThread(JSContext* cx) {
   AutoRealm ar(cx, firstScript());
   for (auto* snapshot : snapshots_) {
+    if (snapshot->monoRecompile() &&
+        !PrepareMonoRecompileLink(cx, snapshot->script())) {
+      continue;
+    }
     if (!snapshot->compiler_->finishCompile(cx)) {
       cx->recoverFromOutOfMemory();
     }
   }
 }
 
-void js::AttachFinishedBaselineCompilations(JSContext* cx,
-                                            AutoLockHelperThreadState& lock) {
+bool BaselineCompileTask::monoRecompileBlocked(JSContext* cx) {
+  for (auto* snapshot : snapshots_) {
+    if (snapshot->monoRecompile() &&
+        MonoRecompileBlocked(cx, snapshot->script())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+size_t js::AttachFinishedBaselineCompilations(JSContext* cx,
+                                              AutoLockHelperThreadState& lock) {
   JSRuntime* rt = cx->runtime();
 
   while (true) {
@@ -120,9 +137,14 @@ void js::AttachFinishedBaselineCompilations(JSContext* cx,
 
     // Find a finished task for this runtime.
     bool found = false;
+    size_t blocked = 0;
     for (size_t i = 0; i < finished.length(); i++) {
       BaselineCompileTask* task = finished[i];
       if (task->runtimeFromAnyThread() != rt) {
+        continue;
+      }
+      if (!task->failed() && task->monoRecompileBlocked(cx)) {
+        blocked++;
         continue;
       }
       found = true;
@@ -138,7 +160,7 @@ void js::AttachFinishedBaselineCompilations(JSContext* cx,
       }
     }
     if (!found) {
-      break;
+      return blocked;
     }
   }
 }

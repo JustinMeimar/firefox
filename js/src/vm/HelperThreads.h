@@ -322,8 +322,11 @@ void RunPendingSourceCompressions(JSRuntime* runtime);
 // main-thread execution.
 bool IsOffThreadSourceCompressionEnabled();
 
-void AttachFinishedBaselineCompilations(JSContext* cx,
-                                        AutoLockHelperThreadState& lock);
+// Links the finished Baseline compilations of the runtime, and returns how
+// many it left in the finished list because they replace Baseline code that
+// a frame still runs.
+size_t AttachFinishedBaselineCompilations(JSContext* cx,
+                                          AutoLockHelperThreadState& lock);
 
 }  // namespace js
 

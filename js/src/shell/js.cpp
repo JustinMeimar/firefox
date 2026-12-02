@@ -13177,6 +13177,11 @@ bool InitOptionParser(OptionParser& op) {
                         "Keep values of known type unboxed in registers "
                         "across the inline stubs of monomorphic Baseline "
                         "code") ||
+      !op.addIntOption('\0', "baseline-mono-recompile", "COUNT",
+                       "Compile scripts compiled with IC chains whose ICs "
+                       "were not monomorphic yet as monomorphic Baseline code "
+                       "once their warm-up count passes COUNT (default: off)",
+                       -1) ||
       !op.addIntOption('\0', "baseline-mono-max-script-length", "LENGTH",
                        "Leave scripts with more bytecode than LENGTH out of "
                        "monomorphic Baseline compilation (default: no limit)",
@@ -14434,6 +14439,11 @@ bool SetContextJITOptions(JSContext* cx, const OptionParser& op) {
   }
   if (op.getBoolOption("baseline-mono-unboxed")) {
     jit::JitOptions.baselineMonoUnboxed = true;
+  }
+  int32_t monoRecompileWarmUp = op.getIntOption("baseline-mono-recompile");
+  if (monoRecompileWarmUp >= 0) {
+    jit::JitOptions.baselineMonoRecompile = true;
+    jit::JitOptions.baselineMonoRecompileWarmUp = monoRecompileWarmUp;
   }
   int32_t monoMaxScriptLength =
       op.getIntOption("baseline-mono-max-script-length");

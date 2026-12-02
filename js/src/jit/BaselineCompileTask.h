@@ -94,7 +94,13 @@ class OffThreadBaselineSnapshot
 
   bool compileOffThread(TempAllocator& temp, CompileRealm* realm);
 
+  // Whether the script is compiled monomorphic to replace its Baseline code
+  // with IC chains.
+  void setMonoRecompile() { monoRecompile_ = true; }
+  bool monoRecompile() const { return monoRecompile_; }
+
  private:
+  bool monoRecompile_ = false;
   mozilla::Maybe<OffThreadMacroAssembler> masm_;
   mozilla::Maybe<BaselineCompiler> compiler_;
 
@@ -126,6 +132,10 @@ class BaselineCompileTask final : public HelperThreadTask {
   void markScriptsAsCompiling();
 
   void finishOnMainThread(JSContext* cx);
+
+  // Whether the task replaces Baseline code that a frame still runs, so that
+  // it is linked later.
+  bool monoRecompileBlocked(JSContext* cx);
 
   JSRuntime* runtimeFromAnyThread() const {
     return firstScript()->runtimeFromAnyThread();

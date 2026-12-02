@@ -385,6 +385,13 @@ class alignas(uintptr_t) JitScript final
     bool eagerBaselineDeferred : 1;
     // True if this script had a monomorphic hint when it was created.
     bool hasMonoHint : 1;
+    // True if the script's Ion threshold was lowered so that its Baseline
+    // code compiled with IC chains is compiled monomorphic once its ICs are
+    // warm.
+    bool monoRecompilePending : 1;
+    // True while the script is compiled monomorphic off thread to replace its
+    // Baseline code.
+    bool monoRecompiling : 1;
   };
   Flags flags_ = {};  // Zero-initialize flags.
 
@@ -437,6 +444,14 @@ class alignas(uintptr_t) JitScript final
   bool eagerBaselineDeferred() const { return flags_.eagerBaselineDeferred; }
   void setHasMonoHint() { flags_.hasMonoHint = true; }
   bool hasMonoHint() const { return flags_.hasMonoHint; }
+  void setMonoRecompilePending(bool pending) {
+    flags_.monoRecompilePending = pending;
+  }
+  bool monoRecompilePending() const { return flags_.monoRecompilePending; }
+  void setMonoRecompiling(bool recompiling) {
+    flags_.monoRecompiling = recompiling;
+  }
+  bool monoRecompiling() const { return flags_.monoRecompiling; }
 
   uint32_t numICEntries() const { return icScript_.numICEntries(); }
 
@@ -478,6 +493,7 @@ class alignas(uintptr_t) JitScript final
   void resetWarmUpCount(uint32_t count);
 
   void setIonThreshold(uint32_t count) { icScript_.ionThreshold_ = count; }
+  uint32_t ionThreshold() const { return icScript_.ionThreshold_; }
 
   uint32_t baselineThreshold() const { return baselineThreshold_; }
   void setBaselineThreshold(uint32_t count) { baselineThreshold_ = count; }

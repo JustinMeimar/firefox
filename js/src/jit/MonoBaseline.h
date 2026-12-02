@@ -439,6 +439,26 @@ void DiscardMonoStubs(JSRuntime* rt, JSScript* script);
 // was discarded.
 bool MaybeDiscardFailedMonoBaseline(JSContext* cx, JSScript* script);
 
+// Lowers the Ion threshold of the script, whose Baseline code has IC chains,
+// to the warm-up count at which its warm-up check considers compiling it
+// monomorphic instead.
+void ScheduleMonoRecompile(JSScript* script, uint32_t threshold);
+
+// Called by the warm-up check of the script once its count passes the
+// threshold it was scheduled at. Restores the Ion threshold, and compiles
+// the script monomorphic off thread if its ICs are monomorphic and stopped
+// attaching stubs. Returns false on OOM.
+[[nodiscard]] bool MaybeRecompileMono(JSContext* cx, HandleScript script);
+
+// Whether a frame still runs the Baseline code with IC chains of the script,
+// so that the monomorphic code compiled to replace it waits to be linked.
+bool MonoRecompileBlocked(JSContext* cx, JSScript* script);
+
+// Discards the Baseline code with IC chains of the script for the monomorphic
+// code compiled to replace it, unless Ion code or the debugger uses it.
+// Returns whether it was discarded.
+bool PrepareMonoRecompileLink(JSContext* cx, JSScript* script);
+
 }  // namespace jit
 }  // namespace js
 

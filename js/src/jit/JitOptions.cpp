@@ -193,6 +193,13 @@ DefaultJitOptions::DefaultJitOptions() {
   // instead of being compiled eagerly.
   SET_DEFAULT(baselineMonoDeferEager, true);
 
+  // Whether scripts compiled with IC chains only because their ICs weren't
+  // monomorphic yet are compiled monomorphic off thread once their warm-up
+  // count passes baselineMonoRecompileWarmUp, replacing their code if no
+  // frame runs it then.
+  SET_DEFAULT(baselineMonoRecompile, false);
+  SET_DEFAULT(baselineMonoRecompileWarmUp, 50);
+
   // Whether the inline stubs of monomorphic Baseline code exit through a
   // shared trampoline and a table instead of code of their own. See
   // MonoBaseline.h.

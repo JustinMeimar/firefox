@@ -236,7 +236,8 @@ bool BaselineCompileTask::OffThreadBaselineCompilationAvailable(
 
 static bool DispatchOffThreadBaselineCompile(JSContext* cx,
                                              BaselineSnapshot& snapshot,
-                                             bool isEager) {
+                                             bool isEager,
+                                             bool monoRecompile = false) {
   JSScript* script = snapshot.script();
   MOZ_ASSERT(BaselineCompileTask::OffThreadBaselineCompilationAvailable(
       cx, script, isEager));
@@ -251,6 +252,10 @@ static bool DispatchOffThreadBaselineCompile(JSContext* cx,
   if (!snapshotCopy || !snapshotCopy->takeMonoICs(cx, *alloc)) {
     ReportOutOfMemory(cx);
     return false;
+  }
+  if (monoRecompile) {
+    MOZ_ASSERT(snapshotCopy->monoReason() == MonoScriptReason::Mono);
+    snapshotCopy->setMonoRecompile();
   }
 
   BaselineSnapshotList snapshots;
@@ -273,7 +278,11 @@ static bool DispatchOffThreadBaselineCompile(JSContext* cx,
     return false;
   }
 
-  script->jitScript()->setIsBaselineCompiling(script);
+  if (monoRecompile) {
+    script->jitScript()->setMonoRecompiling(true);
+  } else {
+    script->jitScript()->setIsBaselineCompiling(script);
+  }
 
   // The allocator and associated data will be destroyed after being
   // processed in the finishedOffThreadCompilations list.
@@ -399,6 +408,38 @@ bool jit::DispatchOffThreadBaselineBatchEager(JSContext* cx) {
 
 bool jit::DispatchOffThreadBaselineBatch(JSContext* cx) {
   return DispatchOffThreadBaselineBatchImpl(cx, /* isEager = */ false);
+}
+
+bool jit::DispatchMonoRecompile(JSContext* cx, HandleScript script) {
+  MOZ_ASSERT(script->hasBaselineScript());
+  MOZ_ASSERT(!script->baselineScript()->isMono());
+
+  if (!BaselineCompileTask::OffThreadBaselineCompilationAvailable(
+          cx, script, /* isEager = */ true)) {
+    return true;
+  }
+
+  JitContext jctx(cx);
+  gc::AutoSuppressGC suppressGC(cx);
+
+  bool compileDebugInstrumentation = false;
+  if (!BaselineCompiler::PrepareToCompile(cx, script,
+                                          compileDebugInstrumentation)) {
+    return false;
+  }
+
+  GlobalLexicalEnvironmentObject* globalLexical =
+      &cx->global()->lexicalEnvironment();
+  JSObject* globalThis = globalLexical->thisObject();
+  uint32_t baseWarmUpThreshold =
+      OptimizationInfo::baseWarmUpThresholdForScript(cx, script);
+  bool isIonCompileable = IsIonEnabled(cx) && CanIonCompileScript(cx, script);
+
+  BaselineSnapshot snapshot(script, globalLexical, globalThis,
+                            baseWarmUpThreshold, isIonCompileable,
+                            compileDebugInstrumentation);
+  return DispatchOffThreadBaselineCompile(cx, snapshot, /* isEager = */ true,
+                                          /* monoRecompile = */ true);
 }
 
 MethodStatus jit::BaselineCompile(JSContext* cx, JSScript* script,

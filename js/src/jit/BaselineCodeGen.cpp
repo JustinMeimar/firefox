@@ -665,6 +665,13 @@ bool BaselineCompiler::finishCompile(JSContext* cx) {
 
   script->jitScript()->setBaselineScript(script, baselineScript.release());
 
+  if (JitOptions.baselineMonoRecompile &&
+      handler.monoReason() == MonoScriptReason::NotMonomorphic &&
+      handler.maybeIonCompileable()) {
+    ScheduleMonoRecompile(script, script->jitScript()->warmUpCount() +
+                                      JitOptions.baselineMonoRecompileWarmUp);
+  }
+
   perfSpewer_.saveProfile(cx, script, code);
 
 #ifdef MOZ_VTUNE

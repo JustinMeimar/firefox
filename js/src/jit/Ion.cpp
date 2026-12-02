@@ -44,6 +44,7 @@
 #include "jit/Linker.h"
 #include "jit/LIR.h"
 #include "jit/Lowering.h"
+#include "jit/MonoBaseline.h"
 #include "jit/MonoStats.h"
 #include "jit/PerfSpewer.h"
 #include "jit/RangeAnalysis.h"
@@ -2257,6 +2258,15 @@ static bool IonCompileScriptForBaseline(JSContext* cx, BaselineFrame* frame,
 
   RootedScript script(cx, frame->script());
   bool isLoopHead = JSOp(*pc) == JSOp::LoopHead;
+
+  if (script->jitScript()->monoRecompilePending()) {
+    if (!MaybeRecompileMono(cx, script)) {
+      return false;
+    }
+    if (script->getWarmUpCount() < script->jitScript()->ionThreshold()) {
+      return true;
+    }
+  }
 
   // The Baseline JIT code checks for Ion disabled or compiling off-thread.
   MOZ_ASSERT(script->canIonCompile());
