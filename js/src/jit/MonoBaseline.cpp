@@ -239,8 +239,11 @@ MonoNoInline js::jit::WhyNotInlineMonoStub(const MonoIC& ic, CacheOp* op) {
   return cache.allOpsInlinable ? MonoNoInline::None : MonoNoInline::Op;
 }
 
+// Scripts with monomorphic hints rarely fail their monomorphic code, however
+// long they are.
 static bool TooLongForMono(JSScript* script) {
   return JitOptions.baselineMonoCapScriptLength &&
+         !script->jitScript()->hasMonoHint() &&
          script->length() > JitOptions.baselineMonoMaxScriptLength;
 }
 

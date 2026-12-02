@@ -13188,8 +13188,9 @@ bool InitOptionParser(OptionParser& op) {
                        "warm-up count passes COUNT (default: off)",
                        -1) ||
       !op.addIntOption('\0', "baseline-mono-max-script-length", "LENGTH",
-                       "Leave scripts with more bytecode than LENGTH out of "
-                       "monomorphic Baseline compilation (default: no limit)",
+                       "Leave scripts without monomorphic hints with more "
+                       "bytecode than LENGTH out of monomorphic Baseline "
+                       "compilation (default: no limit)",
                        -1) ||
       !op.addStringOption('\0', "ion-offthread-compile", "on/off",
                           "Compile Ion scripts offthread (default: on)") ||

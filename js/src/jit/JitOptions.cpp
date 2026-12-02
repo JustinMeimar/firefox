@@ -219,8 +219,9 @@ DefaultJitOptions::DefaultJitOptions() {
   // regions MonoBaseline.h describes.
   SET_DEFAULT(baselineMonoUnboxed, false);
 
-  // Whether scripts with more bytecode than baselineMonoMaxScriptLength are
-  // left out of monomorphic Baseline compilation.
+  // Whether scripts without monomorphic hints with more bytecode than
+  // baselineMonoMaxScriptLength are left out of monomorphic Baseline
+  // compilation.
   SET_DEFAULT(baselineMonoCapScriptLength, false);
   SET_DEFAULT(baselineMonoMaxScriptLength, 2048);
 
