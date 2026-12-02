@@ -224,6 +224,10 @@ DefaultJitOptions::DefaultJitOptions() {
   // is at most this.
   SET_DEFAULT(baselineMonoMaxHintThreshold, UINT32_MAX);
 
+  // Monomorphic hints are only kept while at least this many of the script's
+  // ICs stayed monomorphic.
+  SET_DEFAULT(baselineMonoMinHintICs, 1);
+
   // Whether Warp should use ICs instead of transpiling Baseline CacheIR.
   SET_DEFAULT(forceInlineCaches, false);
 

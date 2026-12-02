@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+#include <bit>
+
 #include "gc/Pretenuring.h"
 #include "jit/BaselineIC.h"
 #include "jit/JitScript.h"
@@ -193,11 +195,12 @@ void JitHintsMap::recordMonoICMiss(JSScript* script, size_t icIndex) {
   }
   MonoHint& hint = p->value();
   hint.monoICs[icIndex / 32] &= ~(uint32_t(1) << (icIndex % 32));
-  bool hasMonoIC = false;
+  uint32_t numMonoICs = 0;
   for (uint32_t word : hint.monoICs) {
-    hasMonoIC |= word != 0;
+    numMonoICs += std::popcount(word);
   }
-  if (!hasMonoIC || !JitOptions.baselineMonoMixedHinted) {
+  if (!numMonoICs || numMonoICs < JitOptions.baselineMonoMinHintICs ||
+      !JitOptions.baselineMonoMixedHinted) {
     monoHintMap_.remove(p);
   }
 }

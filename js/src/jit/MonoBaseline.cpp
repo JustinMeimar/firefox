@@ -584,7 +584,7 @@ void js::jit::MaybeRecordMonoHint(JSContext* cx, JSScript* script) {
   if (!hint.monoICs.appendN(0, (numICs + 31) / 32)) {
     return;
   }
-  bool hasMonoIC = false;
+  uint32_t numMonoICs = 0;
   bool allMono = true;
   for (size_t i = 0; i < numICs; i++) {
     if (icScript->icEntry(i).firstStub()->isFallback()) {
@@ -594,13 +594,14 @@ void js::jit::MaybeRecordMonoHint(JSContext* cx, JSScript* script) {
       allMono = false;
       continue;
     }
-    hasMonoIC = true;
+    numMonoICs++;
     hint.monoICs[i / 32] |= uint32_t(1) << (i % 32);
     uint32_t count = icScript->fallbackStub(i)->warmUpCountAtLastStub();
     hint.threshold =
         std::max(hint.threshold, count < UINT8_MAX ? count : UINT32_MAX);
   }
-  if (!hasMonoIC || (!allMono && !JitOptions.baselineMonoMixedHinted) ||
+  if (!numMonoICs || numMonoICs < JitOptions.baselineMonoMinHintICs ||
+      (!allMono && !JitOptions.baselineMonoMixedHinted) ||
       hint.threshold > JitOptions.baselineMonoMaxHintThreshold) {
     return;
   }

@@ -210,7 +210,8 @@ class JitHintsMap {
    * interpreter pays off only if they run long in Baseline, so a script loses
    * its hint when Ion compiles it before its last IC stub would let Ion
    * compile it late, when its monomorphic code fails, or when its set is
-   * empty, and the map is cleared when it grows too large.
+   * smaller than the minimum, and the map is cleared when it grows too
+   * large.
    */
   using ScriptToMonoHintMap =
       HashMap<ScriptKey, MonoHint, js::DefaultHasher<ScriptKey>,
