@@ -13182,6 +13182,11 @@ bool InitOptionParser(OptionParser& op) {
                        "were not monomorphic yet as monomorphic Baseline code "
                        "once their warm-up count passes COUNT (default: off)",
                        -1) ||
+      !op.addIntOption('\0', "baseline-mono-hinted-recompile", "COUNT",
+                       "Compile scripts with monomorphic hints compiled with "
+                       "IC chains as monomorphic Baseline code once their "
+                       "warm-up count passes COUNT (default: off)",
+                       -1) ||
       !op.addIntOption('\0', "baseline-mono-max-script-length", "LENGTH",
                        "Leave scripts with more bytecode than LENGTH out of "
                        "monomorphic Baseline compilation (default: no limit)",
@@ -14444,6 +14449,13 @@ bool SetContextJITOptions(JSContext* cx, const OptionParser& op) {
   if (monoRecompileWarmUp >= 0) {
     jit::JitOptions.baselineMonoRecompile = true;
     jit::JitOptions.baselineMonoRecompileWarmUp = monoRecompileWarmUp;
+  }
+  int32_t monoHintedRecompileWarmUp =
+      op.getIntOption("baseline-mono-hinted-recompile");
+  if (monoHintedRecompileWarmUp >= 0) {
+    jit::JitOptions.baselineMonoHintedRecompile = true;
+    jit::JitOptions.baselineMonoHintedRecompileWarmUp =
+        monoHintedRecompileWarmUp;
   }
   int32_t monoMaxScriptLength =
       op.getIntOption("baseline-mono-max-script-length");

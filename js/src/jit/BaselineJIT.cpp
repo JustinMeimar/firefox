@@ -579,9 +579,8 @@ static MethodStatus CanEnterBaselineJIT(JSContext* cx, HandleScript script,
       cx->runtime()->jitRuntime()->hasJitHintsMap()) {
     JitHintsMap* jitHints = cx->runtime()->jitRuntime()->getJitHintsMap();
     const JitHintsMap::MonoHint* monoHint =
-        JitOptions.baselineMono && JitOptions.baselineMonoDeferEager
-            ? jitHints->getMonoHint(script)
-            : nullptr;
+        JitHintsMap::MonoHintsDeferBaseline() ? jitHints->getMonoHint(script)
+                                              : nullptr;
     if (monoHint) {
       warmUpThreshold = monoHint->threshold;
     }

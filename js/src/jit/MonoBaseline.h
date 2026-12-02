@@ -446,8 +446,8 @@ void ScheduleMonoRecompile(JSScript* script, uint32_t threshold);
 
 // Called by the warm-up check of the script once its count passes the
 // threshold it was scheduled at. Restores the Ion threshold, and compiles
-// the script monomorphic off thread if its ICs are monomorphic and stopped
-// attaching stubs. Returns false on OOM.
+// the script monomorphic off thread if its ICs are monomorphic and, without a
+// monomorphic hint, stopped attaching stubs. Returns false on OOM.
 [[nodiscard]] bool MaybeRecompileMono(JSContext* cx, HandleScript script);
 
 // Whether a frame still runs the Baseline code with IC chains of the script,

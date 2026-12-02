@@ -83,6 +83,8 @@ struct DefaultJitOptions {
   bool baselineMonoDeferEager;
   bool baselineMonoRecompile;
   uint32_t baselineMonoRecompileWarmUp;
+  bool baselineMonoHintedRecompile;
+  uint32_t baselineMonoHintedRecompileWarmUp;
   bool baselineMonoExitTables;
   bool baselineMonoUnboxed;
   bool baselineMonoCapScriptLength;

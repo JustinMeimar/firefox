@@ -200,6 +200,14 @@ DefaultJitOptions::DefaultJitOptions() {
   SET_DEFAULT(baselineMonoRecompile, false);
   SET_DEFAULT(baselineMonoRecompileWarmUp, 50);
 
+  // Whether scripts with monomorphic hints that were compiled with IC chains,
+  // such as eager compiles, are compiled monomorphic off thread once their
+  // warm-up count passes baselineMonoHintedRecompileWarmUp, inlining the ICs
+  // the hint kept that have a stub then. Such scripts then never wait for
+  // their ICs to be warm.
+  SET_DEFAULT(baselineMonoHintedRecompile, false);
+  SET_DEFAULT(baselineMonoHintedRecompileWarmUp, 100);
+
   // Whether the inline stubs of monomorphic Baseline code exit through a
   // shared trampoline and a table instead of code of their own. See
   // MonoBaseline.h.

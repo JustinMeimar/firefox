@@ -141,12 +141,16 @@ bool JSScript::createJitScript(JSContext* cx) {
       jit::OptimizationInfo::baseWarmUpThresholdForScript(cx, this);
   jitScript->setIonThreshold(baseWarmUpThreshold);
 
-  if (JitOptions.baselineMono && JitOptions.baselineMonoDeferEager &&
+  if (JitOptions.baselineMono &&
+      (JitOptions.baselineMonoDeferEager ||
+       JitOptions.baselineMonoHintedRecompile) &&
       cx->runtime()->hasJitRuntime() &&
       cx->runtime()->jitRuntime()->hasJitHintsMap()) {
     if (const JitHintsMap::MonoHint* hint =
             cx->runtime()->jitRuntime()->getJitHintsMap()->getMonoHint(this)) {
-      jitScript->setBaselineThreshold(hint->threshold);
+      if (JitHintsMap::MonoHintsDeferBaseline()) {
+        jitScript->setBaselineThreshold(hint->threshold);
+      }
       jitScript->setHasMonoHint();
       ICScript* icScript = jitScript->icScript();
       for (size_t i = 0; i < hint->numICs; i++) {

@@ -1154,14 +1154,21 @@ bool js::jit::MaybeRecompileMono(JSContext* cx, HandleScript script) {
   }
 
   // ICs that attached stubs in the later half of the warm-up may still be
-  // attaching their first ones, so wait as long again.
+  // attaching their first ones, so wait as long again. The hint of a script
+  // already names the ICs to inline, and if none of them has a stub yet it
+  // waits as long again too.
   uint32_t warmUp = jitScript->warmUpCount();
-  if (jitScript->warmUpCountAtLastICStub() > warmUp / 2) {
+  bool hinted = jitScript->hasMonoHint();
+  if (!hinted && jitScript->warmUpCountAtLastICStub() > warmUp / 2) {
     ScheduleMonoRecompile(script, 2 * warmUp);
     return true;
   }
-  if (MonoReasonFor(cx, script, /* compileDebugInstrumentation = */ false) !=
-      MonoScriptReason::Mono) {
+  MonoScriptReason reason =
+      MonoReasonFor(cx, script, /* compileDebugInstrumentation = */ false);
+  if (reason != MonoScriptReason::Mono) {
+    if (hinted && reason == MonoScriptReason::NotMonomorphic) {
+      ScheduleMonoRecompile(script, 2 * warmUp);
+    }
     return true;
   }
   BaselineScript* baselineScript = script->baselineScript();

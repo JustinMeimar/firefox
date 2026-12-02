@@ -665,11 +665,19 @@ bool BaselineCompiler::finishCompile(JSContext* cx) {
 
   script->jitScript()->setBaselineScript(script, baselineScript.release());
 
-  if (JitOptions.baselineMonoRecompile &&
-      handler.monoReason() == MonoScriptReason::NotMonomorphic &&
+  if (handler.monoReason() == MonoScriptReason::NotMonomorphic &&
       handler.maybeIonCompileable()) {
-    ScheduleMonoRecompile(script, script->jitScript()->warmUpCount() +
-                                      JitOptions.baselineMonoRecompileWarmUp);
+    JitScript* jitScript = script->jitScript();
+    if (jitScript->hasMonoHint()) {
+      if (JitOptions.baselineMonoHintedRecompile) {
+        ScheduleMonoRecompile(
+            script, std::max(JitOptions.baselineMonoHintedRecompileWarmUp,
+                             2 * jitScript->warmUpCount()));
+      }
+    } else if (JitOptions.baselineMonoRecompile) {
+      ScheduleMonoRecompile(script, jitScript->warmUpCount() +
+                                        JitOptions.baselineMonoRecompileWarmUp);
+    }
   }
 
   perfSpewer_.saveProfile(cx, script, code);

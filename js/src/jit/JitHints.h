@@ -230,6 +230,13 @@ class JitHintsMap {
   void setEagerBaselineHint(JSScript* script);
   bool mightHaveEagerBaselineHint(JSScript* script) const;
 
+  // Whether scripts with monomorphic hints wait in the Baseline Interpreter
+  // for their ICs to be warm instead of being compiled with IC chains first.
+  static bool MonoHintsDeferBaseline() {
+    return JitOptions.baselineMono && JitOptions.baselineMonoDeferEager &&
+           !JitOptions.baselineMonoHintedRecompile;
+  }
+
   void recordMonoHint(ScriptKey key, MonoHint&& hint);
   void removeMonoHint(ScriptKey key);
   const MonoHint* getMonoHint(JSScript* script) const;
