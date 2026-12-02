@@ -613,7 +613,9 @@ void js::jit::MaybeRecordMonoHint(JSContext* cx, JSScript* script) {
       icScript->fallbackStub(i)->state().setMonoHinted();
     }
   }
+  uint32_t threshold = hint.threshold;
   hints->recordMonoHint(key, std::move(hint));
+  LogMonoHint(script, numMonoICs, threshold, hints->numMonoHints());
 }
 
 void js::jit::RecordMonoICMiss(BaselineFrame* frame, ICFallbackStub* stub) {

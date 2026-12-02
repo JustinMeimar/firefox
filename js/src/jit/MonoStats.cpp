@@ -403,6 +403,22 @@ void js::jit::LogMonoScriptEvent(const char* event, JSScript* script,
   WriteMonoEvent(buf);
 }
 
+void js::jit::LogMonoHint(JSScript* script, uint32_t numMonoICs,
+                          uint32_t threshold, uint32_t numHints) {
+  if (!MonoStatsEnabled()) {
+    return;
+  }
+  MonoEventBuffer buf;
+  buf.printf("{\"ev\":\"hint\",\"t\":%" PRId64 ",\"id\":%u,", MonoStatsNowNs(),
+             script->hasBaselineScript()
+                 ? script->baselineScript()->monoStatsId()
+                 : 0);
+  PrintMonoScript(buf, script);
+  buf.printf(",\"wu\":%u,\"mono\":%u,\"threshold\":%u,\"hints\":%u}",
+             script->getWarmUpCount(), numMonoICs, threshold, numHints);
+  WriteMonoEvent(buf);
+}
+
 void js::jit::LogMonoDiscardBlocked(JSScript* script,
                                     BaselineScript* baselineScript,
                                     uint32_t blocked, uint32_t monoFrames,

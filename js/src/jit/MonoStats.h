@@ -145,6 +145,8 @@ void LogMonoExit(JSScript* script, BaselineScript* baselineScript,
                  uint32_t pcOffset);
 void LogMonoScriptEvent(const char* event, JSScript* script,
                         BaselineScript* baselineScript);
+void LogMonoHint(JSScript* script, uint32_t numMonoICs, uint32_t threshold,
+                 uint32_t numHints);
 void LogMonoDiscardBlocked(JSScript* script, BaselineScript* baselineScript,
                            uint32_t blocked, uint32_t monoFrames,
                            uint32_t jitFrames);

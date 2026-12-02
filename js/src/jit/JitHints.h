@@ -240,6 +240,7 @@ class JitHintsMap {
   void recordMonoHint(ScriptKey key, MonoHint&& hint);
   void removeMonoHint(ScriptKey key);
   const MonoHint* getMonoHint(JSScript* script) const;
+  uint32_t numMonoHints() const { return monoHintMap_.count(); }
   void recordMonoICMiss(JSScript* script, size_t icIndex);
   void recordMonoFailure(JSScript* script);
 
