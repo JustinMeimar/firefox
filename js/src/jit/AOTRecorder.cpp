@@ -384,19 +384,13 @@ bool CaptureAOTBaselineScript(JSContext* cx, const BaselineSnapshot& snapshot) {
   }
 
   JSScript* script = snapshot.script();
-  bool realmIndependent =
-      JS::Prefs::experimental_self_hosted_cache() && script->selfHosted();
-  mozilla::Maybe<JSAutoNullableRealm> ar;
-  if (realmIndependent) {
-    ar.emplace(cx, nullptr);
-  }
 
   // Debugger traps embed runtime addresses even when disabled, so shared code
   // never has debug instrumentation.
   BaselineSnapshot sharedSnapshot(
       script, snapshot.globalLexical(), snapshot.globalThis(),
       snapshot.baseWarmUpThreshold(), snapshot.isIonCompileable(),
-      /* compileDebugInstrumentation = */ false);
+      /* compileDebugInstrumentation = */ false, JitCodeSharing::Image);
   BaselineFunctionKey key;
   if (!InitBaselineFunctionKey(script, sharedSnapshot.baseWarmUpThreshold(),
                                sharedSnapshot.isIonCompileable(), &key)) {
@@ -405,7 +399,7 @@ bool CaptureAOTBaselineScript(JSContext* cx, const BaselineSnapshot& snapshot) {
   }
 
   TempAllocator temp(&cx->tempLifoAlloc());
-  StackMacroAssembler masm(cx, temp, JitCodeSharing::Image);
+  StackMacroAssembler masm(cx, temp, sharedSnapshot.sharing());
   BaselineCompiler compiler(temp, CompileRuntime::get(cx->runtime()), masm,
                             &sharedSnapshot);
   if (!compiler.init() || compiler.compileOffThread() != Method_Compiled) {
@@ -419,10 +413,6 @@ bool CaptureAOTBaselineScript(JSContext* cx, const BaselineSnapshot& snapshot) {
   AOTBaselineArtifactRecorder* recorder = jrt->aotRecorder();
   if (!recorder) {
     return true;
-  }
-  mozilla::Maybe<AutoAllocInAtomsZone> allocInAtomsZone;
-  if (realmIndependent) {
-    allocInAtomsZone.emplace(cx);
   }
   Linker linker(masm);
   JitCode* code = linker.newCode(cx, CodeKind::Baseline);

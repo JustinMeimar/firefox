@@ -97,7 +97,6 @@ class LogModule {
   _(thenable, "Thenable on standard proto")                \
   _(startup, "Engine startup logging")                     \
   _(teleporting, "Shape Teleporting")                      \
-  _(selfHosted, "Self-hosted script logging")              \
   _(gc, "The garbage collector")                           \
   _(mtq, "MicroTask queue")                                \
   JITSPEW_CHANNEL_LIST(_) /* A module for each JitSpew channel. */

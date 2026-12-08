@@ -1,4 +1,4 @@
-// |jit-test| --ion-offthread-compile=off; --setpref=experimental.self_hosted_cache=true
+// |jit-test| --ion-offthread-compile=off; --baseline-cache
 gczeal(6, 1)
 a = [].values().drop(1).next()
 

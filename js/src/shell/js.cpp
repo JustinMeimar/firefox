@@ -13199,6 +13199,8 @@ bool InitOptionParser(OptionParser& op) {
       !op.addBoolOption('\0', "no-baseline", "Disable baseline compiler") ||
       !op.addBoolOption('\0', "baseline-eager",
                         "Always baseline-compile methods") ||
+      !op.addBoolOption('\0', "baseline-cache",
+                        "Share baseline functions across the runtime") ||
 #ifdef ENABLE_PORTABLE_BASELINE_INTERP
       !op.addBoolOption('\0', "portable-baseline-eager",
                         "Always use the portable baseline interpreter") ||
@@ -14325,6 +14327,9 @@ bool SetContextJITOptions(JSContext* cx, const OptionParser& op) {
 
   if (op.getBoolOption("baseline-eager")) {
     jit::JitOptions.setEagerBaselineCompilation();
+  }
+  if (op.getBoolOption("baseline-cache")) {
+    jit::JitOptions.useBaselineCache = true;
   }
 
 #ifdef ENABLE_PORTABLE_BASELINE_INTERP

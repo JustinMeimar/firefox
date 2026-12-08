@@ -190,6 +190,8 @@ class JitRuntime {
   // BaselineInterpreter state.
   BaselineInterpreter baselineInterpreter_;
 
+  MainThreadData<BaselineCache> baselineCache_;
+
   // Code for trampolines and VMFunction wrappers.
   WriteOnceData<JitCode*> trampolineCode_{nullptr};
 
@@ -414,6 +416,8 @@ class JitRuntime {
   const BaselineInterpreter& baselineInterpreter() const {
     return baselineInterpreter_;
   }
+
+  BaselineCache& baselineCache() { return baselineCache_.ref(); }
 
   TrampolinePtr getGenericBailoutHandler() const {
     return trampolineCode(bailoutHandlerOffset_);

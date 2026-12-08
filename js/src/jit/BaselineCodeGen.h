@@ -352,8 +352,6 @@ class BaselineCompilerHandler {
 
   bool needsEnvAllocSite_ = false;
 
-  const bool realmIndependentJitcode_;
-
   const SourceLocationIterator& sourceLocationIterAtCurrentPc() const;
 
  public:
@@ -450,8 +448,6 @@ class BaselineCompilerHandler {
     needsEnvAllocSite_ = true;
     return true;
   }
-
-  bool realmIndependentJitcode() const { return realmIndependentJitcode_; }
 
   bool needsProfilerCallSiteInstrumentation() const { return true; }
 };
@@ -592,8 +588,6 @@ class BaselineInterpreterHandler {
   JSObject* maybeGlobalLexicalEnvironment() const { return nullptr; }
 
   bool addEnvAllocSite() { return false; }  // Not supported.
-
-  bool realmIndependentJitcode() const { return true; }
 
   bool needsProfilerCallSiteInstrumentation() const { return false; }
 };

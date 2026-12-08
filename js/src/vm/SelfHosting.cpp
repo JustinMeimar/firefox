@@ -37,7 +37,6 @@
 #include "frontend/FrontendContext.h"     // AutoReportFrontendContext
 #include "frontend/StencilXdr.h"  // js::EncodeStencil, js::DecodeStencil
 #include "jit/AtomicOperations.h"
-#include "jit/BaselineJIT.h"
 #include "jit/InlinableNatives.h"
 #include "jit/TrampolineNatives.h"
 #include "js/CompilationAndEvaluation.h"
@@ -2179,15 +2178,6 @@ void JSRuntime::finishSelfHosting() {
   selfHostStencil_ = nullptr;
 
   selfHostScriptMap.ref().clear();
-  clearSelfHostedJitCache();
-}
-
-void JSRuntime::clearSelfHostedJitCache() {
-  for (auto iter = selfHostJitCache.ref().iter(); !iter.done(); iter.next()) {
-    jit::BaselineScript* baselineScript = iter.get().value();
-    jit::BaselineScript::Destroy(gcContext(), baselineScript);
-  }
-  selfHostJitCache.ref().clear();
 }
 
 void JSRuntime::traceSelfHostingStencil(JSTracer* trc) {
@@ -2195,7 +2185,6 @@ void JSRuntime::traceSelfHostingStencil(JSTracer* trc) {
     selfHostStencilInput_->trace(trc);
   }
   selfHostScriptMap.ref().trace(trc);
-  selfHostJitCache.ref().trace(trc);
 }
 
 GeneratorKind JSRuntime::getSelfHostedFunctionGeneratorKind(
@@ -2265,7 +2254,7 @@ bool JSRuntime::delazifySelfHostedFunction(JSContext* cx,
   auto& stencil = cx->runtime()->selfHostStencil();
 
   if (!stencil.delazifySelfHostedFunction(
-          cx, cx->runtime()->selfHostStencilInput().atomCache, indexRange, name,
+          cx, cx->runtime()->selfHostStencilInput().atomCache, indexRange,
           targetFun)) {
     return false;
   }

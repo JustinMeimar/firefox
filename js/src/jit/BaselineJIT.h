@@ -22,7 +22,9 @@
 #include "jit/JitOptions.h"
 #include "jit/shared/Assembler-shared.h"
 #include "js/Principals.h"
+#include "js/HashTable.h"
 #include "js/TypeDecls.h"
+#include "js/UniquePtr.h"
 #include "js/Vector.h"
 #include "threading/ProtectedData.h"
 #include "util/TrailingArray.h"
@@ -289,11 +291,6 @@ class alignas(uintptr_t) BaselineScript final
                              uint32_t profilerExitToggleOffset,
                              size_t retAddrEntries, size_t osrEntries,
                              size_t debugTrapEntries, size_t resumeEntries);
-
-  // Copies the given BaselineScript and all trailing arrays.
-  // Both BaselineScripts will refer to the same method and IonCompileTask (if
-  // any), but those objects won't be compiled.
-  static BaselineScript* Copy(JSContext* cx, BaselineScript* bs);
 
   static void Destroy(JS::GCContext* gcx, BaselineScript* script);
 
@@ -590,6 +587,52 @@ struct BaselineFunctionKey {
                                          JitCode* code, JitCode* entry,
                                          const BaselineScriptMetadata& md,
                                          uint32_t warmUpThreshold);
+
+// Baseline functions shared across the runtime. Their code lives in the atoms
+// zone, which keeps it for the runtime's lifetime, so entries are never removed
+// and the cache stops admitting code at its budget.
+class BaselineCache {
+  struct Entry {
+    BaselineFunctionKey key;
+    mozilla::HashNumber hash = 0;
+    Vector<uint8_t, 0, SystemAllocPolicy> immutableScriptData;
+    JitCode* code = nullptr;
+    BaselineScriptMetadata metadata;
+    Vector<RetAddrEntry, 0, SystemAllocPolicy> retAddrEntries;
+    Vector<BaselineScript::OSREntry, 0, SystemAllocPolicy> osrEntries;
+    ResumeOffsetEntryVector resumeOffsetEntries;
+  };
+
+  struct Lookup {
+    const BaselineFunctionKey& key;
+    mozilla::HashNumber hash;
+  };
+
+  struct Hasher {
+    using Lookup = BaselineCache::Lookup;
+    static mozilla::HashNumber hash(const Lookup& l) { return l.hash; }
+    static bool match(const UniquePtr<Entry>& entry, const Lookup& l);
+  };
+
+  HashSet<UniquePtr<Entry>, Hasher, SystemAllocPolicy> entries_;
+  size_t bytes_ = 0;
+
+ public:
+  static constexpr size_t MaxBytes = 80 * 1024 * 1024;
+
+  bool hasRoom() const { return bytes_ < MaxBytes; }
+
+  // Installs the entry with the script's key, if any.
+  [[nodiscard]] bool install(JSContext* cx, JS::HandleScript script,
+                             bool* installed);
+
+  // Adds code compiled for the script unless an entry has its key. Failure
+  // leaves the cache unchanged.
+  void add(JSScript* script, JitCode* code, const BaselineScriptMetadata& md,
+           uint32_t baseWarmUpThreshold, bool ionCompileable);
+
+  void toggleProfilerInstrumentation(bool enable);
+};
 
 // Class storing the generated Baseline Interpreter code for the runtime.
 class BaselineInterpreter {

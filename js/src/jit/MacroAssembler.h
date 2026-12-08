@@ -395,6 +395,9 @@ class MacroAssembler : public MacroAssemblerSpecific {
  public:
   JitCodeSharing sharing() const { return sharing_; }
 
+  // Only code for a single realm may embed that realm's state.
+  bool embedsRealmState() const { return sharing_ == JitCodeSharing::Realm; }
+
   bool isAOT() const {
 #ifdef ENABLE_JS_AOT
     return sharing_ == JitCodeSharing::Image;
@@ -6346,7 +6349,8 @@ class MOZ_RAII WasmMacroAssembler : public MacroAssembler {
 // GC cancels off-thread compilations.
 class OffThreadMacroAssembler : public MacroAssembler {
  public:
-  OffThreadMacroAssembler(TempAllocator& alloc, CompileRealm* realm);
+  OffThreadMacroAssembler(TempAllocator& alloc, CompileRealm* realm,
+                          JitCodeSharing sharing = JitCodeSharing::Realm);
 };
 
 //{{{ check_macroassembler_style

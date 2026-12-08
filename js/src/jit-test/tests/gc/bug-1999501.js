@@ -1,4 +1,4 @@
-// |jit-test| --setpref=experimental.self_hosted_cache=true
+// |jit-test| --baseline-cache
 
 a = `
   b = newGlobal().evaluate("grayRoot()");

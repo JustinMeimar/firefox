@@ -4930,9 +4930,11 @@ StackMacroAssembler::StackMacroAssembler(JSContext* cx, TempAllocator& alloc,
                      ZoneForSharing(cx, sharing), RITForSharing(cx, sharing)) {}
 
 OffThreadMacroAssembler::OffThreadMacroAssembler(TempAllocator& alloc,
-                                                 CompileRealm* realm)
-    : MacroAssembler(alloc, JitCodeSharing::Realm, realm->runtime(),
-                     realm->zone(), nullptr) {
+                                                 CompileRealm* realm,
+                                                 JitCodeSharing sharing)
+    : MacroAssembler(alloc, sharing, realm->runtime(),
+                     sharing <= JitCodeSharing::Zone ? realm->zone() : nullptr,
+                     nullptr) {
   MOZ_ASSERT(CurrentThreadIsOffThreadCompiling());
 }
 

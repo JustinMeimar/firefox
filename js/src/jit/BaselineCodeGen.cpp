@@ -87,11 +87,7 @@ BaselineCompilerHandler::BaselineCompilerHandler(MacroAssembler& masm,
       icEntryIndex_(0),
       baseWarmUpThreshold_(snapshot->baseWarmUpThreshold()),
       compileDebugInstrumentation_(snapshot->compileDebugInstrumentation()),
-      ionCompileable_(snapshot->isIonCompileable()),
-      realmIndependentJitcode_(masm.sharing() != JitCodeSharing::Realm) {
-  MOZ_ASSERT_IF(IsRealmIndependentBaselineCode(script_),
-                realmIndependentJitcode_);
-}
+      ionCompileable_(snapshot->isIonCompileable()) {}
 
 BaselineInterpreterHandler::BaselineInterpreterHandler(MacroAssembler& masm)
     : frame_(masm) {}
@@ -341,14 +337,14 @@ bool BaselineCompiler::compileImpl() {
 
 bool BaselineCompiler::finishCompile(JSContext* cx) {
   Rooted<JSScript*> script(cx, handler.script());
-  bool isRealmIndependentJitCodeShared = IsRealmIndependentBaselineCode(script);
+  bool shared = !masm.embedsRealmState();
 
   UniquePtr<BaselineScript> baselineScript(
       nullptr, JS::DeletePolicy<BaselineScript>(cx->runtime()));
   JitCode* code = nullptr;
   {
     mozilla::Maybe<AutoAllocInAtomsZone> ar;
-    if (isRealmIndependentJitCodeShared) {
+    if (shared) {
       ar.emplace(cx);
     }
 
@@ -414,7 +410,7 @@ bool BaselineCompiler::finishCompile(JSContext* cx) {
           cx->runtime())) {
     JitSpew(JitSpew_Profiling,
             "Added JitcodeGlobalEntry for baseline %sscript %s:%u:%u (%p)",
-            isRealmIndependentJitCodeShared ? "shared realm-independent " : "",
+            shared ? "shared " : "",
             script->filename(), script->lineno(),
             script->column().oneOriginValue(), baselineScript.get());
 
@@ -427,6 +423,12 @@ bool BaselineCompiler::finishCompile(JSContext* cx) {
   script->jitScript()->setIonThreshold(handler.baseWarmUpThreshold());
 
   script->jitScript()->setBaselineScript(script, baselineScript.release());
+
+  if (shared) {
+    cx->runtime()->jitRuntime()->baselineCache().add(
+        script, code, extractMetadata(), handler.baseWarmUpThreshold(),
+        handler.maybeIonCompileable());
+  }
 
   perfSpewer_.saveProfile(cx, script, code);
 
@@ -523,7 +525,7 @@ static void LoadInlineValueOperand(MacroAssembler& masm, ValueOperand dest) {
 
 template <typename Handler>
 void BaselineCodeGen<Handler>::loadScript(Register dest) {
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     masm.loadPtr(frame.addressOfInterpreterScript(), dest);
   } else {
     masm.movePtr(ImmGCPtr(handler.maybeScript()), dest);
@@ -532,7 +534,7 @@ void BaselineCodeGen<Handler>::loadScript(Register dest) {
 
 template <typename Handler>
 void BaselineCodeGen<Handler>::loadJitScript(Register dest) {
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     loadScript(dest);
     masm.loadPtr(Address(dest, JSScript::offsetOfWarmUpData()), dest);
   } else {
@@ -1042,13 +1044,11 @@ bool BaselineInterpreterCodeGen::emitIsDebuggeeCheck(const F& emitAfterCall) {
   return handler.addDebugInstrumentationOffset(toggleOffset);
 }
 
-template <typename Handler>
 static void MaybeIncrementCodeCoverageCounter(MacroAssembler& masm,
-                                              JSScript* script, jsbytecode* pc,
-                                              const Handler& handler) {
-  // Realm-independent Jitcode doesn't support code coverage until bug 1980266
-  // is fixed
-  if (!script->hasScriptCounts() || handler.realmIndependentJitcode()) {
+                                              JSScript* script,
+                                              jsbytecode* pc) {
+  // Shared code has no counters of its own until bug 1980266 is fixed.
+  if (!script->hasScriptCounts() || !masm.embedsRealmState()) {
     return;
   }
   PCCounts* counts = script->maybeGetPCCounts(pc);
@@ -1069,7 +1069,7 @@ bool BaselineCompilerCodeGen::emitHandleCodeCoverageAtPrologue() {
   JSScript* script = handler.script();
   jsbytecode* main = script->main();
   if (!BytecodeIsJumpTarget(JSOp(*main))) {
-    MaybeIncrementCodeCoverageCounter(masm, script, main, handler);
+    MaybeIncrementCodeCoverageCounter(masm, script, main);
   }
   return true;
 }
@@ -1110,7 +1110,7 @@ void BaselineInterpreterCodeGen::subtractScriptSlotsSize(Register reg,
 
 template <typename Handler>
 void BaselineCodeGen<Handler>::loadGlobalLexicalEnvironment(Register dest) {
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     masm.loadGlobalObjectData(dest);
     masm.loadPtr(Address(dest, GlobalObjectData::offsetOfLexicalEnvironment()),
                  dest);
@@ -1123,7 +1123,7 @@ void BaselineCodeGen<Handler>::loadGlobalLexicalEnvironment(Register dest) {
 template <typename Handler>
 void BaselineCodeGen<Handler>::pushGlobalLexicalEnvironmentValue(
     ValueOperand scratch) {
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     loadGlobalLexicalEnvironment(scratch.scratchReg());
     masm.tagValue(JSVAL_TYPE_OBJECT, scratch.scratchReg(), scratch);
     frame.push(scratch);
@@ -1134,7 +1134,7 @@ void BaselineCodeGen<Handler>::pushGlobalLexicalEnvironmentValue(
 
 template <>
 void BaselineCompilerCodeGen::loadGlobalThisValue(ValueOperand dest) {
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     Register scratch = dest.scratchReg();
     loadGlobalLexicalEnvironment(scratch);
     static constexpr size_t SlotOffset =
@@ -1157,7 +1157,7 @@ void BaselineInterpreterCodeGen::loadGlobalThisValue(ValueOperand dest) {
 
 template <typename Handler>
 void BaselineCodeGen<Handler>::pushScriptArg() {
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     pushArg(frame.addressOfInterpreterScript());
   } else {
     pushArg(ImmGCPtr(handler.maybeScript()));
@@ -1166,7 +1166,7 @@ void BaselineCodeGen<Handler>::pushScriptArg() {
 
 template <>
 void BaselineCompilerCodeGen::pushBytecodePCArg() {
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     uint32_t pcOffset = handler.script()->pcToOffset(handler.pc());
     ScratchRegisterScope scratch(masm);
     loadScript(scratch);
@@ -1262,7 +1262,7 @@ template <>
 void BaselineCompilerCodeGen::loadScriptGCThing(ScriptGCThingType type,
                                                 Register dest,
                                                 Register scratch) {
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     masm.move32(Imm32(GET_GCTHING_INDEX(handler.pc())), scratch);
     loadScriptGCThingInternal(type, dest, scratch);
   } else {
@@ -1295,7 +1295,7 @@ template <typename Handler>
 void BaselineCodeGen<Handler>::pushScriptGCThingArg(ScriptGCThingType type,
                                                     Register scratch1,
                                                     Register scratch2) {
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     loadScriptGCThing(type, scratch1, scratch2);
     pushArg(scratch1);
   } else {
@@ -1424,7 +1424,7 @@ void BaselineCompilerCodeGen::emitInitFrameFields(Register nonFunctionEnv) {
 
   // Otherwise, store this script's default ICSCript in the frame.
   masm.bind(&notInlined);
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     // When JitCode is reused in a new realm, the frames baked into
     // the native bytecode need to refer to the IC list for the new JitScript or
     // they will execute the IC scripts using the IC stub fields from the wrong
@@ -1539,7 +1539,7 @@ bool BaselineCompilerCodeGen::initEnvironmentChain() {
   AllocatableGeneralRegisterSet regs(GeneralRegisterSet::All());
   Register temp = regs.takeAny();
   Label done;
-  if (!handler.realmIndependentJitcode()) {
+  if (masm.embedsRealmState()) {
     // Allocate a NamedLambdaObject and/or a CallObject. If the function needs
     // both, the NamedLambdaObject must enclose the CallObject. If one of the
     // allocations fails, we perform the whole operation in C++.
@@ -2894,7 +2894,7 @@ bool BaselineInterpreterCodeGen::emit_Double() {
 
 template <typename Handler>
 bool BaselineCodeGen<Handler>::emit_BigInt() {
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     frame.syncStack(0);
     Register scratch1 = R0.scratchReg();
     Register scratch2 = R1.scratchReg();
@@ -2910,7 +2910,7 @@ bool BaselineCodeGen<Handler>::emit_BigInt() {
 
 template <typename Handler>
 bool BaselineCodeGen<Handler>::emit_String() {
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     frame.syncStack(0);
     Register scratch1 = R0.scratchReg();
     Register scratch2 = R1.scratchReg();
@@ -2927,7 +2927,7 @@ bool BaselineCodeGen<Handler>::emit_String() {
 template <>
 bool BaselineCompilerCodeGen::emit_Symbol() {
   unsigned which = GET_UINT8(handler.pc());
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     frame.syncStack(0);
     Register scratch1 = R0.scratchReg();
     Register scratch2 = R1.scratchReg();
@@ -2958,7 +2958,7 @@ bool BaselineInterpreterCodeGen::emit_Symbol() {
 
 template <typename Handler>
 bool BaselineCodeGen<Handler>::emit_Object() {
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     frame.syncStack(0);
     Register scratch1 = R0.scratchReg();
     Register scratch2 = R1.scratchReg();
@@ -3803,7 +3803,7 @@ bool BaselineCodeGen<Handler>::emit_GetGName() {
 
 template <>
 bool BaselineCompilerCodeGen::tryOptimizeBindUnqualifiedGlobalName() {
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     return false;
   }
   JSScript* script = handler.script();
@@ -6529,7 +6529,7 @@ bool BaselineCodeGen<Handler>::emitGeneratorResumePrologueBody() {
 
   // Initialize the icScript_ and interpreterScript_ fields.
   Register scratch3 = regs.getAny();
-  if (handler.realmIndependentJitcode()) {
+  if (!masm.embedsRealmState()) {
     Label moduleScript, scriptDone;
     masm.loadPtr(frame.addressOfCalleeToken(), scratch1);
     masm.branchTestPtr(Assembler::NonZero, scratch1,
@@ -6785,7 +6785,7 @@ bool BaselineCodeGen<Handler>::emit_Resume() {
 
   // After the generator returns, we restore the stack pointer, switch back to
   // the current realm, push the return value, and we're done.
-  if (!handler.realmIndependentJitcode()) {
+  if (masm.embedsRealmState()) {
     masm.switchToRealm(handler.maybeScript()->realm(), R2.scratchReg());
   } else {
     masm.switchToBaselineFrameRealm(R2.scratchReg());
@@ -6838,8 +6838,7 @@ bool BaselineCodeGen<Handler>::emit_IsConstructing() {
 template <>
 bool BaselineCompilerCodeGen::emit_JumpTarget() {
   if (!handler.compilingOffThread()) {
-    MaybeIncrementCodeCoverageCounter(masm, handler.script(), handler.pc(),
-                                      handler);
+    MaybeIncrementCodeCoverageCounter(masm, handler.script(), handler.pc());
   }
   return true;
 }
@@ -7087,7 +7086,7 @@ bool BaselineCodeGen<Handler>::emitPrologue() {
 
   frame.assertSyncedStack();
 
-  if (!handler.realmIndependentJitcode()) {
+  if (masm.embedsRealmState()) {
     masm.debugAssertContextRealm(handler.maybeScript()->realm(),
                                  R1.scratchReg());
   }

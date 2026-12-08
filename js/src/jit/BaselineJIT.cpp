@@ -233,9 +233,6 @@ bool BaselineCompileTask::OffThreadBaselineCompilationAvailable(
   if (script->isDebuggee()) {
     return false;
   }
-  if (IsRealmIndependentBaselineCode(script)) {
-    return false;
-  }
   return CanUseExtraThreads();
 }
 
@@ -391,6 +388,16 @@ bool jit::DispatchOffThreadBaselineBatch(JSContext* cx) {
   return DispatchOffThreadBaselineBatchImpl(cx, /* isEager = */ false);
 }
 
+// Debug instrumentation, code coverage and the profiler's source map are the
+// script's own. Toggling the profiler discards baseline code.
+static bool CanShareBaselineFunction(JSContext* cx, JSScript* script,
+                                     bool compileDebugInstrumentation) {
+  JSRuntime* rt = cx->runtime();
+  return JitOptions.useBaselineCache && !compileDebugInstrumentation &&
+         !script->hasScriptCounts() && !cx->realm()->collectCoverageForDebug() &&
+         !rt->jitRuntime()->isProfilerInstrumentationEnabled(rt);
+}
+
 static MethodStatus BaselineCompileImpl(JSContext* cx, JSScript* script,
                                         BaselineOptions options,
                                         BaselineCompileBatch* batch) {
@@ -415,6 +422,18 @@ static MethodStatus BaselineCompileImpl(JSContext* cx, JSScript* script,
   gc::AutoSuppressGC suppressGC(cx);
 
   Rooted<JSScript*> rooted(cx, script);
+  BaselineCache& cache = cx->runtime()->jitRuntime()->baselineCache();
+  bool shareable =
+      CanShareBaselineFunction(cx, script, compileDebugInstrumentation);
+  if (shareable) {
+    bool installed;
+    if (!cache.install(cx, rooted, &installed)) {
+      return Method_Error;
+    }
+    if (installed) {
+      return Method_Compiled;
+    }
+  }
 #ifdef ENABLE_JS_AOT
   if (mozilla::Maybe<MethodStatus> status =
           LoadAOTBaselineScript(cx, rooted, compileDebugInstrumentation)) {
@@ -433,9 +452,12 @@ static MethodStatus BaselineCompileImpl(JSContext* cx, JSScript* script,
       OptimizationInfo::baseWarmUpThresholdForScript(cx, script);
   bool isIonCompileable = IsIonEnabled(cx) && CanIonCompileScript(cx, script);
 
+  JitCodeSharing sharing = shareable && cache.hasRoom()
+                               ? JitCodeSharing::Runtime
+                               : JitCodeSharing::Realm;
   BaselineSnapshot snapshot(script, globalLexical, globalThis,
                             baseWarmUpThreshold, isIonCompileable,
-                            compileDebugInstrumentation);
+                            compileDebugInstrumentation, sharing);
 
 #ifdef ENABLE_JS_AOT
   if (!CaptureAOTBaselineScript(cx, snapshot)) {
@@ -460,14 +482,6 @@ static MethodStatus BaselineCompileImpl(JSContext* cx, JSScript* script,
   }
 
   TempAllocator temp(&cx->tempLifoAlloc());
-
-  mozilla::Maybe<JSAutoNullableRealm> ar;
-  JitCodeSharing sharing = JitCodeSharing::Realm;
-  if (IsRealmIndependentBaselineCode(script)) {
-    // realm-independent scripts should not have a realm set
-    ar.emplace(cx, nullptr);
-    sharing = JitCodeSharing::Runtime;
-  }
   StackMacroAssembler masm(cx, temp, sharing);
 
   BaselineCompiler compiler(temp, CompileRuntime::get(cx->runtime()), masm,
@@ -860,48 +874,6 @@ BaselineScript* BaselineScript::New(JSContext* cx,
   return script;
 }
 
-BaselineScript* BaselineScript::Copy(JSContext* cx, BaselineScript* bs) {
-  BaselineScript* script = jit::BaselineScript::New(
-      cx, bs->warmUpCheckPrologueOffset_, bs->profilerEnterToggleOffset_,
-      bs->profilerExitToggleOffset_, bs->retAddrEntries().size(),
-      bs->osrEntries().size(), bs->debugTrapEntries().size(),
-      bs->resumeEntryList().size());
-  if (!script) {
-    return nullptr;
-  }
-
-  script->setMethod(bs->method());
-  script->entry_ = bs->entry_;
-  script->copyRetAddrEntries(bs->retAddrEntries().data());
-  script->copyOSREntries(bs->osrEntries().data());
-  script->copyDebugTrapEntries(bs->debugTrapEntries().data());
-
-  script->flags_ = bs->flags_;
-
-  // copyResumeNativeOffsets()
-  std::copy_n(bs->resumeEntryList().begin(), script->resumeEntryList().size(),
-              script->resumeEntryList().data());
-
-  if (bs->hasDebugInstrumentation()) {
-    script->setHasDebugInstrumentation();
-  }
-  MOZ_ASSERT(script->method_ == bs->method_);
-  MOZ_ASSERT(script->pendingIonCompileTask_ == bs->pendingIonCompileTask_);
-  MOZ_ASSERT(script->warmUpCheckPrologueOffset_ ==
-             bs->warmUpCheckPrologueOffset_);
-  MOZ_ASSERT(script->profilerEnterToggleOffset_ ==
-             bs->profilerEnterToggleOffset_);
-  MOZ_ASSERT(script->profilerExitToggleOffset_ ==
-             bs->profilerExitToggleOffset_);
-  MOZ_ASSERT(script->resumeEntriesOffset_ == bs->resumeEntriesOffset_);
-  MOZ_ASSERT(script->retAddrEntriesOffset_ == bs->retAddrEntriesOffset_);
-  MOZ_ASSERT(script->osrEntriesOffset_ == bs->osrEntriesOffset_);
-  MOZ_ASSERT(script->debugTrapEntriesOffset_ == bs->debugTrapEntriesOffset_);
-  MOZ_ASSERT(script->allocBytes_ == bs->allocBytes_);
-  MOZ_ASSERT(script->flags_ == bs->flags_);
-  return script;
-}
-
 bool jit::InitBaselineFunctionKey(JSScript* script,
                                   uint32_t baseWarmUpThreshold,
                                   bool ionCompileable,
@@ -1022,6 +994,95 @@ bool jit::InstallBaselineScript(JSContext* cx, HandleScript script,
   destroy.release();
   FinalizeInstalledBaselineScript(script);
   return true;
+}
+
+template <typename T>
+static bool SameElements(const T& a, const T& b) {
+  return a.length() == b.length() && std::equal(a.begin(), a.end(), b.begin());
+}
+
+bool BaselineCache::Hasher::match(const UniquePtr<Entry>& entry,
+                                  const Lookup& l) {
+  const BaselineFunctionKey& a = entry->key;
+  const BaselineFunctionKey& b = l.key;
+  return entry->hash == l.hash && a.ionCompileable == b.ionCompileable &&
+         a.immutableFlags == b.immutableFlags &&
+         a.functionFlags == b.functionFlags && a.nargs == b.nargs &&
+         a.nfixed == b.nfixed && a.nslots == b.nslots &&
+         a.numICEntries == b.numICEntries && a.scopeKind == b.scopeKind &&
+         a.hasNonSyntacticScope == b.hasNonSyntacticScope &&
+         a.isFunction == b.isFunction && a.needsArgsObj == b.needsArgsObj &&
+         a.argsObjAliasesFormals == b.argsObjAliasesFormals &&
+         SameElements(a.warmUpThresholdDeltas, b.warmUpThresholdDeltas) &&
+         SameElements(a.gcThingKinds, b.gcThingKinds) &&
+         a.immutableScriptData == b.immutableScriptData;
+}
+
+bool BaselineCache::install(JSContext* cx, HandleScript script,
+                            bool* installed) {
+  *installed = false;
+  uint32_t warmUpThreshold =
+      OptimizationInfo::baseWarmUpThresholdForScript(cx, script);
+  bool ionCompileable = IsIonEnabled(cx) && CanIonCompileScript(cx, script);
+  BaselineFunctionKey key;
+  if (!InitBaselineFunctionKey(script, warmUpThreshold, ionCompileable, &key)) {
+    ReportOutOfMemory(cx);
+    return false;
+  }
+  auto p = entries_.lookup(Lookup{key, script->sharedData()->hash()});
+  if (!p) {
+    return true;
+  }
+  const Entry& entry = **p;
+  if (!InstallBaselineScript(cx, script, entry.code, entry.code,
+                             entry.metadata, warmUpThreshold)) {
+    return false;
+  }
+  *installed = true;
+  return true;
+}
+
+void BaselineCache::add(JSScript* script, JitCode* code,
+                        const BaselineScriptMetadata& md,
+                        uint32_t baseWarmUpThreshold, bool ionCompileable) {
+  MOZ_ASSERT(!md.flags && md.debugTrapEntries.empty());
+  auto entry = MakeUnique<Entry>();
+  if (!entry || !InitBaselineFunctionKey(script, baseWarmUpThreshold,
+                                         ionCompileable, &entry->key)) {
+    return;
+  }
+  entry->hash = script->sharedData()->hash();
+  auto p = entries_.lookupForAdd(Lookup{entry->key, entry->hash});
+  if (p) {
+    return;
+  }
+
+  // The key borrows the script's data, which may die before the entry.
+  mozilla::Span<const uint8_t> data = entry->key.immutableScriptData;
+  if (!entry->immutableScriptData.append(data.data(), data.size()) ||
+      !entry->retAddrEntries.append(md.retAddrEntries.data(),
+                                    md.retAddrEntries.size()) ||
+      !entry->osrEntries.append(md.osrEntries.data(), md.osrEntries.size()) ||
+      !entry->resumeOffsetEntries.append(md.resumeOffsetEntries.data(),
+                                         md.resumeOffsetEntries.size())) {
+    return;
+  }
+  entry->key.immutableScriptData = {entry->immutableScriptData.begin(),
+                                    entry->immutableScriptData.length()};
+  entry->code = code;
+  entry->metadata = md;
+  entry->metadata.retAddrEntries = {entry->retAddrEntries.begin(),
+                                    entry->retAddrEntries.length()};
+  entry->metadata.osrEntries = {entry->osrEntries.begin(),
+                                entry->osrEntries.length()};
+  entry->metadata.resumeOffsetEntries = {entry->resumeOffsetEntries.begin(),
+                                         entry->resumeOffsetEntries.length()};
+
+  size_t bytes = code->instructionsSize() + data.size();
+  if (!entries_.add(p, std::move(entry))) {
+    return;
+  }
+  bytes_ += bytes;
 }
 
 void BaselineScript::trace(JSTracer* trc) {
@@ -1359,6 +1420,19 @@ void BaselineScript::toggleProfilerInstrumentation(bool enable) {
                                 profilerExitToggleOffset_, enable);
 }
 
+void BaselineCache::toggleProfilerInstrumentation(bool enable) {
+  for (auto iter = entries_.iter(); !iter.done(); iter.next()) {
+    const Entry& entry = *iter.get();
+    if (entry.code->isProfilerInstrumented() != enable) {
+      AutoWritableJitCode awjc(entry.code);
+      ToggleProfilerInstrumentation(entry.code,
+                                    entry.metadata.profilerEnterToggleOffset,
+                                    entry.metadata.profilerExitToggleOffset,
+                                    enable);
+    }
+  }
+}
+
 void BaselineInterpreter::toggleProfilerInstrumentation(bool enable) {
   if (!IsBaselineInterpreterEnabled()) {
     return;
@@ -1512,6 +1586,7 @@ void jit::ToggleBaselineProfiling(JSContext* cx, bool enable) {
   jrt->ensurePatchableBaselineInterpreter(cx);
   jrt->ensurePatchableBaselineScripts(cx);
   jrt->baselineInterpreter().toggleProfilerInstrumentation(enable);
+  jrt->baselineCache().toggleProfilerInstrumentation(enable);
 
   for (ZonesIter zone(cx->runtime(), SkipAtoms); !zone.done(); zone.next()) {
     if (!zone->jitZone()) {

@@ -25,12 +25,14 @@ class BaselineSnapshot {
   uint32_t baseWarmUpThreshold_;
   bool isIonCompileable_;
   bool compileDebugInstrumentation_;
+  JitCodeSharing sharing_;
 
  public:
   BaselineSnapshot(JSScript* script,
                    GlobalLexicalEnvironmentObject* globalLexical,
                    JSObject* globalThis, uint32_t baseWarmUpThreshold,
-                   bool isIonCompileable, bool compileDebugInstrumentation)
+                   bool isIonCompileable, bool compileDebugInstrumentation,
+                   JitCodeSharing sharing)
       : script_(script),
         globalLexical_(globalLexical),
         globalThis_(globalThis),
@@ -39,7 +41,8 @@ class BaselineSnapshot {
         nargs_(script->function() ? script->function()->nargs() : 0),
         baseWarmUpThreshold_(baseWarmUpThreshold),
         isIonCompileable_(isIonCompileable),
-        compileDebugInstrumentation_(compileDebugInstrumentation) {
+        compileDebugInstrumentation_(compileDebugInstrumentation),
+        sharing_(sharing) {
     if (script->needsFunctionEnvironmentObjects()) {
       auto [callObjectTemplate, namedLambdaTemplate] =
           script->jitScript()->functionEnvironmentTemplates(script->function());
@@ -63,6 +66,7 @@ class BaselineSnapshot {
   bool compileDebugInstrumentation() const {
     return compileDebugInstrumentation_;
   }
+  JitCodeSharing sharing() const { return sharing_; }
   void trace(JSTracer* trc);
 };
 
@@ -70,13 +74,6 @@ class OffThreadBaselineSnapshot
     : public BaselineSnapshot,
       public mozilla::LinkedListElement<OffThreadBaselineSnapshot> {
  public:
-  OffThreadBaselineSnapshot(JSScript* script,
-                            GlobalLexicalEnvironmentObject* globalLexical,
-                            JSObject* globalThis, uint32_t baseWarmUpThreshold,
-                            bool isIonCompileable,
-                            bool compileDebugInstrumentation)
-      : BaselineSnapshot(script, globalLexical, globalThis, baseWarmUpThreshold,
-                         isIonCompileable, compileDebugInstrumentation) {}
   explicit OffThreadBaselineSnapshot(BaselineSnapshot other)
       : BaselineSnapshot(other) {}
 

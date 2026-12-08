@@ -13,7 +13,6 @@
 #include "jit/InlineScriptTree.h"
 #include "jit/JitRuntime.h"
 #include "jit/JitSpewer.h"
-#include "js/Prefs.h"  // JS::Prefs
 #include "js/ProfilingFrameIterator.h"
 #include "js/Vector.h"
 #include "vm/BytecodeLocation.h"  // for BytecodeLocation
@@ -28,10 +27,6 @@ using mozilla::Maybe;
 namespace js {
 namespace jit {
 
-bool IsRealmIndependentBaselineCode(JSScript* script) {
-  return JS::Prefs::experimental_self_hosted_cache() && script->selfHosted();
-}
-
 bool AddBaselineJitcodeGlobalEntry(JSContext* cx, JSScript* script,
                                    JitCode* code,
                                    JitCodeSourceInfoVector&& sourceInfo) {
@@ -40,8 +35,9 @@ bool AddBaselineJitcodeGlobalEntry(JSContext* cx, JSScript* script,
     return false;
   }
 
+  // Code shared by scripts of several zones lives in the atoms zone.
   UniqueJitcodeGlobalEntry entry;
-  if (IsRealmIndependentBaselineCode(script)) {
+  if (code->zone()->isAtomsZone()) {
     entry = MakeJitcodeGlobalEntry<RealmIndependentSharedEntry>(
         cx, code, code->raw(), code->rawEnd(), std::move(str));
   } else {

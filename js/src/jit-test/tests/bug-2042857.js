@@ -1,4 +1,4 @@
-// |jit-test| --setpref=experimental.self_hosted_cache=true; --baseline-eager
+// |jit-test| --baseline-cache; --baseline-eager
 var gB = newGlobal();
 for (var i=0;i<300;i++) [1,2,3].map(x=>x+1);
 gB.eval("for (var i=0;i<300;i++) [1,2,3].map(x=>x+1);");

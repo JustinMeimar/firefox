@@ -1,4 +1,4 @@
-// |jit-test| --baseline-offthread-compile=on; --setpref=experimental.self_hosted_cache=true
+// |jit-test| --baseline-offthread-compile=on; --baseline-cache
 Object.defineProperty(this, "x", {
   value: {
     c: function*() {}.constructor
