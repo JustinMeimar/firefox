@@ -448,6 +448,9 @@ class alignas(uintptr_t) JitScript final
   static constexpr size_t offsetOfICScript() {
     return offsetof(JitScript, icScript_);
   }
+  static constexpr size_t offsetOfTemplateEnv() {
+    return offsetof(JitScript, templateEnv_);
+  }
   static constexpr size_t offsetOfWarmUpCount() {
     return offsetOfICScript() + ICScript::offsetOfWarmUpCount();
   }

@@ -5787,9 +5787,10 @@ class MacroAssembler : public MacroAssemblerSpecific {
   void allocateString(Register result, Register temp, gc::AllocKind allocKind,
                       gc::Heap initialHeap, Label* fail);
   void nurseryAllocateBigInt(Register result, Register temp, Label* fail);
-  void copySlotsFromTemplate(Register obj,
+  void copySlotsFromTemplate(Register obj, Register temp,
                              const TemplateNativeObject& templateObj,
-                             uint32_t start, uint32_t end);
+                             Register runtimeTemplate, uint32_t start,
+                             uint32_t end);
   void fillSlotsWithConstantValue(Address addr, Register temp, uint32_t start,
                                   uint32_t end, const Value& v);
   void fillSlotsWithUndefined(Address addr, Register temp, uint32_t start,
@@ -5798,13 +5799,17 @@ class MacroAssembler : public MacroAssemblerSpecific {
                                   uint32_t end);
 
   void initGCSlots(Register obj, Register temp,
-                   const TemplateNativeObject& templateObj);
+                   const TemplateNativeObject& templateObj,
+                   Register runtimeTemplate);
 
  public:
+  // A runtime template, laid out like the given one, supplies the shape and
+  // preserved slots so the code holds no pointer to either.
   void createGCObject(Register result, Register temp,
                       const TemplateObject& templateObj, gc::Heap initialHeap,
                       Label* fail, bool initContents = true,
-                      const AllocSiteInput& allocSite = AllocSiteInput());
+                      const AllocSiteInput& allocSite = AllocSiteInput(),
+                      Register runtimeTemplate = InvalidReg);
 
   void createPlainGCObject(Register result, Register shape, Register temp,
                            Register temp2, uint32_t numFixedSlots,
@@ -5828,7 +5833,8 @@ class MacroAssembler : public MacroAssemblerSpecific {
                            const AllocSiteInput& allocSite);
 
   void initGCThing(Register obj, Register temp,
-                   const TemplateObject& templateObj, bool initContents = true);
+                   const TemplateObject& templateObj, bool initContents = true,
+                   Register runtimeTemplate = InvalidReg);
 
   void initTypedArraySlots(Register obj, Register length, Register temp1,
                            Register temp2, Label* fail,
