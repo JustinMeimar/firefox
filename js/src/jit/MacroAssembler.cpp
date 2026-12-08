@@ -2891,7 +2891,6 @@ void MacroAssembler::guardRuntimeFuse(RuntimeFuses::FuseIndex index,
 
 void MacroAssembler::switchToRealm(const void* realm, Register scratch) {
   MOZ_ASSERT(realm);
-  MOZ_ASSERT(!isAOT());
 
   movePtr(ImmPtr(realm), scratch);
   switchToRealm(scratch);
@@ -5080,6 +5079,149 @@ void MacroAssembler::Push(const Address& addr) {
 void MacroAssembler::Push(const ValueOperand& val) {
   pushValue(val);
   framePushed_ += sizeof(Value);
+}
+
+bool MacroAssembler::findIndirection(uintptr_t value) const {
+  if (indirections_ && indirections_->has(value)) {
+    return true;
+  }
+#ifdef ENABLE_JS_AOT
+  if (isAOT()) {
+    if (rit().findSlot(value)) {
+      return true;
+    }
+    AssertAOTPointerIsBakeable(value, "immediate");
+  }
+#endif
+  return false;
+}
+
+void MacroAssembler::loadIndirect(uintptr_t value, Register dest) {
+  if (indirections_ && indirections_->has(value)) {
+    indirections_->load(*this, value, dest);
+    return;
+  }
+#ifdef ENABLE_JS_AOT
+  emitLoadRITSlot(*rit().findSlot(value), dest);
+#else
+  MOZ_CRASH("unreachable value");
+#endif
+}
+
+static bool ReachesIndirectly(MacroAssembler& masm, const Value& val) {
+  return val.isGCThing() && masm.reachesIndirectly(uintptr_t(val.toGCThing()));
+}
+
+#ifdef JS_PUNBOX64
+// A boxed GC thing keeps its tag in the high word, which its payload leaves
+// clear, so the tag can be or'ed in after the payload is stored.
+static Imm32 TagWord(const Value& val) {
+  return Imm32(
+      int32_t((val.asRawBits() & ~JS::detail::ValueGCThingPayloadMask) >> 32));
+}
+
+static Address TagWordAddress(const Address& value) {
+  return Address(value.base, value.offset + (MOZ_LITTLE_ENDIAN() ? 4 : 0));
+}
+#endif
+
+void MacroAssembler::moveValue(const Value& src, const ValueOperand& dest) {
+  if (!ReachesIndirectly(*this, src)) {
+    moveConstantValue(src, dest);
+    return;
+  }
+  loadIndirect(uintptr_t(src.toGCThing()), dest.scratchReg());
+  tagValue(src.extractNonDoubleType(), dest.scratchReg(), dest);
+}
+
+void MacroAssembler::pushValue(const Value& val) {
+  if (!ReachesIndirectly(*this, val)) {
+    MacroAssemblerSpecific::pushValue(val);
+    return;
+  }
+#ifdef JS_NUNBOX32
+  push(Imm32(val.toNunboxTag()));
+#endif
+  {
+    ScratchRegisterScope scratch(*this);
+    loadIndirect(uintptr_t(val.toGCThing()), scratch);
+    push(scratch);
+  }
+#ifdef JS_PUNBOX64
+  or32(TagWord(val), TagWordAddress(Address(getStackPointer(), 0)));
+#endif
+}
+
+void MacroAssembler::storeValue(const Value& val, const Address& dest) {
+  if (!ReachesIndirectly(*this, val)) {
+    MacroAssemblerSpecific::storeValue(val, dest);
+    return;
+  }
+#ifdef JS_NUNBOX32
+  store32(Imm32(val.toNunboxTag()), ToType(dest));
+  storePtr(ImmGCPtr(val.toGCThing()), ToPayload(dest));
+#else
+  storePtr(ImmGCPtr(val.toGCThing()), dest);
+  or32(TagWord(val), TagWordAddress(dest));
+#endif
+}
+
+void MacroAssembler::movePtr(ImmPtr imm, Register dest) {
+  if (reachesIndirectly(uintptr_t(imm.value))) {
+    loadIndirect(uintptr_t(imm.value), dest);
+    return;
+  }
+  MacroAssemblerSpecific::movePtr(imm, dest);
+}
+
+void MacroAssembler::movePtr(ImmGCPtr imm, Register dest) {
+  if (reachesIndirectly(uintptr_t(imm.value))) {
+    loadIndirect(uintptr_t(imm.value), dest);
+    return;
+  }
+  MacroAssemblerSpecific::movePtr(imm, dest);
+}
+
+template <typename Imm>
+static void StoreImmediate(MacroAssembler& masm, Imm imm,
+                           const Address& address) {
+  if (masm.reachesIndirectly(uintptr_t(imm.value))) {
+    ScratchRegisterScope scratch(masm);
+    MOZ_ASSERT(address.base != scratch);
+    masm.loadIndirect(uintptr_t(imm.value), scratch);
+    masm.MacroAssemblerSpecific::storePtr(scratch, address);
+    return;
+  }
+  masm.MacroAssemblerSpecific::storePtr(imm, address);
+}
+
+void MacroAssembler::storePtr(ImmPtr imm, const Address& address) {
+  StoreImmediate(*this, imm, address);
+}
+
+void MacroAssembler::storePtr(ImmGCPtr imm, const Address& address) {
+  StoreImmediate(*this, imm, address);
+}
+
+void MacroAssembler::Push(const ImmPtr imm) {
+  if (reachesIndirectly(uintptr_t(imm.value))) {
+    ScratchRegisterScope scratch(*this);
+    loadIndirect(uintptr_t(imm.value), scratch);
+    Push(scratch);
+    return;
+  }
+  Push(ImmWord(uintptr_t(imm.value)));
+}
+
+void MacroAssembler::Push(const ImmGCPtr ptr) {
+  if (reachesIndirectly(uintptr_t(ptr.value))) {
+    ScratchRegisterScope scratch(*this);
+    loadIndirect(uintptr_t(ptr.value), scratch);
+    Push(scratch);
+    return;
+  }
+  push(ptr);
+  adjustFrame(sizeof(intptr_t));
 }
 
 void MacroAssembler::Push(const Value& val) {

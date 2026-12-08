@@ -1048,19 +1048,13 @@ void MacroAssembler::moveValue(const ValueOperand& src,
   movq(src.valueReg(), dest.valueReg());
 }
 
-void MacroAssembler::moveValue(const Value& src, const ValueOperand& dest) {
+void MacroAssembler::moveConstantValue(const Value& src,
+                                       const ValueOperand& dest) {
   if (!src.isGCThing()) {
     movePtr(ImmWord(src.asRawBits()), dest.valueReg());
     return;
   }
 
-  if (isAOT()) {
-    MOZ_RELEASE_ASSERT(src.isString(),
-                       "AOT GC values require a runtime binding");
-    movePtr(ImmGCPtr(src.toString()), dest.valueReg());
-    tagValue(JSVAL_TYPE_STRING, dest.valueReg(), dest);
-    return;
-  }
   movWithPatch(ImmWord(src.asRawBits()), dest.valueReg());
   writeDataRelocation(src);
 }

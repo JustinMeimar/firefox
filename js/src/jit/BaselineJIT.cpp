@@ -892,6 +892,10 @@ bool jit::InitBaselineFunctionKey(JSScript* script,
       .isFunction = !!fun,
       .needsArgsObj = script->needsArgsObj(),
       .argsObjAliasesFormals = script->argsObjAliasesFormals(),
+      .callObjectSlotSpan =
+          fun && fun->needsCallObject()
+              ? script->bodyScope()->environmentShape()->slotSpan()
+              : 0,
       .immutableScriptData = script->immutableScriptData()->immutableData(),
   };
   for (const JS::GCCellPtr& thing : script->gcthings()) {
@@ -1013,6 +1017,7 @@ bool BaselineCache::Hasher::match(const UniquePtr<Entry>& entry,
          a.hasNonSyntacticScope == b.hasNonSyntacticScope &&
          a.isFunction == b.isFunction && a.needsArgsObj == b.needsArgsObj &&
          a.argsObjAliasesFormals == b.argsObjAliasesFormals &&
+         a.callObjectSlotSpan == b.callObjectSlotSpan &&
          SameElements(a.warmUpThresholdDeltas, b.warmUpThresholdDeltas) &&
          SameElements(a.gcThingKinds, b.gcThingKinds) &&
          a.immutableScriptData == b.immutableScriptData;

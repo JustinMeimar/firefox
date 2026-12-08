@@ -359,6 +359,18 @@ enum class JitCodeSharing : uint8_t {
 #endif
 };
 
+// Code shared more widely than the state it names reaches that state at run
+// time. Code generators name state as immediates whatever the sharing, and the
+// macro assembler looks each immediate up here to load it instead.
+class IndirectionMap {
+ public:
+  virtual bool has(uintptr_t value) const = 0;
+
+  // Loads |value| into |dest| without using any other register.
+  virtual void load(MacroAssembler& masm, uintptr_t value,
+                    Register dest) const = 0;
+};
+
 // The public entrypoint for emitting assembly. Note that a MacroAssembler can
 // use cx->lifoAlloc, so take care not to interleave masm use with other
 // lifoAlloc use if one will be destroyed before the other.
@@ -375,8 +387,11 @@ class MacroAssembler : public MacroAssemblerSpecific {
   const JitCodeSharing sharing_;
 
   RuntimeIndirectionTable* const rit_;
+  const IndirectionMap* indirections_ = nullptr;
   mozilla::Maybe<Address> ritAddress_;
   mozilla::Maybe<Address> ritFailureAddress_;
+
+  bool findIndirection(uintptr_t value) const;
 
   // Labels for handling exceptions and failures.
   NonAssertingLabel failureLabel_;
@@ -395,9 +410,6 @@ class MacroAssembler : public MacroAssemblerSpecific {
  public:
   JitCodeSharing sharing() const { return sharing_; }
 
-  // Only code for a single realm may embed that realm's state.
-  bool embedsRealmState() const { return sharing_ == JitCodeSharing::Realm; }
-
   bool isAOT() const {
 #ifdef ENABLE_JS_AOT
     return sharing_ == JitCodeSharing::Image;
@@ -405,6 +417,17 @@ class MacroAssembler : public MacroAssemblerSpecific {
     return false;
 #endif
   }
+
+  void setIndirections(const IndirectionMap* indirections) {
+    MOZ_ASSERT(sharing_ != JitCodeSharing::Realm);
+    indirections_ = indirections;
+  }
+
+  // Whether the code loads |value| at run time rather than embedding it.
+  bool reachesIndirectly(uintptr_t value) const {
+    return MOZ_UNLIKELY(indirections_ || isAOT()) && findIndirection(value);
+  }
+  void loadIndirect(uintptr_t value, Register dest);
 
   // Where generated code finds the RIT. Builds without AOT
   // have no table, so their addresses are always nothing.
@@ -616,8 +639,8 @@ class MacroAssembler : public MacroAssemblerSpecific {
       DEFINED_ON(arm64);
   void Push(const Imm32 imm) PER_SHARED_ARCH;
   void Push(const ImmWord imm) PER_SHARED_ARCH;
-  void Push(const ImmPtr imm) PER_SHARED_ARCH;
-  void Push(const ImmGCPtr ptr) PER_SHARED_ARCH;
+  void Push(const ImmPtr imm);
+  void Push(const ImmGCPtr ptr);
   void Push(FloatRegister reg) PER_SHARED_ARCH;
   void PushBoxed(FloatRegister reg) PER_ARCH;
   void PushFlags() DEFINED_ON(x86_shared);
@@ -1113,7 +1136,8 @@ class MacroAssembler : public MacroAssemblerSpecific {
                         const ValueOperand& dest);
   void moveValue(const TypedOrValueRegister& src, const ValueOperand& dest);
   void moveValue(const ValueOperand& src, const ValueOperand& dest) PER_ARCH;
-  void moveValue(const Value& src, const ValueOperand& dest) PER_ARCH;
+  void moveValue(const Value& src, const ValueOperand& dest);
+  void moveConstantValue(const Value& src, const ValueOperand& dest) PER_ARCH;
 
   void movePropertyKey(PropertyKey key, Register dest);
 
@@ -6147,13 +6171,22 @@ class MacroAssembler : public MacroAssemblerSpecific {
     Push(scratch);
   }
 
+  // Immediates the code may not embed are loaded through the indirections.
   using MacroAssemblerSpecific::movePtr;
-#ifdef ENABLE_JS_AOT
-  inline void movePtr(ImmPtr imm, Register dest);
-  inline void movePtr(ImmGCPtr imm, Register dest);
+  void movePtr(ImmPtr imm, Register dest);
+  void movePtr(ImmGCPtr imm, Register dest);
 
   using MacroAssemblerSpecific::storePtr;
-  inline void storePtr(ImmPtr imm, const Address& address);
+  void storePtr(ImmPtr imm, const Address& address);
+  void storePtr(ImmGCPtr imm, const Address& address);
+
+  using MacroAssemblerSpecific::pushValue;
+  void pushValue(const Value& val);
+
+  using MacroAssemblerSpecific::storeValue;
+  void storeValue(const Value& val, const Address& dest);
+
+#ifdef ENABLE_JS_AOT
   inline void storePtr(Register src, AbsoluteAddress address);
 
   using MacroAssemblerSpecific::loadPtr;

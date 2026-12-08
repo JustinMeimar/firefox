@@ -2717,7 +2717,8 @@ void MacroAssembler::moveValue(const ValueOperand& src,
   movePtr(src.valueReg(), dest.valueReg());
 }
 
-void MacroAssembler::moveValue(const Value& src, const ValueOperand& dest) {
+void MacroAssembler::moveConstantValue(const Value& src,
+                                       const ValueOperand& dest) {
   if (!src.isGCThing()) {
     ma_li(dest.valueReg(), ImmWord(src.asRawBits()));
     return;

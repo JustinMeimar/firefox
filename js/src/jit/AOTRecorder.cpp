@@ -379,11 +379,12 @@ bool CaptureAOTBaselineInterpreter(JSContext* cx) {
 
 bool CaptureAOTBaselineScript(JSContext* cx, const BaselineSnapshot& snapshot) {
   JitRuntime* jrt = cx->runtime()->jitRuntime();
-  if (!jrt->aotPolicy().shouldCapture(AOTBaselineArtifactKind::Function)) {
+  JSScript* script = snapshot.script();
+  // Code coverage counters are the script's own.
+  if (!jrt->aotPolicy().shouldCapture(AOTBaselineArtifactKind::Function) ||
+      script->hasScriptCounts()) {
     return true;
   }
-
-  JSScript* script = snapshot.script();
 
   // Debugger traps embed runtime addresses even when disabled, so shared code
   // never has debug instrumentation.

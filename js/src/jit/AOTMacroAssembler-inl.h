@@ -29,31 +29,6 @@ inline void MacroAssembler::movePtr(TrampolinePtr ptr, Register dest) {
   movePtr(ImmPtr(ptr.value), dest);
 }
 
-inline void MacroAssembler::movePtr(ImmPtr imm, Register dest) {
-  if (MOZ_UNLIKELY(isAOT())) {
-    uintptr_t val = uintptr_t(imm.value);
-    if (auto slot = rit().findSlot(val)) {
-      emitLoadRITSlot(*slot, dest);
-      return;
-    }
-    AssertAOTPointerIsBakeable(val, "movePtr(ImmPtr)");
-  }
-  MacroAssemblerSpecific::movePtr(imm, dest);
-}
-
-inline void MacroAssembler::movePtr(ImmGCPtr imm, Register dest) {
-  if (MOZ_UNLIKELY(isAOT())) {
-    if (auto slot = rit().findSlot(uintptr_t(imm.value))) {
-      emitLoadRITSlot(*slot, dest);
-      return;
-    }
-    MOZ_RELEASE_ASSERT(!imm.value, "AOT GC operands require a runtime binding");
-    MacroAssemblerSpecific::movePtr(ImmWord(0), dest);
-    return;
-  }
-  MacroAssemblerSpecific::movePtr(imm, dest);
-}
-
 inline void MacroAssembler::loadPtr(AbsoluteAddress addr, Register dest) {
   if (MOZ_UNLIKELY(isAOT())) {
     uintptr_t val = uintptr_t(addr.addr);
@@ -92,20 +67,6 @@ inline void MacroAssembler::store32(Register src, AbsoluteAddress address) {
     AssertAOTPointerIsBakeable(val, "store32(Register, AbsoluteAddress)");
   }
   MacroAssemblerSpecific::store32(src, address);
-}
-
-inline void MacroAssembler::storePtr(ImmPtr imm, const Address& address) {
-  if (MOZ_UNLIKELY(isAOT())) {
-    uintptr_t val = uintptr_t(imm.value);
-    if (auto slot = rit().findSlot(val)) {
-      ScratchRegisterScope scratch(*this);
-      emitLoadRITSlot(*slot, scratch);
-      MacroAssemblerSpecific::storePtr(scratch, address);
-      return;
-    }
-    AssertAOTPointerIsBakeable(val, "storePtr(ImmPtr, Address)");
-  }
-  MacroAssemblerSpecific::storePtr(imm, address);
 }
 
 inline void MacroAssembler::storePtr(Register src, AbsoluteAddress address) {

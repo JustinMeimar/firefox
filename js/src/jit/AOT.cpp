@@ -164,6 +164,10 @@ bool JitRuntime::populateRuntimeIndirectionTable(JSContext* cx) {
     GuardFuse* fuse = fuses.getFuseByIndex(RuntimeFuses::FuseIndex(i));
     runtimeIndirectionTable_.append(uintptr_t(fuse->fuseRef()));
   }
+  for (size_t i = 0; i < JS::WellKnownSymbolLimit; i++) {
+    runtimeIndirectionTable_.append(
+        uintptr_t(rt->wellKnownSymbols.ref()->get(i).get()));
+  }
 
   return true;
 }

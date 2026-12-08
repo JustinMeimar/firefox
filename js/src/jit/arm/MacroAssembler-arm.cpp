@@ -4349,15 +4349,6 @@ void MacroAssembler::Push(const ImmWord imm) {
   adjustFrame(sizeof(intptr_t));
 }
 
-void MacroAssembler::Push(const ImmPtr imm) {
-  Push(ImmWord(uintptr_t(imm.value)));
-}
-
-void MacroAssembler::Push(const ImmGCPtr ptr) {
-  push(ptr);
-  adjustFrame(sizeof(intptr_t));
-}
-
 void MacroAssembler::Push(FloatRegister reg) {
   MOZ_ASSERT(reg.isFloat(), "simd128 not supported");
   VFPRegister r = VFPRegister(reg);
@@ -4772,7 +4763,8 @@ void MacroAssembler::moveValue(const ValueOperand& src,
   }
 }
 
-void MacroAssembler::moveValue(const Value& src, const ValueOperand& dest) {
+void MacroAssembler::moveConstantValue(const Value& src,
+                                       const ValueOperand& dest) {
   ma_mov(Imm32(src.toNunboxTag()), dest.typeReg());
   if (src.isGCThing()) {
     ma_mov(ImmGCPtr(src.toGCThing()), dest.payloadReg());

@@ -640,15 +640,6 @@ void MacroAssembler::Push(const ImmWord imm) {
   adjustFrame(sizeof(intptr_t));
 }
 
-void MacroAssembler::Push(const ImmPtr imm) {
-  Push(ImmWord(uintptr_t(imm.value)));
-}
-
-void MacroAssembler::Push(const ImmGCPtr ptr) {
-  push(ptr);
-  adjustFrame(sizeof(intptr_t));
-}
-
 void MacroAssembler::Push(FloatRegister t) {
   push(t);
   // See Assembler::push(FloatRegister) for why we use sizeof(double).

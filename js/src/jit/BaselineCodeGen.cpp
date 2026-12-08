@@ -164,7 +164,173 @@ bool BaselineCompiler::init() {
     return false;
   }
 
+  if (masm.sharing() != JitCodeSharing::Realm) {
+    if (!indirections_.init(handler)) {
+      return false;
+    }
+    masm.setIndirections(&indirections_);
+  }
   return true;
+}
+
+bool BaselineIndirections::add(const void* value, Indirection indirection) {
+  if (!value) {
+    return true;
+  }
+  auto p = indirections_.lookupForAdd(uintptr_t(value));
+  return p || indirections_.add(p, uintptr_t(value), indirection);
+}
+
+bool BaselineIndirections::init(const BaselineCompilerHandler& handler) {
+  script_ = handler.script();
+  hasCallObject_ = !!handler.callObjectTemplate();
+
+  JitScript* jitScript = script_->jitScript();
+  if (!add(script_, {Kind::Script}) || !add(jitScript, {Kind::JitScript}) ||
+      !add(jitScript->icScript(), {Kind::ICScript}) ||
+      !add(script_->realm(), {Kind::Realm}) ||
+      !add(handler.globalLexicalEnvironment(),
+           {Kind::GlobalLexicalEnvironment}) ||
+      !add(handler.globalThis(), {Kind::GlobalThis})) {
+    return false;
+  }
+
+  if (CallObject* callObject = handler.callObjectTemplate()) {
+    if (!add(callObject, {Kind::CallObjectTemplate}) ||
+        !add(callObject->shape(), {Kind::CallObjectTemplateShape})) {
+      return false;
+    }
+  }
+  if (NamedLambdaObject* namedLambda = handler.namedLambdaTemplate()) {
+    const Value& callee =
+        namedLambda->getFixedSlot(NamedLambdaObject::lambdaSlot());
+    if (!add(namedLambda, {Kind::NamedLambdaTemplate}) ||
+        !add(namedLambda->shape(), {Kind::NamedLambdaTemplateShape}) ||
+        !add(&callee.toObject(), {Kind::NamedLambdaTemplateCallee})) {
+      return false;
+    }
+  }
+
+  mozilla::Span<const JS::GCCellPtr> gcthings = script_->gcthings();
+  for (uint32_t i = 0; i < gcthings.size(); i++) {
+    if (!add(gcthings[i].asCell(), {Kind::GCThing, i})) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool BaselineIndirections::isBytecode(uintptr_t value) const {
+  uintptr_t code = uintptr_t(script_->code());
+  return value >= code && value < code + script_->length();
+}
+
+bool BaselineIndirections::has(uintptr_t value) const {
+  return indirections_.has(value) || isBytecode(value);
+}
+
+void BaselineIndirections::load(MacroAssembler& masm, uintptr_t value,
+                                Register dest) const {
+  if (auto p = indirections_.lookup(value)) {
+    load(masm, p->value(), dest);
+    return;
+  }
+  MOZ_ASSERT(isBytecode(value));
+  load(masm, {Kind::Script}, dest);
+  masm.loadPtr(Address(dest, JSScript::offsetOfSharedData()), dest);
+  masm.loadPtr(Address(dest, SharedImmutableScriptData::offsetOfISD()), dest);
+  uintptr_t pcOffset = value - uintptr_t(script_->code());
+  masm.computeEffectiveAddress(
+      Address(dest, int32_t(ImmutableScriptData::offsetOfCode() + pcOffset)),
+      dest);
+}
+
+void BaselineIndirections::load(MacroAssembler& masm, Indirection indirection,
+                                Register dest) const {
+  switch (indirection.kind) {
+    case Kind::Script:
+      masm.loadPtr(Address(FramePointer,
+                           BaselineFrame::reverseOffsetOfInterpreterScript()),
+                   dest);
+      return;
+    case Kind::JitScript:
+      load(masm, {Kind::Script}, dest);
+      masm.loadPtr(Address(dest, JSScript::offsetOfWarmUpData()), dest);
+      return;
+    case Kind::ICScript:
+      load(masm, {Kind::JitScript}, dest);
+      masm.computeEffectiveAddress(Address(dest, JitScript::offsetOfICScript()),
+                                   dest);
+      return;
+    case Kind::GCThing: {
+      uint32_t index = indirection.gcThingIndex;
+      load(masm, {Kind::Script}, dest);
+      masm.loadPtr(Address(dest, JSScript::offsetOfPrivateData()), dest);
+      masm.loadPtr(Address(dest, PrivateScriptData::offsetOfGCThings() +
+                                     index * sizeof(JS::GCCellPtr)),
+                   dest);
+      uintptr_t tag = script_->gcthings()[index].unsafeAsUIntPtr() &
+                      JS::OutOfLineTraceKindMask;
+      if (tag) {
+        masm.xorPtr(Imm32(int32_t(tag)), dest);
+      }
+      return;
+    }
+    case Kind::Realm:
+      // A frame's environment chain is in its script's realm.
+      masm.loadPtr(Address(FramePointer,
+                           BaselineFrame::reverseOffsetOfEnvironmentChain()),
+                   dest);
+      masm.loadPtr(Address(dest, JSObject::offsetOfShape()), dest);
+      masm.loadPtr(Address(dest, Shape::offsetOfBaseShape()), dest);
+      masm.loadPtr(Address(dest, BaseShape::offsetOfRealm()), dest);
+      return;
+    case Kind::GlobalLexicalEnvironment:
+      load(masm, {Kind::Realm}, dest);
+      masm.loadPtr(Address(dest, Realm::offsetOfActiveGlobal()), dest);
+      masm.loadPrivate(Address(dest, GlobalObject::offsetOfGlobalDataSlot()),
+                       dest);
+      masm.loadPtr(
+          Address(dest, GlobalObjectData::offsetOfLexicalEnvironment()), dest);
+      return;
+    case Kind::GlobalThis:
+      load(masm, {Kind::GlobalLexicalEnvironment}, dest);
+      masm.unboxObject(
+          Address(dest,
+                  GlobalLexicalEnvironmentObject::offsetOfThisValueSlot()),
+          dest);
+      return;
+    case Kind::CallObjectTemplate:
+      load(masm, {Kind::JitScript}, dest);
+      masm.loadPtr(Address(dest, JitScript::offsetOfTemplateEnvironment()),
+                   dest);
+      return;
+    case Kind::NamedLambdaTemplate:
+      if (hasCallObject_) {
+        load(masm, {Kind::CallObjectTemplate}, dest);
+        masm.unboxObject(
+            Address(dest, CallObject::offsetOfEnclosingEnvironment()), dest);
+      } else {
+        load(masm, {Kind::JitScript}, dest);
+        masm.loadPtr(Address(dest, JitScript::offsetOfTemplateEnvironment()),
+                     dest);
+      }
+      return;
+    case Kind::CallObjectTemplateShape:
+      load(masm, {Kind::CallObjectTemplate}, dest);
+      masm.loadPtr(Address(dest, JSObject::offsetOfShape()), dest);
+      return;
+    case Kind::NamedLambdaTemplateShape:
+      load(masm, {Kind::NamedLambdaTemplate}, dest);
+      masm.loadPtr(Address(dest, JSObject::offsetOfShape()), dest);
+      return;
+    case Kind::NamedLambdaTemplateCallee:
+      load(masm, {Kind::NamedLambdaTemplate}, dest);
+      masm.unboxObject(Address(dest, NamedLambdaObject::offsetOfLambdaSlot()),
+                       dest);
+      return;
+  }
+  MOZ_CRASH("unexpected indirection");
 }
 
 bool BaselineCompilerHandler::recordCallRetAddr(RetAddrEntry::Kind kind,
@@ -337,7 +503,7 @@ bool BaselineCompiler::compileImpl() {
 
 bool BaselineCompiler::finishCompile(JSContext* cx) {
   Rooted<JSScript*> script(cx, handler.script());
-  bool shared = !masm.embedsRealmState();
+  bool shared = masm.sharing() != JitCodeSharing::Realm;
 
   UniquePtr<BaselineScript> baselineScript(
       nullptr, JS::DeletePolicy<BaselineScript>(cx->runtime()));
@@ -523,23 +689,25 @@ static void LoadInlineValueOperand(MacroAssembler& masm, ValueOperand dest) {
   masm.loadUnalignedValue(Address(pc, sizeof(jsbytecode)), dest);
 }
 
-template <typename Handler>
-void BaselineCodeGen<Handler>::loadScript(Register dest) {
-  if (!masm.embedsRealmState()) {
-    masm.loadPtr(frame.addressOfInterpreterScript(), dest);
-  } else {
-    masm.movePtr(ImmGCPtr(handler.maybeScript()), dest);
-  }
+template <>
+void BaselineCompilerCodeGen::loadScript(Register dest) {
+  masm.movePtr(ImmGCPtr(handler.script()), dest);
 }
 
-template <typename Handler>
-void BaselineCodeGen<Handler>::loadJitScript(Register dest) {
-  if (!masm.embedsRealmState()) {
-    loadScript(dest);
-    masm.loadPtr(Address(dest, JSScript::offsetOfWarmUpData()), dest);
-  } else {
-    masm.movePtr(ImmPtr(handler.maybeScript()->jitScript()), dest);
-  }
+template <>
+void BaselineInterpreterCodeGen::loadScript(Register dest) {
+  masm.loadPtr(frame.addressOfInterpreterScript(), dest);
+}
+
+template <>
+void BaselineCompilerCodeGen::loadJitScript(Register dest) {
+  masm.movePtr(ImmPtr(handler.script()->jitScript()), dest);
+}
+
+template <>
+void BaselineInterpreterCodeGen::loadJitScript(Register dest) {
+  loadScript(dest);
+  masm.loadPtr(Address(dest, JSScript::offsetOfWarmUpData()), dest);
 }
 
 template <>
@@ -1047,8 +1215,7 @@ bool BaselineInterpreterCodeGen::emitIsDebuggeeCheck(const F& emitAfterCall) {
 static void MaybeIncrementCodeCoverageCounter(MacroAssembler& masm,
                                               JSScript* script,
                                               jsbytecode* pc) {
-  // Shared code has no counters of its own until bug 1980266 is fixed.
-  if (!script->hasScriptCounts() || !masm.embedsRealmState()) {
+  if (!script->hasScriptCounts()) {
     return;
   }
   PCCounts* counts = script->maybeGetPCCounts(pc);
@@ -1108,42 +1275,36 @@ void BaselineInterpreterCodeGen::subtractScriptSlotsSize(Register reg,
   masm.subPtr(scratch, reg);
 }
 
-template <typename Handler>
-void BaselineCodeGen<Handler>::loadGlobalLexicalEnvironment(Register dest) {
-  if (!masm.embedsRealmState()) {
-    masm.loadGlobalObjectData(dest);
-    masm.loadPtr(Address(dest, GlobalObjectData::offsetOfLexicalEnvironment()),
-                 dest);
-  } else {
-    MOZ_ASSERT(!handler.maybeScript()->hasNonSyntacticScope());
-    masm.movePtr(ImmGCPtr(handler.maybeGlobalLexicalEnvironment()), dest);
-  }
+template <>
+void BaselineCompilerCodeGen::loadGlobalLexicalEnvironment(Register dest) {
+  MOZ_ASSERT(!handler.script()->hasNonSyntacticScope());
+  masm.movePtr(ImmGCPtr(handler.globalLexicalEnvironment()), dest);
 }
 
-template <typename Handler>
-void BaselineCodeGen<Handler>::pushGlobalLexicalEnvironmentValue(
+template <>
+void BaselineInterpreterCodeGen::loadGlobalLexicalEnvironment(Register dest) {
+  masm.loadGlobalObjectData(dest);
+  masm.loadPtr(Address(dest, GlobalObjectData::offsetOfLexicalEnvironment()),
+               dest);
+}
+
+template <>
+void BaselineCompilerCodeGen::pushGlobalLexicalEnvironmentValue(
     ValueOperand scratch) {
-  if (!masm.embedsRealmState()) {
-    loadGlobalLexicalEnvironment(scratch.scratchReg());
-    masm.tagValue(JSVAL_TYPE_OBJECT, scratch.scratchReg(), scratch);
-    frame.push(scratch);
-  } else {
-    frame.push(ObjectValue(*handler.maybeGlobalLexicalEnvironment()));
-  }
+  frame.push(ObjectValue(*handler.globalLexicalEnvironment()));
+}
+
+template <>
+void BaselineInterpreterCodeGen::pushGlobalLexicalEnvironmentValue(
+    ValueOperand scratch) {
+  loadGlobalLexicalEnvironment(scratch.scratchReg());
+  masm.tagValue(JSVAL_TYPE_OBJECT, scratch.scratchReg(), scratch);
+  frame.push(scratch);
 }
 
 template <>
 void BaselineCompilerCodeGen::loadGlobalThisValue(ValueOperand dest) {
-  if (!masm.embedsRealmState()) {
-    Register scratch = dest.scratchReg();
-    loadGlobalLexicalEnvironment(scratch);
-    static constexpr size_t SlotOffset =
-        GlobalLexicalEnvironmentObject::offsetOfThisValueSlot();
-    masm.loadValue(Address(scratch, SlotOffset), dest);
-  } else {
-    JSObject* thisObj = handler.globalThis();
-    masm.moveValue(ObjectValue(*thisObj), dest);
-  }
+  masm.moveValue(ObjectValue(*handler.globalThis()), dest);
 }
 
 template <>
@@ -1155,32 +1316,19 @@ void BaselineInterpreterCodeGen::loadGlobalThisValue(ValueOperand dest) {
   masm.loadValue(Address(scratch, SlotOffset), dest);
 }
 
-template <typename Handler>
-void BaselineCodeGen<Handler>::pushScriptArg() {
-  if (!masm.embedsRealmState()) {
-    pushArg(frame.addressOfInterpreterScript());
-  } else {
-    pushArg(ImmGCPtr(handler.maybeScript()));
-  }
+template <>
+void BaselineCompilerCodeGen::pushScriptArg() {
+  pushArg(ImmGCPtr(handler.script()));
+}
+
+template <>
+void BaselineInterpreterCodeGen::pushScriptArg() {
+  pushArg(frame.addressOfInterpreterScript());
 }
 
 template <>
 void BaselineCompilerCodeGen::pushBytecodePCArg() {
-  if (!masm.embedsRealmState()) {
-    uint32_t pcOffset = handler.script()->pcToOffset(handler.pc());
-    ScratchRegisterScope scratch(masm);
-    loadScript(scratch);
-    masm.loadPtr(Address(scratch, JSScript::offsetOfSharedData()), scratch);
-    masm.loadPtr(Address(scratch, SharedImmutableScriptData::offsetOfISD()),
-                 scratch);
-    masm.computeEffectiveAddress(
-        Address(scratch,
-                int32_t(ImmutableScriptData::offsetOfCode() + pcOffset)),
-        scratch);
-    pushArg(scratch);
-  } else {
-    pushArg(ImmPtr(handler.pc()));
-  }
+  pushArg(ImmPtr(handler.pc()));
 }
 
 template <>
@@ -1262,13 +1410,8 @@ template <>
 void BaselineCompilerCodeGen::loadScriptGCThing(ScriptGCThingType type,
                                                 Register dest,
                                                 Register scratch) {
-  if (!masm.embedsRealmState()) {
-    masm.move32(Imm32(GET_GCTHING_INDEX(handler.pc())), scratch);
-    loadScriptGCThingInternal(type, dest, scratch);
-  } else {
-    gc::Cell* thing = GetScriptGCThing(handler.script(), handler.pc(), type);
-    masm.movePtr(ImmGCPtr(thing), dest);
-  }
+  gc::Cell* thing = GetScriptGCThing(handler.script(), handler.pc(), type);
+  masm.movePtr(ImmGCPtr(thing), dest);
 }
 
 template <>
@@ -1291,18 +1434,20 @@ void BaselineInterpreterCodeGen::loadScriptGCThing(ScriptGCThingType type,
 #endif
 }
 
-template <typename Handler>
-void BaselineCodeGen<Handler>::pushScriptGCThingArg(ScriptGCThingType type,
-                                                    Register scratch1,
-                                                    Register scratch2) {
-  if (!masm.embedsRealmState()) {
-    loadScriptGCThing(type, scratch1, scratch2);
-    pushArg(scratch1);
-  } else {
-    gc::Cell* thing =
-        GetScriptGCThing(handler.maybeScript(), handler.maybePC(), type);
-    pushArg(ImmGCPtr(thing));
-  }
+template <>
+void BaselineCompilerCodeGen::pushScriptGCThingArg(ScriptGCThingType type,
+                                                   Register scratch1,
+                                                   Register scratch2) {
+  gc::Cell* thing = GetScriptGCThing(handler.script(), handler.pc(), type);
+  pushArg(ImmGCPtr(thing));
+}
+
+template <>
+void BaselineInterpreterCodeGen::pushScriptGCThingArg(ScriptGCThingType type,
+                                                      Register scratch1,
+                                                      Register scratch2) {
+  loadScriptGCThing(type, scratch1, scratch2);
+  pushArg(scratch1);
 }
 
 template <typename Handler>
@@ -1424,18 +1569,8 @@ void BaselineCompilerCodeGen::emitInitFrameFields(Register nonFunctionEnv) {
 
   // Otherwise, store this script's default ICSCript in the frame.
   masm.bind(&notInlined);
-  if (!masm.embedsRealmState()) {
-    // When JitCode is reused in a new realm, the frames baked into
-    // the native bytecode need to refer to the IC list for the new JitScript or
-    // they will execute the IC scripts using the IC stub fields from the wrong
-    // script.
-    loadJitScript(scratch);
-    masm.addPtr(Imm32(JitScript::offsetOfICScript()), scratch);
-    masm.storePtr(scratch, frame.addressOfICScript());
-  } else {
-    masm.storePtr(ImmPtr(handler.script()->jitScript()->icScript()),
-                  frame.addressOfICScript());
-  }
+  masm.storePtr(ImmPtr(handler.script()->jitScript()->icScript()),
+                frame.addressOfICScript());
   masm.bind(&done);
 }
 
@@ -1538,81 +1673,76 @@ bool BaselineCompilerCodeGen::initEnvironmentChain() {
 
   AllocatableGeneralRegisterSet regs(GeneralRegisterSet::All());
   Register temp = regs.takeAny();
-  Label done;
-  if (masm.embedsRealmState()) {
-    // Allocate a NamedLambdaObject and/or a CallObject. If the function needs
-    // both, the NamedLambdaObject must enclose the CallObject. If one of the
-    // allocations fails, we perform the whole operation in C++.
 
-    auto callObjectTemplate = handler.callObjectTemplate();
-    auto namedLambdaTemplate = handler.namedLambdaTemplate();
-    MOZ_ASSERT(namedLambdaTemplate || callObjectTemplate);
+  // Allocate a NamedLambdaObject and/or a CallObject. If the function needs
+  // both, the NamedLambdaObject must enclose the CallObject. If one of the
+  // allocations fails, we perform the whole operation in C++.
+  auto callObjectTemplate = handler.callObjectTemplate();
+  auto namedLambdaTemplate = handler.namedLambdaTemplate();
+  MOZ_ASSERT(namedLambdaTemplate || callObjectTemplate);
 
-    Register newEnv = regs.takeAny();
-    Register enclosingEnv = regs.takeAny();
-    Register callee = regs.takeAny();
-    Register siteRegister;
+  Register newEnv = regs.takeAny();
+  Register enclosingEnv = regs.takeAny();
+  Register callee = regs.takeAny();
+  Register siteRegister;
 
-    Label fail;
-    masm.loadPtr(frame.addressOfEnvironmentChain(), enclosingEnv);
-    masm.loadFunctionFromCalleeToken(frame.addressOfCalleeToken(), callee);
+  Label fail, done;
+  masm.loadPtr(frame.addressOfEnvironmentChain(), enclosingEnv);
+  masm.loadFunctionFromCalleeToken(frame.addressOfCalleeToken(), callee);
 
-    AllocSiteInput site;
-    if (handler.addEnvAllocSite()) {
-      siteRegister = regs.takeAny();
-      masm.loadPtr(frame.addressOfICScript(), temp);
-      masm.loadPtr(Address(temp, ICScript::offsetOfEnvAllocSite()),
-                   siteRegister);
-      site = AllocSiteInput(siteRegister);
-    }
-
-    // Allocate a NamedLambdaObject if needed.
-    if (namedLambdaTemplate) {
-      TemplateObject templateObject(namedLambdaTemplate);
-      masm.createGCObject(newEnv, temp, templateObject, gc::Heap::Default,
-                          &fail, true, site);
-
-      // Store enclosing environment.
-      Address enclosingSlot(newEnv,
-                            NamedLambdaObject::offsetOfEnclosingEnvironment());
-      masm.storeValue(JSVAL_TYPE_OBJECT, enclosingEnv, enclosingSlot);
-      AssertCanElidePostWriteBarrier(masm, newEnv, enclosingEnv, temp);
-
-      // Store callee.
-      Address lambdaSlot(newEnv, NamedLambdaObject::offsetOfLambdaSlot());
-      masm.storeValue(JSVAL_TYPE_OBJECT, callee, lambdaSlot);
-      AssertCanElidePostWriteBarrier(masm, newEnv, callee, temp);
-
-      if (callObjectTemplate) {
-        masm.movePtr(newEnv, enclosingEnv);
-      }
-    }
-
-    // Allocate a CallObject if needed.
-    if (callObjectTemplate) {
-      TemplateObject templateObject(callObjectTemplate);
-      masm.createGCObject(newEnv, temp, templateObject, gc::Heap::Default,
-                          &fail, true, site);
-
-      // Store enclosing environment.
-      Address enclosingSlot(newEnv, CallObject::offsetOfEnclosingEnvironment());
-      masm.storeValue(JSVAL_TYPE_OBJECT, enclosingEnv, enclosingSlot);
-      AssertCanElidePostWriteBarrier(masm, newEnv, enclosingEnv, temp);
-
-      // Store callee.
-      Address calleeSlot(newEnv, CallObject::offsetOfCallee());
-      masm.storeValue(JSVAL_TYPE_OBJECT, callee, calleeSlot);
-      AssertCanElidePostWriteBarrier(masm, newEnv, callee, temp);
-    }
-
-    // Update the frame's environment chain and mark it initialized.
-    masm.storePtr(newEnv, frame.addressOfEnvironmentChain());
-    masm.or32(Imm32(BaselineFrame::HAS_INITIAL_ENV), frame.addressOfFlags());
-    masm.jump(&done);
-
-    masm.bind(&fail);
+  AllocSiteInput site;
+  if (handler.addEnvAllocSite()) {
+    siteRegister = regs.takeAny();
+    masm.loadPtr(frame.addressOfICScript(), temp);
+    masm.loadPtr(Address(temp, ICScript::offsetOfEnvAllocSite()), siteRegister);
+    site = AllocSiteInput(siteRegister);
   }
 
+  // Allocate a NamedLambdaObject if needed.
+  if (namedLambdaTemplate) {
+    TemplateObject templateObject(namedLambdaTemplate);
+    masm.createGCObject(newEnv, temp, templateObject, gc::Heap::Default, &fail,
+                        true, site);
+
+    // Store enclosing environment.
+    Address enclosingSlot(newEnv,
+                          NamedLambdaObject::offsetOfEnclosingEnvironment());
+    masm.storeValue(JSVAL_TYPE_OBJECT, enclosingEnv, enclosingSlot);
+    AssertCanElidePostWriteBarrier(masm, newEnv, enclosingEnv, temp);
+
+    // Store callee.
+    Address lambdaSlot(newEnv, NamedLambdaObject::offsetOfLambdaSlot());
+    masm.storeValue(JSVAL_TYPE_OBJECT, callee, lambdaSlot);
+    AssertCanElidePostWriteBarrier(masm, newEnv, callee, temp);
+
+    if (callObjectTemplate) {
+      masm.movePtr(newEnv, enclosingEnv);
+    }
+  }
+
+  // Allocate a CallObject if needed.
+  if (callObjectTemplate) {
+    TemplateObject templateObject(callObjectTemplate);
+    masm.createGCObject(newEnv, temp, templateObject, gc::Heap::Default, &fail,
+                        true, site);
+
+    // Store enclosing environment.
+    Address enclosingSlot(newEnv, CallObject::offsetOfEnclosingEnvironment());
+    masm.storeValue(JSVAL_TYPE_OBJECT, enclosingEnv, enclosingSlot);
+    AssertCanElidePostWriteBarrier(masm, newEnv, enclosingEnv, temp);
+
+    // Store callee.
+    Address calleeSlot(newEnv, CallObject::offsetOfCallee());
+    masm.storeValue(JSVAL_TYPE_OBJECT, callee, calleeSlot);
+    AssertCanElidePostWriteBarrier(masm, newEnv, callee, temp);
+  }
+
+  // Update the frame's environment chain and mark it initialized.
+  masm.storePtr(newEnv, frame.addressOfEnvironmentChain());
+  masm.or32(Imm32(BaselineFrame::HAS_INITIAL_ENV), frame.addressOfFlags());
+  masm.jump(&done);
+
+  masm.bind(&fail);
   prepareVMCall();
 
   masm.loadBaselineFramePtr(FramePointer, temp);
@@ -2892,53 +3022,44 @@ bool BaselineInterpreterCodeGen::emit_Double() {
   return true;
 }
 
-template <typename Handler>
-bool BaselineCodeGen<Handler>::emit_BigInt() {
-  if (!masm.embedsRealmState()) {
-    frame.syncStack(0);
-    Register scratch1 = R0.scratchReg();
-    Register scratch2 = R1.scratchReg();
-    loadScriptGCThing(ScriptGCThingType::BigInt, scratch1, scratch2);
-    masm.tagValue(JSVAL_TYPE_BIGINT, scratch1, R0);
-    frame.push(R0);
-  } else {
-    BigInt* bi = handler.maybeScript()->getBigInt(handler.maybePC());
-    frame.push(BigIntValue(bi));
-  }
+template <>
+bool BaselineCompilerCodeGen::emit_BigInt() {
+  BigInt* bi = handler.script()->getBigInt(handler.pc());
+  frame.push(BigIntValue(bi));
   return true;
 }
 
-template <typename Handler>
-bool BaselineCodeGen<Handler>::emit_String() {
-  if (!masm.embedsRealmState()) {
-    frame.syncStack(0);
-    Register scratch1 = R0.scratchReg();
-    Register scratch2 = R1.scratchReg();
-    loadScriptGCThing(ScriptGCThingType::String, scratch1, scratch2);
-    masm.tagValue(JSVAL_TYPE_STRING, scratch1, R0);
-    frame.push(R0);
-  } else {
-    frame.push(
-        StringValue(handler.maybeScript()->getString(handler.maybePC())));
-  }
+template <>
+bool BaselineInterpreterCodeGen::emit_BigInt() {
+  Register scratch1 = R0.scratchReg();
+  Register scratch2 = R1.scratchReg();
+  loadScriptGCThing(ScriptGCThingType::BigInt, scratch1, scratch2);
+  masm.tagValue(JSVAL_TYPE_BIGINT, scratch1, R0);
+  frame.push(R0);
+  return true;
+}
+
+template <>
+bool BaselineCompilerCodeGen::emit_String() {
+  frame.push(StringValue(handler.script()->getString(handler.pc())));
+  return true;
+}
+
+template <>
+bool BaselineInterpreterCodeGen::emit_String() {
+  Register scratch1 = R0.scratchReg();
+  Register scratch2 = R1.scratchReg();
+  loadScriptGCThing(ScriptGCThingType::String, scratch1, scratch2);
+  masm.tagValue(JSVAL_TYPE_STRING, scratch1, R0);
+  frame.push(R0);
   return true;
 }
 
 template <>
 bool BaselineCompilerCodeGen::emit_Symbol() {
   unsigned which = GET_UINT8(handler.pc());
-  if (!masm.embedsRealmState()) {
-    frame.syncStack(0);
-    Register scratch1 = R0.scratchReg();
-    Register scratch2 = R1.scratchReg();
-    masm.movePtr(ImmPtr(&runtime->wellKnownSymbols()), scratch2);
-    masm.loadPtr(Address(scratch2, which * sizeof(JS::Symbol*)), scratch1);
-    masm.tagValue(JSVAL_TYPE_SYMBOL, scratch1, R0);
-    frame.push(R0);
-  } else {
-    JS::Symbol* sym = runtime->wellKnownSymbols().get(which);
-    frame.push(SymbolValue(sym));
-  }
+  JS::Symbol* sym = runtime->wellKnownSymbols().get(which);
+  frame.push(SymbolValue(sym));
   return true;
 }
 
@@ -2956,19 +3077,19 @@ bool BaselineInterpreterCodeGen::emit_Symbol() {
   return true;
 }
 
-template <typename Handler>
-bool BaselineCodeGen<Handler>::emit_Object() {
-  if (!masm.embedsRealmState()) {
-    frame.syncStack(0);
-    Register scratch1 = R0.scratchReg();
-    Register scratch2 = R1.scratchReg();
-    loadScriptGCThing(ScriptGCThingType::Object, scratch1, scratch2);
-    masm.tagValue(JSVAL_TYPE_OBJECT, scratch1, R0);
-    frame.push(R0);
-  } else {
-    frame.push(
-        ObjectValue(*handler.maybeScript()->getObject(handler.maybePC())));
-  }
+template <>
+bool BaselineCompilerCodeGen::emit_Object() {
+  frame.push(ObjectValue(*handler.script()->getObject(handler.pc())));
+  return true;
+}
+
+template <>
+bool BaselineInterpreterCodeGen::emit_Object() {
+  Register scratch1 = R0.scratchReg();
+  Register scratch2 = R1.scratchReg();
+  loadScriptGCThing(ScriptGCThingType::Object, scratch1, scratch2);
+  masm.tagValue(JSVAL_TYPE_OBJECT, scratch1, R0);
+  frame.push(R0);
   return true;
 }
 
@@ -3803,7 +3924,8 @@ bool BaselineCodeGen<Handler>::emit_GetGName() {
 
 template <>
 bool BaselineCompilerCodeGen::tryOptimizeBindUnqualifiedGlobalName() {
-  if (!masm.embedsRealmState()) {
+  // The binding is looked up in the realm the code is compiled for.
+  if (masm.sharing() != JitCodeSharing::Realm) {
     return false;
   }
   JSScript* script = handler.script();
@@ -6529,7 +6651,7 @@ bool BaselineCodeGen<Handler>::emitGeneratorResumePrologueBody() {
 
   // Initialize the icScript_ and interpreterScript_ fields.
   Register scratch3 = regs.getAny();
-  if (!masm.embedsRealmState()) {
+  {
     Label moduleScript, scriptDone;
     masm.loadPtr(frame.addressOfCalleeToken(), scratch1);
     masm.branchTestPtr(Assembler::NonZero, scratch1,
@@ -6550,11 +6672,9 @@ bool BaselineCodeGen<Handler>::emitGeneratorResumePrologueBody() {
     masm.storePtr(scratch3, Address(FramePointer,
                                     BaselineFrame::reverseOffsetOfICScript()));
     masm.storePtr(scratch1, frame.addressOfInterpreterScript());
-    setInterpreterPCToScriptStart(scratch1, scratch3);
-  } else {
-    masm.storePtr(ImmPtr(maybeScript->jitScript()->icScript()),
-                  frame.addressOfICScript());
-    masm.storePtr(ImmGCPtr(maybeScript), frame.addressOfInterpreterScript());
+    if (!maybeScript) {
+      setInterpreterPCToScriptStart(scratch1, scratch3);
+    }
   }
 
   // The calls below clobber volatile registers, so restore the resume args
@@ -6785,8 +6905,8 @@ bool BaselineCodeGen<Handler>::emit_Resume() {
 
   // After the generator returns, we restore the stack pointer, switch back to
   // the current realm, push the return value, and we're done.
-  if (masm.embedsRealmState()) {
-    masm.switchToRealm(handler.maybeScript()->realm(), R2.scratchReg());
+  if (JSScript* script = handler.maybeScript()) {
+    masm.switchToRealm(script->realm(), R2.scratchReg());
   } else {
     masm.switchToBaselineFrameRealm(R2.scratchReg());
   }
@@ -7086,9 +7206,8 @@ bool BaselineCodeGen<Handler>::emitPrologue() {
 
   frame.assertSyncedStack();
 
-  if (masm.embedsRealmState()) {
-    masm.debugAssertContextRealm(handler.maybeScript()->realm(),
-                                 R1.scratchReg());
+  if (JSScript* script = handler.maybeScript()) {
+    masm.debugAssertContextRealm(script->realm(), R1.scratchReg());
   }
 
   if (!emitDebugPrologue()) {

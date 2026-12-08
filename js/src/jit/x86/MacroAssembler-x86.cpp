@@ -969,7 +969,8 @@ void MacroAssembler::moveValue(const ValueOperand& src,
   }
 }
 
-void MacroAssembler::moveValue(const Value& src, const ValueOperand& dest) {
+void MacroAssembler::moveConstantValue(const Value& src,
+                                       const ValueOperand& dest) {
   movl(Imm32(src.toNunboxTag()), dest.typeReg());
   if (src.isGCThing()) {
     movl(ImmGCPtr(src.toGCThing()), dest.payloadReg());
