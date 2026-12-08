@@ -452,8 +452,7 @@ void MacroAssembler::createGCObject(Register obj, Register temp,
                                     const TemplateObject& templateObj,
                                     gc::Heap initialHeap, Label* fail,
                                     bool initContents /* = true */,
-                                    const AllocSiteInput& allocSite,
-                                    Register runtimeTemplate) {
+                                    const AllocSiteInput& allocSite) {
   gc::AllocKind allocKind = templateObj.getAllocKind();
   MOZ_ASSERT(gc::IsObjectAllocKind(allocKind));
 
@@ -466,7 +465,7 @@ void MacroAssembler::createGCObject(Register obj, Register temp,
 
   allocateObject(obj, temp, allocKind, nDynamicSlots, initialHeap, fail,
                  allocSite);
-  initGCThing(obj, temp, templateObj, initContents, runtimeTemplate);
+  initGCThing(obj, temp, templateObj, initContents);
 }
 
 void MacroAssembler::createPlainGCObject(
@@ -835,17 +834,10 @@ void MacroAssembler::preserveWrapper(Register wrapper, Register scratchSuccess,
 }
 
 void MacroAssembler::copySlotsFromTemplate(
-    Register obj, Register temp, const TemplateNativeObject& templateObj,
-    Register runtimeTemplate, uint32_t start, uint32_t end) {
+    Register obj, const TemplateNativeObject& templateObj, uint32_t start,
+    uint32_t end) {
   uint32_t nfixed = std::min(templateObj.numFixedSlots(), end);
   for (unsigned i = start; i < nfixed; i++) {
-    Address slot(obj, NativeObject::getFixedSlotOffset(i));
-    if (runtimeTemplate != InvalidReg) {
-      MOZ_ASSERT(!templateObj.isRegExpObject());
-      copy64(Address(runtimeTemplate, slot.offset), slot, temp);
-      continue;
-    }
-
     // Template objects are not exposed to script and therefore immutable.
     // However, regexp template objects are sometimes used directly (when
     // the cloning is not observable), and therefore we can end up with a
@@ -857,7 +849,7 @@ void MacroAssembler::copySlotsFromTemplate(
     } else {
       v = templateObj.getSlot(i);
     }
-    storeValue(v, slot);
+    storeValue(v, Address(obj, NativeObject::getFixedSlotOffset(i)));
   }
 }
 
@@ -1038,8 +1030,7 @@ void MacroAssembler::initTypedArraySlotsInline(
 }
 
 void MacroAssembler::initGCSlots(Register obj, Register temp,
-                                 const TemplateNativeObject& templateObj,
-                                 Register runtimeTemplate) {
+                                 const TemplateNativeObject& templateObj) {
   MOZ_ASSERT(!templateObj.isArrayObject());
 
   // Slots of non-array objects are required to be initialized.
@@ -1074,8 +1065,7 @@ void MacroAssembler::initGCSlots(Register obj, Register temp,
                 startOfUninitialized == startOfUndefined);
 
   // Copy over any preserved reserved slots.
-  copySlotsFromTemplate(obj, temp, templateObj, runtimeTemplate, 0,
-                        startOfUninitialized);
+  copySlotsFromTemplate(obj, templateObj, 0, startOfUninitialized);
 
   // Fill the rest of the fixed slots with undefined and uninitialized.
   size_t offset = NativeObject::getFixedSlotOffset(startOfUninitialized);
@@ -1113,16 +1103,11 @@ void MacroAssembler::initGCSlots(Register obj, Register temp,
 
 void MacroAssembler::initGCThing(Register obj, Register temp,
                                  const TemplateObject& templateObj,
-                                 bool initContents, Register runtimeTemplate) {
+                                 bool initContents) {
   // Fast initialization of an empty object returned by allocateObject().
 
-  Address shape(obj, JSObject::offsetOfShape());
-  if (runtimeTemplate != InvalidReg) {
-    loadPtr(Address(runtimeTemplate, JSObject::offsetOfShape()), temp);
-    storePtr(temp, shape);
-  } else {
-    storePtr(ImmGCPtr(templateObj.shape()), shape);
-  }
+  storePtr(ImmGCPtr(templateObj.shape()),
+           Address(obj, JSObject::offsetOfShape()));
 
   if (templateObj.isNativeObject()) {
     const TemplateNativeObject& ntemplate =
@@ -1172,7 +1157,7 @@ void MacroAssembler::initGCThing(Register obj, Register temp,
       storePtr(ImmPtr(emptyObjectElements),
                Address(obj, NativeObject::offsetOfElements()));
 
-      initGCSlots(obj, temp, ntemplate, runtimeTemplate);
+      initGCSlots(obj, temp, ntemplate);
     }
   } else {
     MOZ_CRASH("Unknown object");

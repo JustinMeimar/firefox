@@ -571,7 +571,6 @@ struct BaselineFunctionKey {
   bool isFunction = false;
   bool needsArgsObj = false;
   bool argsObjAliasesFormals = false;
-  uint32_t callObjectSlotSpan = 0;
   Vector<int32_t, 8, SystemAllocPolicy> warmUpThresholdDeltas;
   Vector<uint8_t, 32, SystemAllocPolicy> gcThingKinds;
   mozilla::Span<const uint8_t> immutableScriptData;

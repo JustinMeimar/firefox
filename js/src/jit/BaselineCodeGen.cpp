@@ -1539,7 +1539,7 @@ bool BaselineCompilerCodeGen::initEnvironmentChain() {
   AllocatableGeneralRegisterSet regs(GeneralRegisterSet::All());
   Register temp = regs.takeAny();
   Label done;
-  {
+  if (masm.embedsRealmState()) {
     // Allocate a NamedLambdaObject and/or a CallObject. If the function needs
     // both, the NamedLambdaObject must enclose the CallObject. If one of the
     // allocations fails, we perform the whole operation in C++.
@@ -1552,23 +1552,6 @@ bool BaselineCompilerCodeGen::initEnvironmentChain() {
     Register enclosingEnv = regs.takeAny();
     Register callee = regs.takeAny();
     Register siteRegister;
-    Register runtimeTemplate =
-        masm.embedsRealmState() ? InvalidReg : regs.takeAny();
-
-    auto loadRuntimeTemplate = [&](bool enclosedByCallObject) {
-      if (runtimeTemplate == InvalidReg) {
-        return;
-      }
-      loadJitScript(runtimeTemplate);
-      masm.loadPtr(Address(runtimeTemplate, JitScript::offsetOfTemplateEnv()),
-                   runtimeTemplate);
-      if (enclosedByCallObject) {
-        masm.unboxObject(
-            Address(runtimeTemplate,
-                    EnvironmentObject::offsetOfEnclosingEnvironment()),
-            runtimeTemplate);
-      }
-    };
 
     Label fail;
     masm.loadPtr(frame.addressOfEnvironmentChain(), enclosingEnv);
@@ -1586,9 +1569,8 @@ bool BaselineCompilerCodeGen::initEnvironmentChain() {
     // Allocate a NamedLambdaObject if needed.
     if (namedLambdaTemplate) {
       TemplateObject templateObject(namedLambdaTemplate);
-      loadRuntimeTemplate(!!callObjectTemplate);
       masm.createGCObject(newEnv, temp, templateObject, gc::Heap::Default,
-                          &fail, true, site, runtimeTemplate);
+                          &fail, true, site);
 
       // Store enclosing environment.
       Address enclosingSlot(newEnv,
@@ -1609,9 +1591,8 @@ bool BaselineCompilerCodeGen::initEnvironmentChain() {
     // Allocate a CallObject if needed.
     if (callObjectTemplate) {
       TemplateObject templateObject(callObjectTemplate);
-      loadRuntimeTemplate(false);
       masm.createGCObject(newEnv, temp, templateObject, gc::Heap::Default,
-                          &fail, true, site, runtimeTemplate);
+                          &fail, true, site);
 
       // Store enclosing environment.
       Address enclosingSlot(newEnv, CallObject::offsetOfEnclosingEnvironment());

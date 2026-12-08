@@ -132,7 +132,6 @@ artifacts:
         - bool: isFunction
         - bool: needsArgsObj
         - bool: argsObjAliasesFormals
-        - u32: callObjectSlotSpan
       arrays:
         - int32_t: warmUpThresholdDeltas
         - uint8_t: gcThingKinds
