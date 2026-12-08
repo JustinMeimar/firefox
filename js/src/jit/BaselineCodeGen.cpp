@@ -1393,26 +1393,20 @@ void BaselineCompilerCodeGen::emitInitFrameFields(Register nonFunctionEnv) {
   Register scratch2 = R2.scratchReg();
   MOZ_ASSERT(nonFunctionEnv != scratch && nonFunctionEnv != scratch2);
 
-  uint32_t flags =
-      handler.realmIndependentJitcode() ? BaselineFrame::REALM_INDEPENDENT : 0;
-  masm.store32(Imm32(flags), frame.addressOfFlags());
+  masm.store32(Imm32(0), frame.addressOfFlags());
 
   if (handler.isFunction()) {
     masm.loadFunctionFromCalleeToken(frame.addressOfCalleeToken(), scratch);
     masm.unboxObject(Address(scratch, JSFunction::offsetOfEnvironment()),
                      scratch2);
     masm.storePtr(scratch2, frame.addressOfEnvironmentChain());
-    if (handler.realmIndependentJitcode()) {
-      masm.loadPrivate(Address(scratch, JSFunction::offsetOfJitInfoOrScript()),
-                       scratch);
-      masm.storePtr(scratch, frame.addressOfInterpreterScript());
-    }
+    masm.loadPrivate(Address(scratch, JSFunction::offsetOfJitInfoOrScript()),
+                     scratch);
+    masm.storePtr(scratch, frame.addressOfInterpreterScript());
   } else {
-    if (handler.realmIndependentJitcode()) {
-      masm.loadPtr(frame.addressOfCalleeToken(), scratch);
-      masm.andPtr(Imm32(uint32_t(CalleeTokenMask)), scratch);
-      masm.storePtr(scratch, frame.addressOfInterpreterScript());
-    }
+    masm.loadPtr(frame.addressOfCalleeToken(), scratch);
+    masm.andPtr(Imm32(uint32_t(CalleeTokenMask)), scratch);
+    masm.storePtr(scratch, frame.addressOfInterpreterScript());
     masm.storePtr(nonFunctionEnv, frame.addressOfEnvironmentChain());
   }
 
@@ -6503,9 +6497,6 @@ bool BaselineCodeGen<Handler>::emitGeneratorResumePrologueBody() {
 
   // Store flags and env chain.
   uint32_t flags = BaselineFrame::Flags::HAS_INITIAL_ENV;
-  if (handler.realmIndependentJitcode()) {
-    flags |= BaselineFrame::Flags::REALM_INDEPENDENT;
-  }
   if (!maybeScript) {
     flags |= BaselineFrame::Flags::RUNNING_IN_INTERPRETER;
   }
@@ -6536,8 +6527,7 @@ bool BaselineCodeGen<Handler>::emitGeneratorResumePrologueBody() {
     masm.bind(&noArgsObj);
   }
 
-  // Initialize the icScript_ field, and for realm-independent code also
-  // interpreterScript_ (which the code below uses to load the script).
+  // Initialize the icScript_ and interpreterScript_ fields.
   Register scratch3 = regs.getAny();
   if (handler.realmIndependentJitcode()) {
     Label moduleScript, scriptDone;
@@ -6564,6 +6554,7 @@ bool BaselineCodeGen<Handler>::emitGeneratorResumePrologueBody() {
   } else {
     masm.storePtr(ImmPtr(maybeScript->jitScript()->icScript()),
                   frame.addressOfICScript());
+    masm.storePtr(ImmGCPtr(maybeScript), frame.addressOfInterpreterScript());
   }
 
   // The calls below clobber volatile registers, so restore the resume args
