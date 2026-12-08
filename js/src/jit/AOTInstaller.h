@@ -23,7 +23,6 @@ class JSScript;
 namespace js::jit {
 
 class BaselineInterpreter;
-struct BaselineFunctionKey;
 enum class CacheKind : uint8_t;
 class CacheIRStubInfo;
 class CacheIRWriter;
@@ -66,11 +65,6 @@ JitCode* LookupAOTICStub(JSContext* cx, CacheKind kind,
 // policy fails on misses.
 JitCode* LoadAOTICStub(JSContext* cx, CacheKind kind,
                        const CacheIRWriter& writer, CacheIRStubInfo** stubInfo);
-
-[[nodiscard]] bool InitBaselineFunctionKey(JSScript* script,
-                                           uint32_t baseWarmUpThreshold,
-                                           bool ionCompileable,
-                                           BaselineFunctionKey* key);
 
 // Fast prefilter for baseline function lookups. Colliding scripts are
 // disambiguated by exact compilation inputs on the load path.

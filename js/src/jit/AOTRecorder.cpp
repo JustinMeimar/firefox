@@ -431,7 +431,7 @@ bool CaptureAOTBaselineScript(JSContext* cx, const BaselineSnapshot& snapshot) {
   }
   return recorder->recordBaselineFunction(cx, code, key,
                                           ComputeBaselineProbeHash(script),
-                                          compiler.extractAOTMetadata());
+                                          compiler.extractMetadata());
 }
 
 bool CaptureAOTICStub(JSContext* cx, CacheKind kind,

@@ -489,10 +489,8 @@ class BaselineCompiler final : private BaselineCompilerCodeGen {
     return handler.compileDebugInstrumentation();
   }
 
-#ifdef ENABLE_JS_AOT
   // The result borrows the compiler's entry tables.
-  BaselineScriptMetadata extractAOTMetadata();
-#endif
+  BaselineScriptMetadata extractMetadata();
 
  private:
   bool compileImpl();
@@ -638,12 +636,10 @@ class BaselineInterpreterGenerator final : private BaselineInterpreterCodeGen {
   [[nodiscard]] bool emitOutOfLineGeneratorResumePrologue();
 };
 
-#ifdef ENABLE_JS_AOT
-// After baseline code is compiled or installed, create allocation sites for its
-// inline cache entries and initialize the environment allocation site when
-// needed. This runs on the main thread and ignores allocation failure.
+// After baseline code is installed, create allocation sites for its inline
+// cache entries and initialize the environment allocation site when needed.
+// This runs on the main thread and ignores allocation failure.
 void FinalizeInstalledBaselineScript(JSScript* script);
-#endif
 
 }  // namespace jit
 }  // namespace js

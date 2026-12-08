@@ -293,8 +293,7 @@ MethodStatus BaselineCompiler::compileOffThread() {
   return Method_Compiled;
 }
 
-#ifdef ENABLE_JS_AOT
-BaselineScriptMetadata BaselineCompiler::extractAOTMetadata() {
+BaselineScriptMetadata BaselineCompiler::extractMetadata() {
   BaselineScriptMetadata md;
   md.warmUpCheckPrologueOffset = warmUpCheckPrologueOffset_.offset();
   md.profilerEnterToggleOffset = profilerEnterFrameToggleOffset_.offset();
@@ -310,7 +309,6 @@ BaselineScriptMetadata BaselineCompiler::extractAOTMetadata() {
   md.resumeOffsetEntries = resumeOffsetEntries_;
   return md;
 }
-#endif
 
 bool BaselineCompiler::compileImpl() {
   MOZ_RELEASE_ASSERT(handler.script()->length() <= BaselineMaxScriptLength);
@@ -749,7 +747,6 @@ void BaselineCompilerHandler::createAllocSites() {
   }
 }
 
-#ifdef ENABLE_JS_AOT
 void FinalizeInstalledBaselineScript(JSScript* script) {
   JitScript* jitScript = script->jitScript();
   ICScript* icScript = jitScript->icScript();
@@ -767,7 +764,6 @@ void FinalizeInstalledBaselineScript(JSScript* script) {
     icScript->ensureEnvAllocSite(script, lock);
   }
 }
-#endif
 
 template <>
 bool BaselineCompilerCodeGen::emitNextIC() {

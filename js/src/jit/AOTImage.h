@@ -203,25 +203,6 @@ struct AOTICStubMetadata {
   mozilla::Span<const uint8_t> fieldTypes;
 };
 
-// The script state and warm-up thresholds a baseline function's code embeds.
-struct BaselineFunctionKey {
-  bool ionCompileable = false;
-  uint32_t immutableFlags = 0;
-  uint32_t functionFlags = 0;
-  uint32_t nargs = 0;
-  uint32_t nfixed = 0;
-  uint32_t nslots = 0;
-  uint32_t numICEntries = 0;
-  uint32_t scopeKind = 0;
-  bool hasNonSyntacticScope = false;
-  bool isFunction = false;
-  bool needsArgsObj = false;
-  bool argsObjAliasesFormals = false;
-  Vector<int32_t, 8, SystemAllocPolicy> warmUpThresholdDeltas;
-  Vector<uint8_t, 32, SystemAllocPolicy> gcThingKinds;
-  mozilla::Span<const uint8_t> immutableScriptData;
-};
-
 mozilla::Span<const uint8_t> CurrentAOTBuildIdentity();
 AOTContext CurrentAOTContext();
 

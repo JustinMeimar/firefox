@@ -32,13 +32,19 @@
 #include "jit/JitSpewer.h"
 #include "jit/MacroAssembler.h"
 #include "js/friend/StackLimits.h"  // js::AutoCheckRecursionLimit
+#include "vm/BytecodeIterator.h"
+#include "vm/BytecodeLocation.h"
+#include "vm/GeckoProfiler.h"
 #include "vm/Interpreter.h"
+#include "vm/Scope.h"
 
 #include "debugger/DebugAPI-inl.h"
 #include "gc/GC-inl.h"
 #include "gc/WeakMap-inl.h"
 #include "jit/JitHints-inl.h"
 #include "jit/JitScript-inl.h"
+#include "vm/BytecodeIterator-inl.h"
+#include "vm/BytecodeLocation-inl.h"
 #include "vm/GeckoProfiler-inl.h"
 #include "vm/JSScript-inl.h"
 #include "vm/Stack-inl.h"
@@ -894,6 +900,128 @@ BaselineScript* BaselineScript::Copy(JSContext* cx, BaselineScript* bs) {
   MOZ_ASSERT(script->allocBytes_ == bs->allocBytes_);
   MOZ_ASSERT(script->flags_ == bs->flags_);
   return script;
+}
+
+bool jit::InitBaselineFunctionKey(JSScript* script,
+                                  uint32_t baseWarmUpThreshold,
+                                  bool ionCompileable,
+                                  BaselineFunctionKey* key) {
+  JSFunction* fun = script->function();
+  *key = BaselineFunctionKey{
+      .ionCompileable = ionCompileable,
+      .immutableFlags = uint32_t(script->immutableFlags().toRaw()),
+      .functionFlags = fun ? uint32_t(fun->flags().toRaw()) : 0,
+      .nargs = fun ? uint32_t(fun->nargs()) : 0,
+      .nfixed = uint32_t(script->nfixed()),
+      .nslots = uint32_t(script->nslots()),
+      .numICEntries = uint32_t(script->numICEntries()),
+      .scopeKind = uint32_t(script->outermostScope()->kind()),
+      .hasNonSyntacticScope = script->hasNonSyntacticScope(),
+      .isFunction = !!fun,
+      .needsArgsObj = script->needsArgsObj(),
+      .argsObjAliasesFormals = script->argsObjAliasesFormals(),
+      .immutableScriptData = script->immutableScriptData()->immutableData(),
+  };
+  for (const JS::GCCellPtr& thing : script->gcthings()) {
+    if (!key->gcThingKinds.append(uint8_t(thing.kind()))) {
+      return false;
+    }
+  }
+  if (!ionCompileable) {
+    return true;
+  }
+  auto appendDelta = [&](jsbytecode* pc) {
+    uint32_t threshold = OptimizationInfo::warmUpThresholdForPC(
+        script, pc, baseWarmUpThreshold);
+    return key->warmUpThresholdDeltas.append(
+        int32_t(threshold - baseWarmUpThreshold));
+  };
+  if (!appendDelta(script->code())) {
+    return false;
+  }
+  for (BytecodeLocation loc : AllBytecodesIterable(script)) {
+    if (loc.is(JSOp::LoopHead) && !appendDelta(loc.toRawBytecode())) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool jit::InstallBaselineScript(JSContext* cx, HandleScript script,
+                                JitCode* code, JitCode* entry,
+                                const BaselineScriptMetadata& md,
+                                uint32_t warmUpThreshold) {
+  if (!cx->zone()->ensureJitZoneExists(cx)) {
+    return false;
+  }
+  AutoKeepJitScripts keepJitScript(cx);
+  if (!script->ensureHasJitScript(cx, keepJitScript)) {
+    return false;
+  }
+  if (!script->jitScript()->ensureHasCachedBaselineJitData(cx, script)) {
+    return false;
+  }
+
+  BaselineScript* bs = BaselineScript::New(
+      cx, md.warmUpCheckPrologueOffset, md.profilerEnterToggleOffset,
+      md.profilerExitToggleOffset, md.retAddrEntries.size(),
+      md.osrEntries.size(), md.debugTrapEntries.size(),
+      script->resumeOffsets().size());
+  if (!bs) {
+    return false;
+  }
+
+  auto destroy = mozilla::MakeScopeExit(
+      [&] { BaselineScript::Destroy(cx->gcContext(), bs); });
+  bs->setMethod(code, entry);
+  if (!md.retAddrEntries.empty()) {
+    bs->copyRetAddrEntries(md.retAddrEntries.data());
+  }
+  if (!md.osrEntries.empty()) {
+    bs->copyOSREntries(md.osrEntries.data());
+  }
+  if (!md.debugTrapEntries.empty()) {
+    bs->copyDebugTrapEntries(md.debugTrapEntries.data());
+  }
+  bs->computeResumeNativeOffsets(script, md.resumeOffsetEntries);
+
+  if (md.flags & BaselineScript::HAS_DEBUG_INSTRUMENTATION) {
+    bs->setHasDebugInstrumentation();
+  }
+
+  // Register the code with the profiler once, so stack walkers can associate
+  // return addresses with a script.
+  JitcodeGlobalTable* globalTable =
+      cx->runtime()->jitRuntime()->getJitcodeGlobalTable();
+  if (!globalTable->lookup(code->raw())) {
+    UniqueChars str = GeckoProfilerRuntime::allocProfileString(cx, script);
+    if (!str) {
+      return false;
+    }
+    auto profEntry = MakeJitcodeGlobalEntry<RealmIndependentSharedEntry>(
+        cx, code, code->raw(), code->rawEnd(), std::move(str));
+    if (!profEntry) {
+      return false;
+    }
+    if (!globalTable->addEntry(std::move(profEntry))) {
+      ReportOutOfMemory(cx);
+      return false;
+    }
+    code->setHasBytecodeMap();
+  }
+
+  if (md.disableIon) {
+    script->disableIon();
+  }
+  if (md.uninlineable) {
+    script->setUninlineable();
+  }
+  script->jitScript()->setRanBytecodeAnalysis();
+  script->jitScript()->setIonThreshold(warmUpThreshold);
+  script->jitScript()->setBaselineScript(script, bs);
+  destroy.release();
+  FinalizeInstalledBaselineScript(script);
+  return true;
 }
 
 void BaselineScript::trace(JSTracer* trc) {

@@ -309,12 +309,6 @@ class alignas(uintptr_t) BaselineScript final
   }
   JitCode* entry() const { return entry_; }
 
-  void setAOTMethod(JitCode* code, JitCode* preamble) {
-    MOZ_ASSERT(!method_ || method_->isImageCode());
-    method_ = code;
-    entry_ = preamble;
-  }
-
   void addSizeOfIncludingThis(mozilla::MallocSizeOf mallocSizeOf,
                               size_t* data) const {
     *data += mallocSizeOf(this);
@@ -330,10 +324,10 @@ class alignas(uintptr_t) BaselineScript final
   }
 
   JitCode* method() const { return method_; }
-  void setMethod(JitCode* code) {
-    MOZ_ASSERT(!method_);
+  void setMethod(JitCode* code, JitCode* entry = nullptr) {
+    MOZ_ASSERT(!method_ || method_->isImageCode());
     method_ = code;
-    entry_ = code;
+    entry_ = entry ? entry : code;
   }
 
   bool containsCodeAddress(uint8_t* addr) const {
@@ -548,9 +542,8 @@ struct BaselineInterpreterMetadata {
   CallVMOffsets callVMOffsets;
 };
 
-#ifdef ENABLE_JS_AOT
-// Borrows entry tables from the compiler during recording or the embedded image
-// during installation. The owner must outlive this view.
+// Borrows entry tables from the compiler, a cache entry or the embedded image.
+// The owner must outlive this view.
 struct BaselineScriptMetadata {
   uint32_t warmUpCheckPrologueOffset = 0;
   uint32_t profilerEnterToggleOffset = 0;
@@ -566,7 +559,37 @@ struct BaselineScriptMetadata {
   mozilla::Span<const ResumeOffsetEntry> resumeOffsetEntries;
 };
 
-#endif
+// The script state and warm-up thresholds a baseline function's code embeds
+// when it embeds no realm state.
+struct BaselineFunctionKey {
+  bool ionCompileable = false;
+  uint32_t immutableFlags = 0;
+  uint32_t functionFlags = 0;
+  uint32_t nargs = 0;
+  uint32_t nfixed = 0;
+  uint32_t nslots = 0;
+  uint32_t numICEntries = 0;
+  uint32_t scopeKind = 0;
+  bool hasNonSyntacticScope = false;
+  bool isFunction = false;
+  bool needsArgsObj = false;
+  bool argsObjAliasesFormals = false;
+  Vector<int32_t, 8, SystemAllocPolicy> warmUpThresholdDeltas;
+  Vector<uint8_t, 32, SystemAllocPolicy> gcThingKinds;
+  mozilla::Span<const uint8_t> immutableScriptData;
+};
+
+[[nodiscard]] bool InitBaselineFunctionKey(JSScript* script,
+                                           uint32_t baseWarmUpThreshold,
+                                           bool ionCompileable,
+                                           BaselineFunctionKey* key);
+
+// Gives the script a baseline script running code compiled for another script
+// with the same key. Callers enter it at |entry|.
+[[nodiscard]] bool InstallBaselineScript(JSContext* cx, JS::HandleScript script,
+                                         JitCode* code, JitCode* entry,
+                                         const BaselineScriptMetadata& md,
+                                         uint32_t warmUpThreshold);
 
 // Class storing the generated Baseline Interpreter code for the runtime.
 class BaselineInterpreter {
