@@ -128,10 +128,14 @@ static bool InstallBaselineInterpreterCode(
   return true;
 }
 
+bool BaselineInterpreterNeedsInstrumentation(JSContext* cx) {
+  return cx->runtime()->geckoProfiler().enabled() || coverage::IsLCovEnabled();
+}
+
 bool InstallAOTBaselineInterpreter(JSContext* cx, BaselineInterpreter& interp) {
   if (!cx->runtime()->jitRuntime()->aotPolicy().shouldLoad(
           AOTBaselineArtifactKind::Interpreter) ||
-      cx->runtime()->geckoProfiler().enabled() || coverage::IsLCovEnabled()) {
+      BaselineInterpreterNeedsInstrumentation(cx)) {
     return false;
   }
 

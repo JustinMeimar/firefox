@@ -358,7 +358,8 @@ bool AOTBaselineArtifactRecorder::recordICStub(JSContext* cx, JitCode* code,
 bool CaptureAOTBaselineInterpreter(JSContext* cx) {
   JitRuntime* jrt = cx->runtime()->jitRuntime();
   if (jrt->baselineInterpreter().code()->isImageCode() ||
-      !jrt->aotPolicy().shouldCapture(AOTBaselineArtifactKind::Interpreter)) {
+      !jrt->aotPolicy().shouldCapture(AOTBaselineArtifactKind::Interpreter) ||
+      BaselineInterpreterNeedsInstrumentation(cx)) {
     return true;
   }
 

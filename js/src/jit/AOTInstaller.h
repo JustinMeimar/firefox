@@ -29,6 +29,10 @@ class CacheIRWriter;
 class JitCode;
 class JitZone;
 
+// The image holds the interpreter with its instrumentation off, so it is
+// neither recorded nor installed while the profiler or code coverage is on.
+bool BaselineInterpreterNeedsInstrumentation(JSContext* cx);
+
 // [SMDOC] AOT Installer
 // =====================
 //

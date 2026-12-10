@@ -7659,10 +7659,6 @@ bool BaselineInterpreterGenerator::generate(JSContext* cx,
             .callVMOffsets = handler.callVMOffsets()});
   }
 
-  if (masm.isAOT()) {
-    return true;
-  }
-
   if (cx->runtime()->geckoProfiler().enabled()) {
     interpreter.toggleProfilerInstrumentation(true);
   }
