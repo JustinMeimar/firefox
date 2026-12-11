@@ -241,7 +241,8 @@ static bool DispatchOffThreadBaselineCompile(JSContext* cx,
     ReportOutOfMemory(cx);
     return false;
   }
-  auto* snapshotCopy = alloc->new_<OffThreadBaselineSnapshot>(snapshot);
+  auto* snapshotCopy =
+      alloc->new_<OffThreadBaselineSnapshot>(std::move(snapshot));
   if (!snapshotCopy) {
     ReportOutOfMemory(cx);
     return false;
@@ -359,6 +360,10 @@ static bool DispatchOffThreadBaselineBatchImpl(JSContext* cx, bool isEager) {
       ReportOutOfMemory(cx);
       return false;
     }
+    if (!offThreadSnapshot->planSuperStubRegions(cx)) {
+      offThreadSnapshot->superStubRegions().clearAndFree();
+      return false;
+    }
     snapshots.insertFront(offThreadSnapshot);
   }
 
@@ -433,6 +438,9 @@ MethodStatus jit::BaselineCompile(JSContext* cx, JSScript* script,
   BaselineSnapshot snapshot(script, globalLexical, globalThis,
                             baseWarmUpThreshold, isIonCompileable,
                             compileDebugInstrumentation);
+  if (!snapshot.planSuperStubRegions(cx)) {
+    return Method_Error;
+  }
 
   if (BaselineCompileTask::OffThreadBaselineCompilationAvailable(cx, script) &&
       !forceMainThread) {
@@ -885,6 +893,21 @@ void BaselineScript::Destroy(JS::GCContext* gcx, BaselineScript* script) {
 
   // This allocation is tracked by JSScript::setBaselineScriptImpl.
   gcx->deleteUntracked(script);
+}
+
+const SuperStubRegion& BaselineScript::superStubRegion(
+    uint32_t startOffset) const {
+  size_t loc;
+  bool found = mozilla::BinarySearchIf(
+      superStubRegions_, 0, superStubRegions_.length(),
+      [startOffset](const SuperStubRegion& region) {
+        return startOffset < region.startOffset   ? -1
+               : startOffset > region.startOffset ? 1
+                                                   : 0;
+      },
+      &loc);
+  MOZ_RELEASE_ASSERT(found);
+  return superStubRegions_[loc];
 }
 
 void JS::DeletePolicy<js::jit::BaselineScript>::operator()(

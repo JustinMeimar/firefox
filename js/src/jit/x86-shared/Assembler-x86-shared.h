@@ -487,6 +487,15 @@ class AssemblerX86Shared : public AssemblerShared {
     MOZ_ASSERT(hasCreator());
     masm.nopAlign(alignment);
   }
+  // Writes data that the code never runs, padded to four bytes.
+  void writeRawData(const uint8_t* data, size_t length) {
+    MOZ_ASSERT(hasCreator());
+    for (size_t i = 0; i < length; i += sizeof(int32_t)) {
+      int32_t word = 0;
+      memcpy(&word, data + i, std::min(length - i, sizeof(int32_t)));
+      masm.int32Constant(word);
+    }
+  }
   void writeCodePointer(CodeLabel* label) {
     MOZ_ASSERT(hasCreator());
     // Use -1 as dummy value. This will be patched after codegen.

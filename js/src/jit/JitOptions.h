@@ -76,6 +76,7 @@ struct DefaultJitOptions {
   bool baselineInterpreter;
   bool baselineJit;
   bool baselineBatching;
+  bool superStubs;
   bool ion;
   bool jitForTrustedPrincipals;
   bool nativeRegExp;

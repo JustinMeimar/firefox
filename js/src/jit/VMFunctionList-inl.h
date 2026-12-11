@@ -17,6 +17,7 @@
 #include "jit/BaselineIC.h"
 #include "jit/Ion.h"
 #include "jit/IonIC.h"
+#include "jit/SuperStubs.h"
 #include "jit/TrialInlining.h"
 #include "jit/VMFunctions.h"
 #include "vm/AsyncFunction.h"
@@ -180,6 +181,7 @@ namespace jit {
   _(DoSetPropFallback, js::jit::DoSetPropFallback, 1)                          \
   _(DoSpreadCallFallback, js::jit::DoSpreadCallFallback)                       \
   _(DoStringToInt64, js::jit::DoStringToInt64)                                 \
+  _(DoSuperStubFallback, js::jit::DoSuperStubFallback)                         \
   _(DoToBoolFallback, js::jit::DoToBoolFallback)                               \
   _(DoToPropertyKeyFallback, js::jit::DoToPropertyKeyFallback)                 \
   _(DoTrialInlining, js::jit::DoTrialInlining)                                 \

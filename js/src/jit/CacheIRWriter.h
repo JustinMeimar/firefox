@@ -91,12 +91,8 @@ class MOZ_RAII CacheIRWriter : public JS::CustomAutoRooter {
   // information greatly improves register allocation.
   Vector<uint32_t, 8, SystemAllocPolicy> operandLastUsed_;
 
-  // OperandId and stub offsets are stored in a single byte, so make sure
-  // this doesn't overflow. We use a very conservative limit for now.
-  // Note also that addStubField scans existing fields to deduplicate, so
-  // we are quadratic in the number of stub fields.
-  static const size_t MaxOperandIds = 20;
-  static const size_t MaxStubDataSizeInBytes = 20 * sizeof(uintptr_t);
+  size_t maxOperandIds_ = MaxOperandIds;
+  size_t maxStubDataSizeInBytes_ = MaxStubDataSizeInBytes;
   bool tooLarge_;
 
   // Assume this stub can't be trial inlined until we see a scripted call/inline
@@ -144,9 +140,9 @@ class MOZ_RAII CacheIRWriter : public JS::CustomAutoRooter {
   }
 
   void writeOperandId(OperandId opId) {
-    if (opId.id() < MaxOperandIds) {
-      static_assert(MaxOperandIds <= UINT8_MAX,
-                    "operand id must fit in a single byte");
+    if (opId.id() < maxOperandIds_) {
+      MOZ_ASSERT(maxOperandIds_ <= UINT8_MAX,
+                 "operand id must fit in a single byte");
       buffer_.writeByte(opId.id());
     } else {
       tooLarge_ = true;
@@ -189,7 +185,7 @@ class MOZ_RAII CacheIRWriter : public JS::CustomAutoRooter {
     MOZ_ASSERT((fieldOffset % StubField::sizeInBytes(fieldType)) == 0);
 
     size_t newStubDataSize = fieldOffset + StubField::sizeInBytes(fieldType);
-    if (newStubDataSize < MaxStubDataSizeInBytes) {
+    if (newStubDataSize < maxStubDataSizeInBytes_) {
 #ifndef JS_64BIT
       // Add a RawInt32 stub field for padding if necessary, because when we
       // iterate over the stub fields we assume there are no 'holes'.
@@ -356,6 +352,30 @@ class MOZ_RAII CacheIRWriter : public JS::CustomAutoRooter {
   CacheIRWriter& operator=(const CacheIRWriter&) = delete;
 
  public:
+  // OperandId and stub offsets are stored in a single byte, so make sure
+  // this doesn't overflow. We use a very conservative limit for now.
+  // Note also that addStubField scans existing fields to deduplicate, so
+  // we are quadratic in the number of stub fields.
+  static const size_t MaxOperandIds = 20;
+  static const size_t MaxStubDataSizeInBytes = 20 * sizeof(uintptr_t);
+
+  // A SuperStub takes in the stubs of several ICs, as many operand ids and as
+  // much stub data as their single byte encoding allows.
+  static const size_t SuperStubMaxOperandIds = UINT8_MAX;
+  static const size_t SuperStubMaxStubDataSizeInBytes =
+      UINT8_MAX * sizeof(uintptr_t);
+  void setSuperStubLimits() {
+    maxOperandIds_ = SuperStubMaxOperandIds;
+    maxStubDataSizeInBytes_ = SuperStubMaxStubDataSizeInBytes;
+  }
+
+  // Keeps the operand alive through the last instruction written so far.
+  void keepOperandAlive(OperandId opId) {
+    MOZ_ASSERT(opId.id() < operandLastUsed_.length());
+    MOZ_ASSERT(nextInstructionId_ > 0);
+    operandLastUsed_[opId.id()] = nextInstructionId_ - 1;
+  }
+
   explicit CacheIRWriter(JSContext* cx)
       : CustomAutoRooter(cx),
 #ifdef DEBUG

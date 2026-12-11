@@ -95,6 +95,7 @@ UNIFIED_SOURCES += [
     "Sink.cpp",
     "Snapshots.cpp",
     "StubFolding.cpp",
+    "SuperStubs.cpp",
     "Trampoline.cpp",
     "TrampolineNatives.cpp",
     "TrialInlining.cpp",

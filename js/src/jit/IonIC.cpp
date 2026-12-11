@@ -79,6 +79,7 @@ Register IonIC::scratchRegisterForEntryJump() {
     case CacheKind::NewObject:
     case CacheKind::Lambda:
     case CacheKind::GetImport:
+    case CacheKind::SuperStub:
       MOZ_CRASH("Unsupported IC");
   }
 

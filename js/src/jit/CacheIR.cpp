@@ -113,6 +113,7 @@ size_t js::jit::NumInputsForCacheKind(CacheKind kind) {
     case CacheKind::Lambda:
     case CacheKind::LazyConstant:
     case CacheKind::GetImport:
+    case CacheKind::SuperStub:
       return 0;
     case CacheKind::GetProp:
     case CacheKind::TypeOf:
@@ -181,7 +182,11 @@ StubField CacheIRWriter::readStubField(uint32_t offset,
 }
 
 CacheIRCloner::CacheIRCloner(ICCacheIRStub* stub)
-    : stubInfo_(stub->stubInfo()), stubData_(stub->stubDataStart()) {}
+    : stubInfo_(stub->stubInfo()), stubData_(stub->stubDataStart()) {
+  for (size_t i = 0; i < CacheIRWriter::MaxOperandIds; i++) {
+    operandIds_[i] = i;
+  }
+}
 
 void CacheIRCloner::cloneOp(CacheOp op, CacheIRReader& reader,
                             CacheIRWriter& writer) {

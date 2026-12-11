@@ -11,6 +11,7 @@
 #include "jit/FixedList.h"
 #include "jit/MacroAssembler.h"
 #include "jit/PerfSpewer.h"
+#include "jit/SuperStubs.h"
 
 namespace js {
 
@@ -329,6 +330,11 @@ class BaselineCompilerHandler {
   JSScript* script_;
   jsbytecode* pc_;
 
+  // The regions of SuperStubs the snapshot planned, which the compile
+  // completes with their stack depths.
+  SuperStubRegionVector& superStubRegions_;
+  size_t nextSuperStubRegion_ = 0;
+
   size_t nargs_;
 
   JSObject* globalLexicalEnvironment_;
@@ -409,6 +415,21 @@ class BaselineCompilerHandler {
 
   uint32_t icEntryIndex() const { return icEntryIndex_; }
   void moveToNextICEntry() { icEntryIndex_++; }
+
+  // The next region of a SuperStub at or after the pc, if any.
+  SuperStubRegion* superStubRegionAt(uint32_t pcOffset) {
+    while (nextSuperStubRegion_ < superStubRegions_.length() &&
+           superStubRegions_[nextSuperStubRegion_].startOffset < pcOffset) {
+      nextSuperStubRegion_++;
+    }
+    if (nextSuperStubRegion_ < superStubRegions_.length() &&
+        superStubRegions_[nextSuperStubRegion_].startOffset == pcOffset) {
+      return &superStubRegions_[nextSuperStubRegion_];
+    }
+    return nullptr;
+  }
+  SuperStubRegionVector& superStubRegions() { return superStubRegions_; }
+  void setPC(jsbytecode* pc) { pc_ = pc; }
 
   BytecodeAnalysis& analysis() { return analysis_; }
 
@@ -494,6 +515,7 @@ class BaselineCompiler final : private BaselineCompilerCodeGen {
   bool compileImpl();
 
   bool emitBody();
+  [[nodiscard]] bool emitSuperStubSite(SuperStubRegion& region);
 
   [[nodiscard]] bool emitDebugTrap();
 };
