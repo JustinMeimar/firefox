@@ -335,6 +335,9 @@ class BaselineCompilerHandler {
   // completes with their stack depths.
   SuperStubRegionVector& superStubRegions_;
   size_t nextSuperStubRegion_ = 0;
+  // Those regions with their stack depths, each followed by its
+  // continuations, the regions from each of its later ICs.
+  SuperStubRegionVector compiledSuperStubRegions_;
 
   size_t nargs_;
 
@@ -429,7 +432,9 @@ class BaselineCompilerHandler {
     }
     return nullptr;
   }
-  SuperStubRegionVector& superStubRegions() { return superStubRegions_; }
+  SuperStubRegionVector& compiledSuperStubRegions() {
+    return compiledSuperStubRegions_;
+  }
   void setPC(jsbytecode* pc) { pc_ = pc; }
 
   BytecodeAnalysis& analysis() { return analysis_; }

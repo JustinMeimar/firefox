@@ -1111,7 +1111,7 @@ void BaselineScript::Destroy(JS::GCContext* gcx, BaselineScript* script) {
   gcx->deleteUntracked(script);
 }
 
-const SuperStubRegion& BaselineScript::superStubRegion(
+const SuperStubRegion* BaselineScript::maybeSuperStubRegion(
     uint32_t startOffset) const {
   size_t loc;
   bool found = mozilla::BinarySearchIf(
@@ -1122,8 +1122,14 @@ const SuperStubRegion& BaselineScript::superStubRegion(
                                                    : 0;
       },
       &loc);
-  MOZ_RELEASE_ASSERT(found);
-  return superStubRegions_[loc];
+  return found ? &superStubRegions_[loc] : nullptr;
+}
+
+const SuperStubRegion& BaselineScript::superStubRegion(
+    uint32_t startOffset) const {
+  const SuperStubRegion* region = maybeSuperStubRegion(startOffset);
+  MOZ_RELEASE_ASSERT(region);
+  return *region;
 }
 
 void JS::DeletePolicy<js::jit::BaselineScript>::operator()(

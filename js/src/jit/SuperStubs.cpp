@@ -659,11 +659,32 @@ void jit::SuperStubFailure(BaselineFrame* frame, uintptr_t* regs) {
   while (!fallback->isFallback()) {
     fallback = fallback->toCacheIRStub()->next();
   }
+  regs[StackPointer.code()] = uintptr_t(entryStack);
 
-  JitRuntime* jitRuntime = frame->script()->runtimeFromMainThread()->jitRuntime();
+  // Continue in the chain of the region from the IC that failed, if it has
+  // one.
+  JSScript* script = frame->script();
+  BaselineScript* baselineScript = script->baselineScript();
+  const SuperStubRegion& region =
+      baselineScript->superStubRegion(fallback->toFallbackStub()->pcOffset());
+  jsbytecode* pc = script->offsetToPC(region.startOffset);
+  for (uint32_t ic = 0;; pc += GetBytecodeLength(pc)) {
+    if (IsICForm(GetSuperStubForm(script, pc)) && ic++ == icIndex) {
+      break;
+    }
+  }
+  uint32_t pcOffset = script->pcToOffset(pc);
+  bool continues = baselineScript->maybeSuperStubRegion(pcOffset);
+  if (continues) {
+    ICScript* icScript = frame->icScript();
+    ICEntry& entry = icScript->icEntry(icScript->superStubEntryIndex(pcOffset));
+    regs[ICStubReg.code()] = uintptr_t(entry.firstStub());
+    return;
+  }
+
+  JitRuntime* jitRuntime = script->runtimeFromMainThread()->jitRuntime();
   jitRuntime->setSuperStubFailure(fallback->toFallbackStub(),
                                   failed->toCacheIRStub(), icIndex);
-  regs[StackPointer.code()] = uintptr_t(entryStack);
   regs[ICStubReg.code()] = uintptr_t(fallback);
 }
 
