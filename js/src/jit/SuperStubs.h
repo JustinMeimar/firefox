@@ -83,6 +83,10 @@ uint32_t NumSuperStubEntries(JSScript* script);
 // cheap ops lead from it to another.
 bool CanStartSuperStubRegion(JSScript* script, jsbytecode* pc);
 
+// Logs the regions of a Baseline compile when JS_SUPERSTUB_LOG names a file.
+void LogSuperStubRegions(JSScript* script,
+                         mozilla::Span<const SuperStubRegion> regions);
+
 // Plans the regions of a Baseline compile of the script from its ICs.
 [[nodiscard]] bool PlanSuperStubRegions(JSContext* cx, JSScript* script,
                                         SuperStubRegionVector& regions);
