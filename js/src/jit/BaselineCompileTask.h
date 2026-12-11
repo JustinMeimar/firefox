@@ -11,6 +11,7 @@
 #include "jit/BaselineCodeGen.h"
 #include "jit/JitScript.h"
 #include "jit/OffthreadSnapshot.h"
+#include "jit/SuperStubs.h"
 #include "vm/HelperThreadTask.h"
 
 namespace js::jit {
@@ -26,6 +27,7 @@ class BaselineSnapshot {
   bool isIonCompileable_;
   bool compileDebugInstrumentation_;
   JitCodeSharing sharing_;
+  SuperStubRegionVector superStubRegions_;
 
  public:
   BaselineSnapshot(JSScript* script,
@@ -68,14 +70,19 @@ class BaselineSnapshot {
   }
   JitCodeSharing sharing() const { return sharing_; }
   void trace(JSTracer* trc);
+
+  // Plans the regions of SuperStubs from the script's ICs, on the main
+  // thread.
+  [[nodiscard]] bool planSuperStubRegions(JSContext* cx);
+  SuperStubRegionVector& superStubRegions() { return superStubRegions_; }
 };
 
 class OffThreadBaselineSnapshot
     : public BaselineSnapshot,
       public mozilla::LinkedListElement<OffThreadBaselineSnapshot> {
  public:
-  explicit OffThreadBaselineSnapshot(BaselineSnapshot other)
-      : BaselineSnapshot(other) {}
+  explicit OffThreadBaselineSnapshot(BaselineSnapshot&& other)
+      : BaselineSnapshot(std::move(other)) {}
 
   bool compileOffThread(TempAllocator& temp, CompileRealm* realm);
 

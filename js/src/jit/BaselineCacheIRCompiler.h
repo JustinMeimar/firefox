@@ -30,6 +30,7 @@ class AutoMarkingLock;
 namespace jit {
 
 class CacheIRWriter;
+class ICCacheIRStub;
 class ICFallbackStub;
 class ICScript;
 class JitCode;
@@ -81,6 +82,12 @@ ICAttachResult AttachBaselineCacheIRStubLocked(
     MaybeMarkingLock& lock);
 
 // BaselineCacheIRCompiler compiles CacheIR to BaselineIC native code.
+// Attaches a SuperStub of the parts to the region's chain, or moves an
+// identical one to its front and reports a duplicate.
+ICAttachResult AttachSuperStub(JSContext* cx, const CacheIRWriter& writer,
+                               ICScript* icScript, ICFallbackStub* stub,
+                               mozilla::Span<ICCacheIRStub* const> parts);
+
 class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   struct CreateThisData {
     uint32_t numFixedSlots;
@@ -95,6 +102,16 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   Register baselineFrameReg_ = FramePointer;
 
   mozilla::Maybe<CreateThisData> createThisData_;
+
+  // For SuperStubs: the first failure path of each IC, and the depths below
+  // the peak of the stack values that failures of each IC hold in operands,
+  // with where each IC's start.
+  Vector<size_t, 8, SystemAllocPolicy> superStubFailures_;
+  Vector<uint32_t, 16, SystemAllocPolicy> superStubValues_;
+  Vector<size_t, 8, SystemAllocPolicy> superStubValuesStarts_;
+
+  Address superStubStackValueAddress(uint32_t belowPeak) const;
+  [[nodiscard]] bool emitSuperStubFailure(size_t index);
 
   // This register points to the baseline frame of the caller. It should only
   // be used before we enter a stub frame. This is normally the frame pointer

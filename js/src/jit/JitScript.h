@@ -121,6 +121,7 @@ class alignas(uintptr_t) ICScript final : public TrailingArray<ICScript> {
  public:
   ICScript(uint32_t warmUpCount, Offset fallbackStubsOffset, Offset endOffset,
            uint32_t depth, uint32_t bytecodeSize,
+           uint32_t numSuperStubEntries,
            InliningRoot* inliningRoot = nullptr)
       : inliningRoot_(inliningRoot),
         warmUpCount_(warmUpCount),
@@ -128,7 +129,8 @@ class alignas(uintptr_t) ICScript final : public TrailingArray<ICScript> {
         fallbackStubsOffset_(fallbackStubsOffset),
         endOffset_(endOffset),
         depth_(depth),
-        bytecodeSize_(bytecodeSize) {}
+        bytecodeSize_(bytecodeSize),
+        numSuperStubEntries_(numSuperStubEntries) {}
 
   ~ICScript();
 
@@ -137,23 +139,23 @@ class alignas(uintptr_t) ICScript final : public TrailingArray<ICScript> {
   void initICEntries(JSContext* cx, JSScript* script);
 
   ICEntry& icEntry(size_t index) {
-    MOZ_ASSERT(index < numICEntries());
+    MOZ_ASSERT(index < numAllICEntries());
     return icEntries()[index];
   }
 
   ICFallbackStub* fallbackStub(size_t index) {
-    MOZ_ASSERT(index < numICEntries());
+    MOZ_ASSERT(index < numAllICEntries());
     return fallbackStubs() + index;
   }
 
   ICEntry* icEntryForStub(const ICFallbackStub* stub) {
     size_t index = stub - fallbackStubs();
-    MOZ_ASSERT(index < numICEntries());
+    MOZ_ASSERT(index < numAllICEntries());
     return &icEntry(index);
   }
   ICFallbackStub* fallbackStubForICEntry(const ICEntry* entry) {
     size_t index = entry - icEntries();
-    MOZ_ASSERT(index < numICEntries());
+    MOZ_ASSERT(index < numAllICEntries());
     return fallbackStub(index);
   }
 
@@ -178,9 +180,20 @@ class alignas(uintptr_t) ICScript final : public TrailingArray<ICScript> {
   static constexpr Offset offsetOfDepth() { return offsetof(ICScript, depth_); }
 
   static constexpr Offset offsetOfICEntries() { return sizeof(ICScript); }
+  // The entries of the script's ops with ICs, in bytecode order.
   uint32_t numICEntries() const {
+    return numAllICEntries() - numSuperStubEntries_;
+  }
+
+  // Those entries followed by one for each op that can start a region of
+  // ops for one SuperStub, in bytecode order.
+  uint32_t numAllICEntries() const {
     return numElements<ICEntry>(icEntriesOffset(), fallbackStubsOffset());
   }
+  uint32_t numSuperStubEntries() const { return numSuperStubEntries_; }
+
+  // The index of the entry of the region starting at the pc offset.
+  uint32_t superStubEntryIndex(uint32_t pcOffset);
 
   static constexpr Offset offsetOfEnvAllocSite() {
     return offsetof(ICScript, envAllocSite_);
@@ -267,6 +280,8 @@ class alignas(uintptr_t) ICScript final : public TrailingArray<ICScript> {
 
   // Bytecode size of the JSScript corresponding to this ICScript.
   uint32_t bytecodeSize_;
+
+  uint32_t numSuperStubEntries_;
 
   // Lock used to synchronise mutation during concurrent marking.
   gc::MarkingLock markingLock_;
@@ -404,7 +419,7 @@ class alignas(uintptr_t) JitScript final
 
  public:
   JitScript(JSScript* script, Offset fallbackStubsOffset, Offset endOffset,
-            const char* profileString);
+            uint32_t numSuperStubEntries, const char* profileString);
 
   ~JitScript();
 

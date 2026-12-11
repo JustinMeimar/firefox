@@ -50,8 +50,11 @@ enum class ArraySortKind;
 namespace jit {
 
 class FrameSizeClass;
+class ICCacheIRStub;
+class ICFallbackStub;
 class Label;
 class MacroAssembler;
+struct SuperStubReplay;
 struct VMFunctionData;
 
 enum class VMFunctionId;
@@ -140,6 +143,17 @@ class JitRuntime {
 
   // Shared profiler exit frame tail.
   WriteOnceData<uint32_t> profilerExitFrameTailOffset_{0};
+
+  // Trampoline the failures of SuperStubs call.
+  WriteOnceData<uint32_t> superStubFailureOffset_{0};
+
+  // The SuperStub whose failure the trampoline hands to the fallback it
+  // enters next, and which IC failed.
+  MainThreadData<ICFallbackStub*> superStubFailureFallback_{nullptr};
+  MainThreadData<ICCacheIRStub*> superStubFailureStub_{nullptr};
+  MainThreadData<uint32_t> superStubFailureIC_{0};
+
+  MainThreadData<SuperStubReplay*> superStubReplay_{nullptr};
 
   // Trampoline for entering JIT code.
   WriteOnceData<uint32_t> enterJITOffset_{0};
@@ -268,6 +282,7 @@ class JitRuntime {
   void generateExceptionTailStub(MacroAssembler& masm, Label* profilerExitTail,
                                  Label* bailoutTail);
   void generateBailoutTailStub(MacroAssembler& masm, Label* bailoutTail);
+  void generateSuperStubFailureStub(MacroAssembler& masm);
 
   enum class EnterJitMode { Normal, GeneratorResume };
   void generateEnterJIT(JSContext* cx, MacroAssembler& masm, EnterJitMode mode);
@@ -432,6 +447,31 @@ class JitRuntime {
 
   TrampolinePtr getProfilerExitFrameTail() const {
     return trampolineCode(profilerExitFrameTailOffset_);
+  }
+
+  TrampolinePtr superStubFailure() const {
+    return trampolineCode(superStubFailureOffset_);
+  }
+  void setSuperStubFailure(ICFallbackStub* fallback, ICCacheIRStub* stub,
+                           uint32_t ic) {
+    superStubFailureFallback_ = fallback;
+    superStubFailureStub_ = stub;
+    superStubFailureIC_ = ic;
+  }
+  // Takes the failure the trampoline handed to the fallback, if any.
+  void takeSuperStubFailure(ICFallbackStub* fallback, ICCacheIRStub** stub,
+                            uint32_t* ic) {
+    if (superStubFailureFallback_ != fallback) {
+      MOZ_ASSERT(!superStubFailureFallback_);
+      return;
+    }
+    *stub = superStubFailureStub_;
+    *ic = superStubFailureIC_;
+    superStubFailureFallback_ = nullptr;
+  }
+  SuperStubReplay* superStubReplay() { return superStubReplay_; }
+  void setSuperStubReplay(SuperStubReplay* replay) {
+    superStubReplay_ = replay;
   }
 
   uint32_t vmInterpreterEntryOffset() { return vmInterpreterEntryOffset_; }

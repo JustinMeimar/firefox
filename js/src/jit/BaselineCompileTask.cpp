@@ -4,6 +4,7 @@
 
 #include "jit/BaselineCompileTask.h"
 
+#include "jit/JitcodeMap.h"
 #include "jit/JitRuntime.h"
 #include "jit/JitScript.h"
 #include "vm/HelperThreadState.h"
@@ -94,6 +95,7 @@ void BaselineCompileTask::FinishOffThreadTask(BaselineCompileTask* task) {
     }
     snapshot->compiler_.reset();
     snapshot->masm_.reset();
+    snapshot->superStubRegions().clearAndFree();
   }
 
   // The task is allocated into its LifoAlloc, so destroying that will
@@ -141,6 +143,15 @@ void js::AttachFinishedBaselineCompilations(JSContext* cx,
       break;
     }
   }
+}
+
+bool BaselineSnapshot::planSuperStubRegions(JSContext* cx) {
+  JSScript* script = script_;
+  if (compileDebugInstrumentation_ || script->isDebuggee() ||
+      sharing_ != JitCodeSharing::Realm) {
+    return true;
+  }
+  return PlanSuperStubRegions(cx, script, superStubRegions_);
 }
 
 void BaselineSnapshot::trace(JSTracer* trc) {

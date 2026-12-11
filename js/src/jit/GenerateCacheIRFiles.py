@@ -406,7 +406,7 @@ def gen_clone_method(name, args, inlining_candidate):
     #  void cloneGuardShape(CacheIRReader& reader, CacheIRWriter& writer) {
     #    writer.writeOp(CacheOp::GuardShape);
     #    ObjOperandId objId = reader.objOperandId();
-    #    writer.writeOperandId(objId);
+    #    writer.writeOperandId(mapOperandId(objId));
     #    uint32_t shapeOffset = reader.stubOffset();
     #    Shape* shape = getShapeField(shapeOffset);
     #    writer.writeShapeField(shape);
@@ -426,8 +426,10 @@ def gen_clone_method(name, args, inlining_candidate):
             args_code += f"  {read_type} {read_name} = {readexpr};\\\n"
 
             write_type, write_method = arg_writer_info[read_arg_type]
-            if arg_name == "result":
-                args_code += "  writer.newOperandId();\\\n"
+            if suffix == "Id":
+                value_name = f"mapOperandId({read_name})"
+                if arg_name == "result":
+                    value_name = f"defineOperandId({read_name}, writer)"
             if suffix == "Offset":
                 # If the write function takes T&, the intermediate variable
                 # should be of type T.

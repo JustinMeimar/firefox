@@ -43,7 +43,8 @@ namespace jit {
   _(GetPropSuper)                              \
   _(CloseIter)                                 \
   _(OptimizeGetIterator)                       \
-  _(GetImport)
+  _(GetImport)                                 \
+  _(SuperStub)
 
 }  // namespace jit
 }  // namespace js

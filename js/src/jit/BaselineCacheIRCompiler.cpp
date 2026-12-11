@@ -22,6 +22,7 @@
 #include "jit/RegExpStubConstants.h"
 #include "jit/SharedICHelpers.h"
 #include "jit/StubFolding.h"
+#include "jit/SuperStubs.h"
 #include "jit/VMFunctions.h"
 #include "js/experimental/JitInfo.h"  // JSJitInfo
 #include "js/friend/DOMProxy.h"       // JS::ExpandoAndGeneration
@@ -292,6 +293,14 @@ JitCode* BaselineCacheIRCompiler::compile() {
   perfSpewer_.recordOffset(masm, "FailurePath");
 
   for (size_t i = 0; i < failurePaths.length(); i++) {
+    // Failures of a SuperStub after its first IC ran can't go to the next
+    // stub, but continue in its fallback.
+    if (superStubFailures_.length() > 1 && i >= superStubFailures_[1]) {
+      if (!emitSuperStubFailure(i)) {
+        return nullptr;
+      }
+      continue;
+    }
     if (!emitFailurePath(i)) {
       return nullptr;
     }
@@ -313,6 +322,132 @@ JitCode* BaselineCacheIRCompiler::compile() {
   newStubCode->setLocalTracingSlots(localTracingSlots_);
 
   return newStubCode;
+}
+
+// Calls the trampoline that continues in the fallback, with the state of the
+// failure written after the call.
+bool BaselineCacheIRCompiler::emitSuperStubFailure(size_t index) {
+  FailurePath& failure = failurePaths[index];
+  size_t ic = 0;
+  while (ic + 1 < superStubFailures_.length() &&
+         superStubFailures_[ic + 1] <= index) {
+    ic++;
+  }
+  size_t valuesStart = superStubValuesStarts_[ic];
+  size_t valuesEnd = ic + 1 < superStubValuesStarts_.length()
+                         ? superStubValuesStarts_[ic + 1]
+                         : superStubValues_.length();
+
+  CompactBufferWriter state;
+  if (!EncodeSuperStubFailure(
+          state, failure.stackPushed(), uint32_t(ic),
+          mozilla::Span(superStubValues_.begin() + valuesStart,
+                        superStubValues_.begin() + valuesEnd),
+          failure.inputs())) {
+    return false;
+  }
+
+  masm.bind(failure.label());
+  masm.call(cx_->runtime()->jitRuntime()->superStubFailure());
+  uint32_t length = state.length();
+  masm.writeRawData(reinterpret_cast<const uint8_t*>(&length), sizeof(length));
+  masm.writeRawData(state.buffer(), length);
+  return true;
+}
+
+bool BaselineCacheIRCompiler::emitSuperStubIC() {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  numUnshareableFailurePaths_ = failurePaths.length();
+  failureOperands_.clear();
+  return superStubFailures_.append(failurePaths.length()) &&
+         superStubValuesStarts_.append(superStubValues_.length());
+}
+
+bool BaselineCacheIRCompiler::emitSuperStubStackValue(uint32_t belowPeak,
+                                                      ValOperandId valId) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  return failureOperands_.append(valId) && superStubValues_.append(belowPeak);
+}
+
+bool BaselineCacheIRCompiler::emitLoadBaselineLocal(ValOperandId resultId,
+                                                    uint32_t index) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  ValueOperand result = allocator.defineValueRegister(masm, resultId);
+  masm.loadValue(
+      Address(baselineFrameReg(), BaselineFrame::reverseOffsetOfLocal(index)),
+      result);
+  return true;
+}
+
+bool BaselineCacheIRCompiler::emitStoreBaselineLocal(uint32_t index,
+                                                     ValOperandId valId) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  ConstantOrRegister val = allocator.useConstantOrRegister(masm, valId);
+  masm.storeConstantOrRegister(
+      val,
+      Address(baselineFrameReg(), BaselineFrame::reverseOffsetOfLocal(index)));
+  return true;
+}
+
+bool BaselineCacheIRCompiler::emitLoadBaselineArg(ValOperandId resultId,
+                                                  uint32_t index) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  ValueOperand result = allocator.defineValueRegister(masm, resultId);
+  masm.loadValue(
+      Address(baselineFrameReg(), JitFrameLayout::offsetOfActualArg(index)),
+      result);
+  return true;
+}
+
+bool BaselineCacheIRCompiler::emitStoreBaselineArg(uint32_t index,
+                                                   ValOperandId valId) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  ConstantOrRegister val = allocator.useConstantOrRegister(masm, valId);
+  masm.storeConstantOrRegister(
+      val,
+      Address(baselineFrameReg(), JitFrameLayout::offsetOfActualArg(index)));
+  return true;
+}
+
+// The site lowered the stack to the region's peak before the call.
+Address BaselineCacheIRCompiler::superStubStackValueAddress(
+    uint32_t belowPeak) const {
+  MOZ_ASSERT(belowPeak > 0);
+  return Address(masm.getStackPointer(),
+                 allocator.stackPushed() + sizeof(uintptr_t) +
+                     (belowPeak - 1) * sizeof(Value));
+}
+
+bool BaselineCacheIRCompiler::emitLoadBaselineStackValue(ValOperandId resultId,
+                                                         uint32_t belowPeak) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  ValueOperand result = allocator.defineValueRegister(masm, resultId);
+  masm.loadValue(superStubStackValueAddress(belowPeak), result);
+  return true;
+}
+
+bool BaselineCacheIRCompiler::emitStoreBaselineStackValue(uint32_t belowPeak,
+                                                          ValOperandId valId) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  ConstantOrRegister val = allocator.useConstantOrRegister(masm, valId);
+  masm.storeConstantOrRegister(val, superStubStackValueAddress(belowPeak));
+  return true;
+}
+
+bool BaselineCacheIRCompiler::emitLoadResultValue(ValOperandId resultId) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  allocator.defineFixedValueRegister(masm, resultId,
+                                     outputUnchecked_->valueReg());
+  return true;
+}
+
+bool BaselineCacheIRCompiler::emitCopyOperand(ValOperandId resultId,
+                                              ValOperandId inputId) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  ValueOperand input = allocator.useValueRegister(masm, inputId);
+  ValueOperand result = allocator.defineValueRegister(masm, resultId);
+  masm.moveValue(input, result);
+  return true;
 }
 
 bool BaselineCacheIRCompiler::emitGuardShape(ObjOperandId objId,
@@ -1951,6 +2086,7 @@ bool BaselineCacheIRCompiler::init(CacheKind kind) {
     case CacheKind::Lambda:
     case CacheKind::LazyConstant:
     case CacheKind::GetImport:
+    case CacheKind::SuperStub:
       MOZ_ASSERT(numInputs == 0);
       outputUnchecked_.emplace(R0);
       break;
@@ -2234,6 +2370,10 @@ ICAttachResult js::jit::AttachBaselineCacheIRStubLocked(
               "Tried attaching identical stub for (%s:%u:%u)",
               outerScript->filename(), outerScript->lineno(),
               outerScript->column().oneOriginValue());
+      if (SuperStubReplay* replay = SuperStubReplayFor(cx, stub)) {
+        replay->part = otherStub;
+        replay->matched = true;
+      }
       return ICAttachResult::DuplicateStub;
     }
 
@@ -2341,11 +2481,66 @@ ICAttachResult js::jit::AttachBaselineCacheIRStubLocked(
   }
 
   stub->addNewStub(icEntry, newStub);
+  if (SuperStubReplay* replay = SuperStubReplayFor(cx, stub)) {
+    replay->part = newStub;
+  }
 
   JSScript* owningScript = icScript->isInlined()
                                ? icScript->inliningRoot()->owningScript()
                                : outerScript;
   owningScript->updateLastICStubCounter();
+  return ICAttachResult::Attached;
+}
+
+ICAttachResult js::jit::AttachSuperStub(
+    JSContext* cx, const CacheIRWriter& writer, ICScript* icScript,
+    ICFallbackStub* stub, mozilla::Span<ICCacheIRStub* const> parts) {
+  CacheIRStubInfo* stubInfo;
+  JitCode* code = nullptr;
+  ICAttachResult result = CompileBaselineCacheIRStub(
+      cx, writer, CacheKind::SuperStub, "SuperStub", &stubInfo, &code);
+  if (result != ICAttachResult::Attached) {
+    return result;
+  }
+
+  AutoAssertNoPendingException aanpe(cx);
+  JS::AutoCheckCannotGC nogc;
+  gc::AutoMarkingLock lock(cx->zone(), icScript->markingLock());
+  ICEntry* icEntry = icScript->icEntryForStub(stub);
+
+  ICCacheIRStub* prev = nullptr;
+  for (ICStub* iter = icEntry->firstStub(); iter != stub;
+       iter = iter->toCacheIRStub()->next()) {
+    ICCacheIRStub* other = iter->toCacheIRStub();
+    if (other->stubInfo() == stubInfo &&
+        writer.stubDataEquals(other->stubDataStart())) {
+      if (prev) {
+        prev->setNext(other->next());
+        other->setNext(icEntry->firstStub());
+        icEntry->setFirstStub(other);
+      }
+      return ICAttachResult::DuplicateStub;
+    }
+    prev = other;
+  }
+
+  if (stub->numOptimizedStubs() >= SuperStubMaxChainLength) {
+    return ICAttachResult::TooLarge;
+  }
+
+  // The parts follow the stub data.
+  size_t partsOffset = stubInfo->stubDataOffset() + stubInfo->stubDataSize();
+  void* newStubMem = cx->zone()->jitZone()->stubSpace()->alloc(
+      partsOffset + parts.size_bytes());
+  if (!newStubMem) {
+    return ICAttachResult::OOM;
+  }
+  auto* newStub = new (newStubMem) ICCacheIRStub(code, stubInfo);
+  writer.copyStubData(newStub->stubDataStart());
+  std::copy(parts.begin(), parts.end(),
+            reinterpret_cast<ICCacheIRStub**>(
+                static_cast<uint8_t*>(newStubMem) + partsOffset));
+  stub->addNewStub(icEntry, newStub);
   return ICAttachResult::Attached;
 }
 

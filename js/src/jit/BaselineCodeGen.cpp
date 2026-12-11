@@ -79,6 +79,7 @@ BaselineCompilerHandler::BaselineCompilerHandler(MacroAssembler& masm,
 #endif
       script_(snapshot->script()),
       pc_(snapshot->script()->code()),
+      superStubRegions_(snapshot->superStubRegions()),
       nargs_(snapshot->nargs()),
       globalLexicalEnvironment_(snapshot->globalLexical()),
       globalThis_(snapshot->globalThis()),
@@ -568,6 +569,18 @@ bool BaselineCompiler::finishCompile(JSContext* cx) {
   baselineScript->copyRetAddrEntries(handler.retAddrEntries().begin());
   baselineScript->copyOSREntries(handler.osrEntries().begin());
   baselineScript->copyDebugTrapEntries(debugTrapEntries_.begin());
+
+  // SuperStubs of an earlier compile may be for regions of other extents.
+  ICScript* icScript = script->jitScript()->icScript();
+  if (icScript->numSuperStubEntries() > 0) {
+    gc::AutoMarkingLock lock(cx->zone(), icScript->markingLock());
+    for (uint32_t i = icScript->numICEntries(); i < icScript->numAllICEntries();
+         i++) {
+      icScript->fallbackStub(i)->discardStubs(cx->zone(),
+                                              &icScript->icEntry(i), lock);
+    }
+  }
+  baselineScript->setSuperStubRegions(std::move(handler.superStubRegions()));
 
   // Compute native resume addresses for the script's resume offsets.
   baselineScript->computeResumeNativeOffsets(script, resumeOffsetEntries_);
@@ -7309,6 +7322,20 @@ bool BaselineCompiler::emitBody() {
 
     frame.assertValidState(*info);
 
+    if (SuperStubRegion* region =
+            handler.superStubRegionAt(script->pcToOffset(handler.pc()))) {
+      if (!emitSuperStubSite(*region)) {
+        return false;
+      }
+      handler.setPC(script->offsetToPC(region->lastOffset));
+      handler.moveToNextPC();
+      if (handler.pc() >= script->codeEnd()) {
+        break;
+      }
+      prevpc = handler.pc();
+      continue;
+    }
+
     // If the script has a resume offset for this pc we need to keep track of
     // the native code offset.
     if (info->hasResumeOffset) {
@@ -7358,6 +7385,76 @@ bool BaselineCompiler::emitBody() {
   }
 
   MOZ_ASSERT(JSOp(*prevpc) == JSOp::RetRval || JSOp(*prevpc) == JSOp::Return);
+  return true;
+}
+
+// Calls the region's IC chain with the stack synced and lowered to the
+// region's peak, then continues after its last op with the stack it left.
+bool BaselineCompiler::emitSuperStubSite(SuperStubRegion& region) {
+  JSScript* script = handler.script();
+  frame.syncStack(0);
+
+  uint32_t entryDepth = frame.stackDepth();
+  uint32_t depth = entryDepth;
+  uint32_t minDepth = entryDepth;
+  uint32_t peakDepth = entryDepth;
+  jsbytecode* last = script->offsetToPC(region.lastOffset);
+  for (jsbytecode* pc = handler.pc();; pc += GetBytecodeLength(pc)) {
+    JSOp op = JSOp(*pc);
+    depth -= StackUses(op, pc);
+    minDepth = std::min(minDepth, depth);
+    depth += StackDefs(op);
+    peakDepth = std::max(peakDepth, depth);
+    if (pc == last) {
+      break;
+    }
+  }
+  region.entryDepth = entryDepth;
+  region.peakDepth = peakDepth;
+
+  // Values the SuperStub may leave above the entry's are traced first.
+  for (uint32_t i = entryDepth; i < peakDepth; i++) {
+    masm.pushValue(UndefinedValue());
+  }
+  frame.setStackDepth(peakDepth);
+
+  ICScript* icScript = script->jitScript()->icScript();
+  uint32_t entryIndex = icScript->superStubEntryIndex(region.startOffset);
+  masm.loadPtr(frame.addressOfICScript(), ICStubReg);
+  masm.loadPtr(Address(ICStubReg, ICScript::offsetOfFirstStub(entryIndex)),
+               ICStubReg);
+  CodeOffset returnOffset;
+  EmitCallIC(masm, &returnOffset);
+  if (!handler.retAddrEntries().emplaceBack(
+          region.startOffset, RetAddrEntry::Kind::IC, returnOffset)) {
+    return false;
+  }
+
+  if (peakDepth > depth) {
+    masm.addToStackPtr(Imm32((peakDepth - depth) * sizeof(Value)));
+  }
+  frame.setStackDepth(minDepth);
+  frame.setStackDepth(depth);
+
+  // The ops that push booleans tell a test after the region it needs no IC.
+  switch (JSOp(*last)) {
+    case JSOp::Eq:
+    case JSOp::Ne:
+    case JSOp::StrictEq:
+    case JSOp::StrictNe:
+    case JSOp::Lt:
+    case JSOp::Le:
+    case JSOp::Gt:
+    case JSOp::Ge:
+    case JSOp::In:
+    case JSOp::HasOwn:
+    case JSOp::Instanceof:
+      frame.popValue(R0);
+      frame.push(R0, JSVAL_TYPE_BOOLEAN);
+      break;
+    default:
+      break;
+  }
   return true;
 }
 

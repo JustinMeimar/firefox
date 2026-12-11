@@ -432,6 +432,16 @@ ValueOperand CacheRegisterAllocator::defineValueRegister(MacroAssembler& masm,
   return reg;
 }
 
+void CacheRegisterAllocator::defineFixedValueRegister(MacroAssembler& masm,
+                                                      ValOperandId val,
+                                                      ValueOperand reg) {
+  OperandLocation& loc = operandLocations_[val.id()];
+  MOZ_ASSERT(loc.kind() == OperandLocation::Uninitialized);
+
+  allocateFixedValueRegister(masm, reg);
+  loc.setValueReg(reg);
+}
+
 void CacheRegisterAllocator::freeDeadOperandLocations(MacroAssembler& masm) {
   // See if any operands are dead so we can reuse their registers. Note that
   // we skip the input operands, as those are also used by failure paths, and
@@ -1742,6 +1752,11 @@ bool CacheIRCompiler::addFailurePath(FailurePath** failure) {
       return false;
     }
   }
+  for (OperandId id : failureOperands_) {
+    if (!newFailure.appendInput(allocator.operandLocation(id.id()))) {
+      return false;
+    }
+  }
   if (!newFailure.setSpilledRegs(allocator.spilledRegs())) {
     return false;
   }
@@ -1749,7 +1764,7 @@ bool CacheIRCompiler::addFailurePath(FailurePath** failure) {
 
   // Reuse the previous failure path if the current one is the same, to
   // avoid emitting duplicate code.
-  if (failurePaths.length() > 0 &&
+  if (failurePaths.length() > numUnshareableFailurePaths_ &&
       failurePaths.back().canShareFailurePath(newFailure)) {
     *failure = &failurePaths.back();
     return true;

@@ -571,6 +571,7 @@ bool IonCacheIRCompiler::init() {
     case CacheKind::NewObject:
     case CacheKind::Lambda:
     case CacheKind::GetImport:
+    case CacheKind::SuperStub:
       MOZ_CRASH("Unsupported IC");
   }
 
@@ -697,6 +698,7 @@ void IonCacheIRCompiler::assertFloatRegisterAvailable(FloatRegister reg) {
     case CacheKind::NewObject:
     case CacheKind::Lambda:
     case CacheKind::GetImport:
+    case CacheKind::SuperStub:
       MOZ_CRASH("Unsupported IC");
   }
 }
@@ -2436,4 +2438,52 @@ bool IonCacheIRCompiler::emitMetaCreateThis(uint32_t numFixedSlots,
                                             uint32_t thisShapeOffset,
                                             uint32_t siteOffset) {
   MOZ_CRASH("Call ICs not used in ion");
+}
+
+bool IonCacheIRCompiler::emitLoadBaselineLocal(ValOperandId resultId,
+                                               uint32_t index) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitStoreBaselineLocal(uint32_t index,
+                                                ValOperandId valId) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitLoadBaselineArg(ValOperandId resultId,
+                                             uint32_t index) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitStoreBaselineArg(uint32_t index,
+                                              ValOperandId valId) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitLoadBaselineStackValue(ValOperandId resultId,
+                                                    uint32_t belowPeak) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitStoreBaselineStackValue(uint32_t belowPeak,
+                                                     ValOperandId valId) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitSuperStubIC() {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitSuperStubStackValue(uint32_t belowPeak,
+                                                 ValOperandId valId) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitLoadResultValue(ValOperandId resultId) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitCopyOperand(ValOperandId resultId,
+                                         ValOperandId inputId) {
+  MOZ_CRASH("SuperStubs are Baseline only");
 }

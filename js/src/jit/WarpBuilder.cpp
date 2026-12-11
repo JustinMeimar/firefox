@@ -4210,6 +4210,7 @@ bool WarpBuilder::buildIC(BytecodeLocation loc, CacheKind kind,
     case CacheKind::ToBool:
     case CacheKind::Call:
     case CacheKind::GetImport:
+    case CacheKind::SuperStub:
       // We're currently not using an IC or transpiling CacheIR for these kinds.
       MOZ_CRASH("Unexpected kind");
   }
@@ -4264,6 +4265,8 @@ bool WarpBuilder::buildBailoutForColdIC(BytecodeLocation loc, CacheKind kind) {
     case CacheKind::SetElem:
     case CacheKind::CloseIter:
       return true;  // No result.
+    case CacheKind::SuperStub:
+      MOZ_CRASH("Unexpected kind");
   }
 
   auto* ins = MUnreachableResult::New(alloc(), resultType);

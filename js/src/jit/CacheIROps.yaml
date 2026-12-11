@@ -3947,6 +3947,90 @@
     id: IdField
     slot: RawInt32Field
 
+# The ops below only appear in SuperStubs, which read and write the Baseline
+# frame of the region they run directly.
+- name: LoadBaselineLocal
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    result: ValId
+    index: UInt32Imm
+
+- name: StoreBaselineLocal
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    index: UInt32Imm
+    val: ValId
+
+- name: LoadBaselineArg
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    result: ValId
+    index: UInt32Imm
+
+- name: StoreBaselineArg
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    index: UInt32Imm
+    val: ValId
+
+# Stack values count their depth down from the region's peak, which the
+# region's site lowers the stack to before calling the SuperStub.
+- name: LoadBaselineStackValue
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    result: ValId
+    belowPeak: UInt32Imm
+
+- name: StoreBaselineStackValue
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    belowPeak: UInt32Imm
+    val: ValId
+
+# Starts the ops of the next IC of the region.
+- name: SuperStubIC
+  shared: false
+  transpile: false
+  cost_estimate: 0
+  args:
+
+# The stack value at belowPeak is in val when the current IC fails.
+- name: SuperStubStackValue
+  shared: false
+  transpile: false
+  cost_estimate: 0
+  args:
+    belowPeak: UInt32Imm
+    val: ValId
+
+# The result the last IC left in the output register.
+- name: LoadResultValue
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    result: ValId
+
+- name: CopyOperand
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    result: ValId
+    input: ValId
+
 #ifdef FUZZING_JS_FUZZILLI
 - name: FuzzilliHashResult
   shared: true

@@ -177,6 +177,9 @@ DefaultJitOptions::DefaultJitOptions() {
   // runtime by the baseline cache.
   SET_DEFAULT(useBaselineCache, false);
 
+  // Whether Baseline code calls one stub for a region of ops with several ICs.
+  SET_DEFAULT(superStubs, false);
+
   // Whether Warp should use ICs instead of transpiling Baseline CacheIR.
   SET_DEFAULT(forceInlineCaches, false);
 

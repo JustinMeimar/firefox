@@ -50,6 +50,7 @@
   _(BaselineBailouts, "Baseline bailouts")                                   \
   _(BaselineDebugModeOSR, "Baseline debug mode on stack recompile messages") \
   _(BaselineAOT, "AOT baseline runtime indirection table events")            \
+  _(SuperStubs, "SuperStub attaches and failures")                          \
                                                                              \
   /* ION COMPILER SPEW */                                                    \
   _(IonAbort, "Compilation abort messages")                                  \
@@ -114,6 +115,7 @@
   _("bl-osr", BaselineOSR)                    \
   _("bl-bails", BaselineBailouts)             \
   _("bl-dbg-osr", BaselineDebugModeOSR)       \
-  _("bl-aot", BaselineAOT)
+  _("bl-aot", BaselineAOT)                    \
+  _("superstubs", SuperStubs)
 
 #endif /* jit_JitSpewChannelList_h */

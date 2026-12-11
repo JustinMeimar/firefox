@@ -7,6 +7,7 @@
 
 #include "mozilla/Casting.h"
 #include "mozilla/Maybe.h"
+#include "mozilla/Span.h"
 
 #include "jit/CacheIR.h"
 #include "jit/CacheIRReader.h"
@@ -500,6 +501,10 @@ class MOZ_RAII CacheRegisterAllocator {
   Register defineRegister(MacroAssembler& masm, TypedOperandId typedId);
   ValueOperand defineValueRegister(MacroAssembler& masm, ValOperandId val);
 
+  // Defines the operand as the value already in the register.
+  void defineFixedValueRegister(MacroAssembler& masm, ValOperandId val,
+                                ValueOperand reg);
+
   // Loads (potentially coercing) and unboxes a value into a float register
   // This is infallible, as there should have been a previous guard
   // to ensure the value is already a number.
@@ -671,6 +676,7 @@ class FailurePath {
     return inputs_.append(loc);
   }
   OperandLocation input(size_t i) const { return inputs_[i]; }
+  mozilla::Span<const OperandLocation> inputs() const { return inputs_; }
 
   const SpilledRegisterVector& spilledRegs() const { return spilledRegs_; }
 
@@ -742,6 +748,11 @@ class MOZ_RAII CacheIRCompiler {
 
   CacheRegisterAllocator allocator;
   Vector<FailurePath, 4, SystemAllocPolicy> failurePaths;
+
+  // Operands whose locations failure paths record after those of the inputs,
+  // and how many failure paths later ones can't share.
+  Vector<OperandId, 8, SystemAllocPolicy> failureOperands_;
+  size_t numUnshareableFailurePaths_ = 0;
 
   // Float registers that are live. Registers not in this set can be
   // clobbered and don't need to be saved before performing a VM call.

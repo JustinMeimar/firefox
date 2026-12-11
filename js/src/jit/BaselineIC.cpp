@@ -21,6 +21,7 @@
 #include "jit/PerfSpewer.h"
 #include "jit/SharedICHelpers.h"
 #include "jit/SharedICRegisters.h"
+#include "jit/SuperStubs.h"
 #include "jit/StubFolding.h"
 #include "jit/VMFunctions.h"
 #include "js/Conversions.h"
@@ -424,8 +425,43 @@ void ICScript::initICEntries(JSContext* cx, JSScript* script) {
     new (stub) ICFallbackStub(offset, stubCode);
   }
 
-  // Assert all ICEntries have been initialized.
   MOZ_ASSERT(icEntryIndex == numICEntries());
+
+  // Then the entries of the ops that can start a region for one SuperStub.
+  if (numSuperStubEntries() > 0) {
+    TrampolinePtr stubCode = fallbackCode.addr(BaselineICFallbackKind::SuperStub);
+    for (BytecodeLocation loc : js::AllBytecodesIterable(script)) {
+      if (!CanStartSuperStubRegion(script, loc.toRawBytecode())) {
+        continue;
+      }
+      ICEntry& entryRef = this->icEntry(icEntryIndex);
+      ICFallbackStub* stub = fallbackStub(icEntryIndex);
+      icEntryIndex++;
+      new (&entryRef) ICEntry(stub);
+      new (stub) ICFallbackStub(loc.bytecodeToOffset(script), stubCode);
+    }
+  }
+
+  // Assert all ICEntries have been initialized.
+  MOZ_ASSERT(icEntryIndex == numAllICEntries());
+}
+
+uint32_t ICScript::superStubEntryIndex(uint32_t pcOffset) {
+  size_t lo = numICEntries();
+  size_t hi = numAllICEntries();
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    uint32_t midOffset = fallbackStub(mid)->pcOffset();
+    if (midOffset == pcOffset) {
+      return uint32_t(mid);
+    }
+    if (midOffset < pcOffset) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  MOZ_CRASH("No SuperStub entry for the pc offset");
 }
 
 bool ICSupportsPolymorphicTypeData(JSOp op) {
@@ -444,7 +480,16 @@ bool ICSupportsPolymorphicTypeData(JSOp op) {
 
 bool ICCacheIRStub::makesGCCalls() const { return stubInfo()->makesGCCalls(); }
 
-void ICFallbackStub::trackNotAttached() { state().trackNotAttached(); }
+void ICFallbackStub::trackNotAttached() {
+  // A SuperStub's fallback replaying the IC found the stub the IC would have
+  // run, so the IC didn't fail to attach.
+  if (SuperStubReplay* replay = SuperStubReplayFor(TlsContext.get(), this)) {
+    if (replay->matched) {
+      return;
+    }
+  }
+  state().trackNotAttached();
+}
 
 // When we enter a baseline fallback stub, if a Warp compilation
 // exists that transpiled that IC, we notify that compilation. This
@@ -2731,6 +2776,17 @@ bool FallbackICCodeCompiler::emit_GetImport() {
   using Fn =
       bool (*)(JSContext*, BaselineFrame*, ICFallbackStub*, MutableHandleValue);
   return tailCallVM<Fn, DoGetImportFallback>(masm);
+}
+
+bool FallbackICCodeCompiler::emit_SuperStub() {
+  EmitRestoreTailCallReg(masm);
+
+  masm.push(ICStubReg);
+  pushStubPayload(masm, R0.scratchReg());
+
+  using Fn =
+      bool (*)(JSContext*, BaselineFrame*, ICFallbackStub*, MutableHandleValue);
+  return tailCallVM<Fn, DoSuperStubFallback>(masm);
 }
 
 bool JitRuntime::generateBaselineICFallbackCode(JSContext* cx) {

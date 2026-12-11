@@ -5,6 +5,7 @@
 #ifndef jit_CacheIRCloner_h
 #define jit_CacheIRCloner_h
 
+#include "mozilla/Array.h"
 #include "mozilla/Attributes.h"
 
 #include <stdint.h>
@@ -48,11 +49,31 @@ class MOZ_RAII CacheIRCloner {
 
   void cloneOp(CacheOp op, CacheIRReader& reader, CacheIRWriter& writer);
 
+  // Writes the operand of the stub as the writer's operand.
+  void mapOperandId(OperandId from, OperandId to) {
+    MOZ_ASSERT(from.id() < CacheIRWriter::MaxOperandIds);
+    operandIds_[from.id()] = to.id();
+  }
+
   CACHE_IR_CLONE_GENERATED
 
  private:
   const CacheIRStubInfo* stubInfo_;
   const uint8_t* stubData_;
+
+  // The writer's id for each operand id of the stub.
+  mozilla::Array<uint16_t, CacheIRWriter::MaxOperandIds> operandIds_;
+
+  template <typename T>
+  T mapOperandId(T id) const {
+    MOZ_ASSERT(id.id() < CacheIRWriter::MaxOperandIds);
+    return T(operandIds_[id.id()]);
+  }
+  template <typename T>
+  T defineOperandId(T id, CacheIRWriter& writer) {
+    mapOperandId(id, T(uint16_t(writer.newOperandId())));
+    return mapOperandId(id);
+  }
 
   uintptr_t readStubWord(uint32_t offset);
   int64_t readStubInt64(uint32_t offset);

@@ -818,10 +818,13 @@ ICScript* TrialInliner::createInlinedICScript(JSScript* targetScript,
   // successfully allocated an ICScript with this number of entries
   // when creating the JitScript for the target function, and we
   // checked for overflow then.
+  uint32_t numSuperStubEntries =
+      targetScript->jitScript()->icScript()->numSuperStubEntries();
+  uint32_t numEntries = targetScript->numICEntries() + numSuperStubEntries;
   uint32_t fallbackStubsOffset =
-      sizeof(ICScript) + targetScript->numICEntries() * sizeof(ICEntry);
-  uint32_t allocSize = fallbackStubsOffset +
-                       targetScript->numICEntries() * sizeof(ICFallbackStub);
+      sizeof(ICScript) + numEntries * sizeof(ICEntry);
+  uint32_t allocSize =
+      fallbackStubsOffset + numEntries * sizeof(ICFallbackStub);
 
   void* raw = cx()->pod_malloc<uint8_t>(allocSize);
   MOZ_ASSERT(uintptr_t(raw) % alignof(ICScript) == 0);
@@ -834,7 +837,8 @@ ICScript* TrialInliner::createInlinedICScript(JSScript* targetScript,
   uint32_t depth = icScript_->depth() + 1;
   UniquePtr<ICScript> inlinedICScript(
       new (raw) ICScript(initialWarmUpCount, fallbackStubsOffset, allocSize,
-                         depth, targetScript->length(), root));
+                         depth, targetScript->length(), numSuperStubEntries,
+                         root));
 
   inlinedICScript->initICEntries(cx(), targetScript);
 

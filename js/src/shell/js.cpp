@@ -13183,6 +13183,9 @@ bool InitOptionParser(OptionParser& op) {
       !op.addStringOption(
           '\0', "baseline-batching", "on/off",
           "Batch baseline scripts before dispatching (default: off)") ||
+      !op.addBoolOption('\0', "super-stubs",
+                        "Call one stub for each region of Baseline ops with "
+                        "several ICs (default: off)") ||
       !op.addStringOption('\0', "ion-offthread-compile", "on/off",
                           "Compile Ion scripts offthread (default: on)") ||
       !op.addStringOption('\0', "ion-parallel-compile", "on/off",
@@ -14466,6 +14469,10 @@ bool SetContextJITOptions(JSContext* cx, const OptionParser& op) {
   }
   cx->runtime()->setOffthreadBaselineCompilationEnabled(
       offthreadBaselineCompilation);
+
+  if (op.getBoolOption("super-stubs")) {
+    jit::JitOptions.superStubs = true;
+  }
 
   if (const char* str = op.getStringOption("baseline-batching")) {
     if (strcmp(str, "on") == 0) {

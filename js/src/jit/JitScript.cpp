@@ -16,6 +16,7 @@
 #include "jit/IonScript.h"
 #include "jit/JitFrames.h"
 #include "jit/JitSpewer.h"
+#include "jit/SuperStubs.h"
 #include "jit/ScriptFromCalleeToken.h"
 #include "jit/ShapeList.h"
 #include "jit/TrialInlining.h"
@@ -39,14 +40,15 @@ using namespace js::jit;
 using mozilla::CheckedInt;
 
 JitScript::JitScript(JSScript* script, Offset fallbackStubsOffset,
-                     Offset endOffset, const char* profileString)
+                     Offset endOffset, uint32_t numSuperStubEntries,
+                     const char* profileString)
     : profileString_(profileString),
       owningScript_(script),
       endOffset_(endOffset),
       icScript_(script->getWarmUpCount(),
                 fallbackStubsOffset - offsetOfICScript(),
                 endOffset - offsetOfICScript(),
-                /*depth=*/0, script->length()) {
+                /*depth=*/0, script->length(), numSuperStubEntries) {
   // Ensure the baselineScript_ and ionScript_ fields match the BaselineDisabled
   // and IonDisabled script flags.
   if (!script->canBaselineCompile()) {
@@ -109,9 +111,12 @@ bool JSScript::createJitScript(JSContext* cx) {
       "icScript_ must be the last field");
 
   // Calculate allocation size.
+  uint32_t numSuperStubEntries = NumSuperStubEntries(this);
+  CheckedInt<uint32_t> numEntries =
+      CheckedInt<uint32_t>(numICEntries()) + numSuperStubEntries;
   CheckedInt<uint32_t> allocSize = sizeof(JitScript);
-  allocSize += CheckedInt<uint32_t>(numICEntries()) * sizeof(ICEntry);
-  allocSize += CheckedInt<uint32_t>(numICEntries()) * sizeof(ICFallbackStub);
+  allocSize += numEntries * sizeof(ICEntry);
+  allocSize += numEntries * sizeof(ICFallbackStub);
   if (!allocSize.isValid()) {
     ReportAllocationOverflow(cx);
     return false;
@@ -124,10 +129,11 @@ bool JSScript::createJitScript(JSContext* cx) {
   }
 
   size_t fallbackStubsOffset =
-      sizeof(JitScript) + numICEntries() * sizeof(ICEntry);
+      sizeof(JitScript) + numEntries.value() * sizeof(ICEntry);
 
-  UniquePtr<JitScript> jitScript(new (raw) JitScript(
-      this, fallbackStubsOffset, allocSize.value(), profileString));
+  UniquePtr<JitScript> jitScript(
+      new (raw) JitScript(this, fallbackStubsOffset, allocSize.value(),
+                          numSuperStubEntries, profileString));
 
   // Sanity check the length computation.
   MOZ_ASSERT(jitScript->numICEntries() == numICEntries());
@@ -234,7 +240,7 @@ void ICScript::trace(JSTracer* trc) {
   gc::AutoMarkingLock lock(trc, markingLock_);
 
   // Mark all IC stub codes hanging off the IC stub entries.
-  for (size_t i = 0; i < numICEntries(); i++) {
+  for (size_t i = 0; i < numAllICEntries(); i++) {
     ICEntry& ent = icEntry(i);
     ICFallbackStub* fallback = fallbackStub(i);
     ent.trace(trc, fallback);
@@ -248,7 +254,7 @@ void ICScript::trace(JSTracer* trc) {
 bool ICScript::traceWeak(JSTracer* trc) {
   // Mark all IC stub codes hanging off the IC stub entries.
   bool allSurvived = true;
-  for (size_t i = 0; i < numICEntries(); i++) {
+  for (size_t i = 0; i < numAllICEntries(); i++) {
     ICEntry& ent = icEntry(i);
     ICFallbackStub* fallback = fallbackStub(i);
     if (!ent.traceWeak(trc, fallback)) {
@@ -536,7 +542,7 @@ void JitScript::purgeStubs(JSScript* script, ICStubSpace& newStubSpace) {
 void ICScript::purgeStubs(Zone* zone, ICStubSpace& newStubSpace) {
   gc::AutoMarkingLock lock(zone, markingLock());
 
-  for (size_t i = 0; i < numICEntries(); i++) {
+  for (size_t i = 0; i < numAllICEntries(); i++) {
     ICEntry& entry = icEntry(i);
     ICFallbackStub* fallback = fallbackStub(i);
 

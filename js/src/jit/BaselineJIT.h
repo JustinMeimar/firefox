@@ -18,6 +18,7 @@
 
 #include "jit/IonTypes.h"
 #include "jit/JitCode.h"
+#include "jit/SuperStubs.h"
 #include "jit/JitContext.h"
 #include "jit/JitOptions.h"
 #include "jit/shared/Assembler-shared.h"
@@ -223,6 +224,9 @@ class alignas(uintptr_t) BaselineScript final
   // See `Flag` type below.
   uint8_t flags_ = 0;
 
+  // The regions of SuperStubs, in bytecode order.
+  SuperStubRegionVector superStubRegions_;
+
   // End of fields.
 
  public:
@@ -293,6 +297,11 @@ class alignas(uintptr_t) BaselineScript final
                              size_t debugTrapEntries, size_t resumeEntries);
 
   static void Destroy(JS::GCContext* gcx, BaselineScript* script);
+
+  void setSuperStubRegions(SuperStubRegionVector&& regions) {
+    superStubRegions_ = std::move(regions);
+  }
+  const SuperStubRegion& superStubRegion(uint32_t startOffset) const;
 
   void trace(JSTracer* trc);
 
