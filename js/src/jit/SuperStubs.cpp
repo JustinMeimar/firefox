@@ -271,6 +271,8 @@ class MOZ_RAII SuperStubBuilder {
   // locals.
   Vector<SlotOperand, 8, SystemAllocPolicy> slots_;
   bool ok_ = true;
+  // Whether the ops added so far wrote the frame or the heap.
+  bool wrote_ = false;
 
   uint32_t belowPeak(uint32_t depth) const {
     MOZ_RELEASE_ASSERT(depth < peakDepth_);
@@ -311,6 +313,7 @@ class MOZ_RAII SuperStubBuilder {
     } else {
       writer_.storeBaselineArg(slot - nfixed_, val);
     }
+    wrote_ = true;
     for (SlotOperand& s : slots_) {
       if (s.slot == slot) {
         s.operand = operand;
@@ -351,7 +354,7 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
   size_t inputsStart = stack_.length() - numUses;
 
   // Failures of the IC write the stack values the region changed.
-  writer_.superStubIC();
+  writer_.superStubIC(!wrote_);
   Vector<uint32_t, 16, SystemAllocPolicy> kept;
   for (uint32_t depth = 0; depth < stack_.length(); depth++) {
     if (stack_[depth].frameDepth == depth) {
@@ -405,6 +408,8 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
     pushed = stack_[inputsStart];
   }
   stack_.shrinkBy(numUses);
+  wrote_ |=
+      form == SuperStubForm::StoreLast || form == SuperStubForm::InitFirst;
   switch (form) {
     case SuperStubForm::Result:
     case SuperStubForm::GlobalResult:

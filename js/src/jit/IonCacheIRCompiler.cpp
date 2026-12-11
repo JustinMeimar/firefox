@@ -2470,7 +2470,7 @@ bool IonCacheIRCompiler::emitStoreBaselineStackValue(uint32_t belowPeak,
   MOZ_CRASH("SuperStubs are Baseline only");
 }
 
-bool IonCacheIRCompiler::emitSuperStubIC() {
+bool IonCacheIRCompiler::emitSuperStubIC(bool failsToNextStub) {
   MOZ_CRASH("SuperStubs are Baseline only");
 }
 

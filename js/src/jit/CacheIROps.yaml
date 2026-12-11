@@ -3999,12 +3999,14 @@
     belowPeak: UInt32Imm
     val: ValId
 
-# Starts the ops of the next IC of the region.
+# Starts the ops of the next IC of the region. Its failures go to the next
+# stub when the ops before it changed nothing outside the stub.
 - name: SuperStubIC
   shared: false
   transpile: false
   cost_estimate: 0
   args:
+    failsToNextStub: BoolImm
 
 # The stack value at belowPeak is in val when the current IC fails.
 - name: SuperStubStackValue
