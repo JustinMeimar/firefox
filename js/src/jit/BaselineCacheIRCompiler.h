@@ -107,10 +107,12 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   // the peak of the stack values that failures of each IC hold in operands,
   // with where each IC's start.
   Vector<size_t, 8, SystemAllocPolicy> superStubFailures_;
+  Vector<bool, 8, SystemAllocPolicy> superStubFailsToNextStub_;
   Vector<uint32_t, 16, SystemAllocPolicy> superStubValues_;
   Vector<size_t, 8, SystemAllocPolicy> superStubValuesStarts_;
 
   Address superStubStackValueAddress(uint32_t belowPeak) const;
+  size_t superStubICOfFailure(size_t index) const;
   [[nodiscard]] bool emitSuperStubFailure(size_t index);
 
   // This register points to the baseline frame of the caller. It should only

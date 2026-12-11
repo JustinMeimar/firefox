@@ -293,9 +293,10 @@ JitCode* BaselineCacheIRCompiler::compile() {
   perfSpewer_.recordOffset(masm, "FailurePath");
 
   for (size_t i = 0; i < failurePaths.length(); i++) {
-    // Failures of a SuperStub after its first IC ran can't go to the next
-    // stub, but continue in its fallback.
-    if (superStubFailures_.length() > 1 && i >= superStubFailures_[1]) {
+    // Failures of a SuperStub after it wrote the frame or the heap can't go
+    // to the next stub, but continue in its fallback.
+    if (!superStubFailures_.empty() &&
+        !superStubFailsToNextStub_[superStubICOfFailure(i)]) {
       if (!emitSuperStubFailure(i)) {
         return nullptr;
       }
@@ -324,15 +325,20 @@ JitCode* BaselineCacheIRCompiler::compile() {
   return newStubCode;
 }
 
-// Calls the trampoline that continues in the fallback, with the state of the
-// failure written after the call.
-bool BaselineCacheIRCompiler::emitSuperStubFailure(size_t index) {
-  FailurePath& failure = failurePaths[index];
+size_t BaselineCacheIRCompiler::superStubICOfFailure(size_t index) const {
   size_t ic = 0;
   while (ic + 1 < superStubFailures_.length() &&
          superStubFailures_[ic + 1] <= index) {
     ic++;
   }
+  return ic;
+}
+
+// Calls the trampoline that continues in the fallback, with the state of the
+// failure written after the call.
+bool BaselineCacheIRCompiler::emitSuperStubFailure(size_t index) {
+  FailurePath& failure = failurePaths[index];
+  size_t ic = superStubICOfFailure(index);
   size_t valuesStart = superStubValuesStarts_[ic];
   size_t valuesEnd = ic + 1 < superStubValuesStarts_.length()
                          ? superStubValuesStarts_[ic + 1]
@@ -355,11 +361,12 @@ bool BaselineCacheIRCompiler::emitSuperStubFailure(size_t index) {
   return true;
 }
 
-bool BaselineCacheIRCompiler::emitSuperStubIC() {
+bool BaselineCacheIRCompiler::emitSuperStubIC(bool failsToNextStub) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
   numUnshareableFailurePaths_ = failurePaths.length();
   failureOperands_.clear();
   return superStubFailures_.append(failurePaths.length()) &&
+         superStubFailsToNextStub_.append(failsToNextStub) &&
          superStubValuesStarts_.append(superStubValues_.length());
 }
 
