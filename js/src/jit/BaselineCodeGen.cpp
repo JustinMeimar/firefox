@@ -7417,27 +7417,6 @@ bool BaselineCompiler::emitSuperStubSite(SuperStubRegion& region) {
     return false;
   }
 
-  // A SuperStub failing a later IC continues in the chain of the region from
-  // that IC, which the frame then holds the stack of, if it has an entry.
-  uint32_t icDepth = entryDepth;
-  uint32_t numICs = 0;
-  for (jsbytecode* pc = handler.pc();; pc += GetBytecodeLength(pc)) {
-    if (BytecodeOpHasIC(JSOp(*pc))) {
-      if (numICs > 0 && CanStartSuperStubRegion(script, pc) &&
-          !handler.compiledSuperStubRegions().append(SuperStubRegion{
-              uint32_t(script->pcToOffset(pc)), region.lastOffset, icDepth,
-              peakDepth, region.numICs - numICs})) {
-        return false;
-      }
-      numICs++;
-    }
-    icDepth = icDepth - StackUses(JSOp(*pc), pc) + StackDefs(JSOp(*pc));
-    if (pc == last) {
-      break;
-    }
-  }
-  MOZ_ASSERT(numICs == region.numICs);
-
   // Values the SuperStub may leave above the entry's are traced first.
   for (uint32_t i = entryDepth; i < peakDepth; i++) {
     masm.pushValue(UndefinedValue());

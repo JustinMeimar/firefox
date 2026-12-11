@@ -81,12 +81,15 @@ ICAttachResult AttachBaselineCacheIRStubLocked(
     DiscardExistingStubs discardFallbackStubs, const char* name,
     MaybeMarkingLock& lock);
 
-// BaselineCacheIRCompiler compiles CacheIR to BaselineIC native code.
-// Attaches a SuperStub of the parts to the region's chain, or moves an
-// identical one to its front and reports a duplicate.
+// Attaches a SuperStub of the parts from the region's IC firstIC on, as the
+// tail the slot holds or else to the region's chain, where an identical one
+// moves to the front instead and is reported as a duplicate.
 ICAttachResult AttachSuperStub(JSContext* cx, const CacheIRWriter& writer,
                                ICScript* icScript, ICFallbackStub* stub,
-                               mozilla::Span<ICCacheIRStub* const> parts);
+                               mozilla::Span<ICCacheIRStub* const> parts,
+                               uint32_t firstIC, ICCacheIRStub** tailSlot);
+
+// BaselineCacheIRCompiler compiles CacheIR to BaselineIC native code.
 
 class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   struct CreateThisData {
@@ -114,6 +117,11 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   Address superStubStackValueAddress(uint32_t belowPeak) const;
   size_t superStubICOfFailure(size_t index) const;
   [[nodiscard]] bool emitSuperStubFailure(size_t index);
+#ifdef JS_CODEGEN_X64
+  [[nodiscard]] bool emitSuperStubStackValues(const FailurePath& failure,
+                                              size_t valuesStart,
+                                              size_t valuesEnd);
+#endif
 
   // This register points to the baseline frame of the caller. It should only
   // be used before we enter a stub frame. This is normally the frame pointer

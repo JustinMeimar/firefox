@@ -508,9 +508,15 @@ void ICCacheIRStub::trace(JSTracer* trc) {
   }
 
   TraceCacheIRStub(trc, this, stubInfo());
+  if (stubInfo()->kind() == CacheKind::SuperStub) {
+    TraceSuperStubTails(trc, this);
+  }
 }
 
 bool ICCacheIRStub::traceWeak(JSTracer* trc) {
+  if (stubInfo()->kind() == CacheKind::SuperStub) {
+    TraceWeakSuperStubTails(trc, this);
+  }
   return TraceWeakCacheIRStub(trc, this, stubInfo());
 }
 

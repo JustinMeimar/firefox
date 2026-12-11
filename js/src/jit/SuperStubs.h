@@ -16,6 +16,7 @@
 #include "js/Value.h"
 #include "js/Vector.h"
 
+class JS_PUBLIC_API JSTracer;
 class JSScript;
 struct JSContext;
 
@@ -49,20 +50,57 @@ class OperandLocation;
 // those of its ops with ICs, so regions get their chains wherever a compile
 // plans them.
 //
-// A SuperStub failing a guard of its first IC goes to the next stub of the
-// chain, like any stub. One failing a later IC calls a trampoline instead,
-// with the state of the failure written in its code after the call: which IC,
-// and which operands hold the stack values the region changed. The
-// trampoline writes those to the frame and enters the SuperFallback, which
-// runs the rest of the region in the VM, each IC op through its own fallback
-// in replay mode: a stub with the same CacheIR in the IC's chain is the stub
-// the IC would have run, and the fallback leaves the IC as it is; otherwise
-// it attaches and counts as it would have. The SuperFallback then attaches a
-// SuperStub of the stubs the region ran: those the failed SuperStub took in
-// before the IC that failed, and those of the replay after.
+// A SuperStub failing a guard of an IC before it wrote the frame or the heap
+// goes to the next stub of the chain, like any stub. One failing after a write
+// jumps to the tail its IC has, if any: a SuperStub of the region from that
+// IC, taking the stack from the frame, which the failure first writes the
+// stack values the region changed to. Tails have tails of their own, so the
+// SuperStubs of a region's chain grow trees, and the tails never join.
+//
+// An IC with no tail calls a trampoline instead, with the state of the
+// failure written in its code after the call: which IC, and which operands
+// hold the stack values the region changed. The trampoline writes those to
+// the frame and enters the SuperFallback, which runs the rest of the region
+// in the VM, each IC op through its own fallback in replay mode: a stub with
+// the same CacheIR in the IC's chain is the stub the IC would have run, and
+// the fallback leaves the IC as it is; otherwise it attaches and counts as it
+// would have. The SuperFallback then attaches a SuperStub of the stubs the
+// replay ran: to the chain if the region started there, or else as the tail
+// of the IC that failed, until the region has the most tails it can.
 
 // The most SuperStubs a region's chain holds.
 static constexpr size_t SuperStubMaxChainLength = 6;
+
+// The most tails the SuperStubs of a region's chain hold together.
+static constexpr size_t SuperStubMaxTails = 8;
+
+// What follows the stub data of a SuperStub: the region's IC it starts at,
+// how many ICs it does, the tail each of its ICs' failures jump to if it has
+// one, and the parts of the region's ICs up to its last.
+struct SuperStubTrailer {
+  uint32_t firstIC;
+  uint32_t numICs;
+
+  ICCacheIRStub** tails() {
+    return reinterpret_cast<ICCacheIRStub**>(this + 1);
+  }
+  ICCacheIRStub** parts() { return tails() + numICs; }
+
+  static constexpr size_t offsetOfTail(uint32_t ic) {
+    return sizeof(SuperStubTrailer) + ic * sizeof(ICCacheIRStub*);
+  }
+  static constexpr size_t sizeFor(uint32_t firstIC, uint32_t numICs) {
+    return offsetOfTail(firstIC + 2 * numICs);
+  }
+};
+
+SuperStubTrailer* GetSuperStubTrailer(ICCacheIRStub* stub);
+
+// Traces the tails of a SuperStub, and those of its tails.
+void TraceSuperStubTails(JSTracer* trc, ICCacheIRStub* stub);
+
+// Drops the tails of a SuperStub holding weak pointers to dead GC things.
+void TraceWeakSuperStubTails(JSTracer* trc, ICCacheIRStub* stub);
 
 // A region of a Baseline compile, which its code keeps for the SuperFallback.
 struct SuperStubRegion {
