@@ -301,6 +301,7 @@ class alignas(uintptr_t) BaselineScript final
     superStubRegions_ = std::move(regions);
   }
   const SuperStubRegion& superStubRegion(uint32_t startOffset) const;
+  const SuperStubRegion* maybeSuperStubRegion(uint32_t startOffset) const;
 
   void trace(JSTracer* trc);
 
