@@ -33,6 +33,35 @@
 using namespace js;
 using namespace js::jit;
 
+// The file JS_SUPERSTUB_LOG names, which gets a line for each region a
+// compile plans, each SuperFallback entry and each attach.
+static FILE* SuperStubLog() {
+  static FILE* log = [] {
+    const char* path = getenv("JS_SUPERSTUB_LOG");
+    return path ? fopen(path, "w") : nullptr;
+  }();
+  return log;
+}
+
+static void LogSuperStubEvent(JSScript* script, const char* event,
+                              uint32_t startOffset, uint32_t a, uint32_t b) {
+  FILE* log = SuperStubLog();
+  if (!log) {
+    return;
+  }
+  fprintf(log, "%s %s:%u:%u %u %u %u\n", event, script->filename(),
+          script->lineno(), script->column().oneOriginValue(), startOffset, a,
+          b);
+}
+
+void jit::LogSuperStubRegions(JSScript* script,
+                              mozilla::Span<const SuperStubRegion> regions) {
+  for (const SuperStubRegion& region : regions) {
+    LogSuperStubEvent(script, "region", region.startOffset, region.lastOffset,
+                      region.numICs);
+  }
+}
+
 // The most ICs and ops of a region, so that its SuperStub likely fits in the
 // operand ids and stub data a stub can have.
 static constexpr uint32_t SuperStubMaxICs = 8;
@@ -675,6 +704,7 @@ void jit::SuperStubFailure(BaselineFrame* frame, uintptr_t* regs) {
   }
   uint32_t pcOffset = script->pcToOffset(pc);
   bool continues = baselineScript->maybeSuperStubRegion(pcOffset);
+  LogSuperStubEvent(script, "failure", region.startOffset, icIndex, continues);
   if (continues) {
     ICScript* icScript = frame->icScript();
     ICEntry& entry = icScript->icEntry(icScript->superStubEntryIndex(pcOffset));
@@ -979,6 +1009,25 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
           !IsInChain(EntryForOp(icScript, script, pc), part)) {
         JitSpew(JitSpew_SuperStubs, "  IC %u at %u has no part to take",
                 ic - 1, uint32_t(script->pcToOffset(pc)));
+        if (FILE* log = SuperStubLog()) {
+          ICEntry& entry = EntryForOp(icScript, script, pc);
+          uint32_t chainLength = 0;
+          for (ICStub* iter = entry.firstStub(); !iter->isFallback();
+               iter = iter->toCacheIRStub()->next()) {
+            chainLength++;
+          }
+          fprintf(log, "no-part-op %s %s %u %u %u %u\n", CodeName(JSOp(*pc)),
+                  !part                              ? "none"
+                  : part->stubInfo()->makesGCCalls() ? "gc-calls"
+                  : !CanTakeStub(part, pc, form)     ? "shape"
+                                                     : "evicted",
+                  chainLength,
+                  uint32_t(
+                      icScript->fallbackStubForICEntry(&entry)->state().mode()),
+                  region.startOffset, ic - 1);
+        }
+        LogSuperStubEvent(script, "no-part", region.startOffset, ic - 1,
+                          part ? 1 : 0);
         return;
       }
     }
@@ -995,6 +1044,8 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
 
   ICAttachResult result =
       AttachSuperStub(cx, writer, icScript, fallback, parts);
+  LogSuperStubEvent(script, "attach", region.startOffset, uint32_t(result),
+                    uint32_t(writer.codeLength()));
   JitSpew(JitSpew_SuperStubs, "  %s, %u bytes of CacheIR",
           result == ICAttachResult::Attached        ? "attached"
           : result == ICAttachResult::DuplicateStub ? "moved to front"
@@ -1020,6 +1071,7 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
   ICCacheIRStub* failed = nullptr;
   uint32_t failedIC = 0;
   cx->runtime()->jitRuntime()->takeSuperStubFailure(stub, &failed, &failedIC);
+  LogSuperStubEvent(script, "fallback", region.startOffset, failedIC, 0);
   JitSpew(JitSpew_SuperStubs, "Fallback of %s:%u:%u region %u-%u at IC %u",
           script->filename(), script->lineno(),
           script->column().oneOriginValue(), region.startOffset,

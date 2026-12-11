@@ -580,6 +580,7 @@ bool BaselineCompiler::finishCompile(JSContext* cx) {
                                               &icScript->icEntry(i), lock);
     }
   }
+  LogSuperStubRegions(script, handler.compiledSuperStubRegions());
   baselineScript->setSuperStubRegions(
       std::move(handler.compiledSuperStubRegions()));
 
