@@ -326,12 +326,109 @@ bool BaselineCacheIRCompiler::emitSuperStubFailure(size_t index) {
   }
 
   masm.bind(failure.label());
+#ifdef JS_CODEGEN_X64
+  // Jump to the IC's tail if it has one, with the stack values written to the
+  // frame and the stack as the SuperStub was entered.
+  Label noTail;
+  Address tail(ICStubReg, stubDataOffset_ + writer_.stubDataSize() +
+                              SuperStubTrailer::offsetOfTail(ic));
+  {
+    ScratchRegisterScope scratch(masm);
+    masm.loadPtr(tail, scratch);
+    masm.branchTestPtr(Assembler::Zero, scratch, scratch, &noTail);
+  }
+  if (!emitSuperStubStackValues(failure, valuesStart, valuesEnd)) {
+    return false;
+  }
+  masm.addToStackPtr(Imm32(failure.stackPushed()));
+  masm.loadPtr(tail, ICStubReg);
+  masm.jump(Address(ICStubReg, ICStub::offsetOfStubCode()));
+  masm.bind(&noTail);
+#endif
   masm.call(cx_->runtime()->jitRuntime()->superStubFailure());
   uint32_t length = state.length();
   masm.writeRawData(reinterpret_cast<const uint8_t*>(&length), sizeof(length));
   masm.writeRawData(state.buffer(), length);
   return true;
 }
+
+#ifdef JS_CODEGEN_X64
+// Writes the stack values the region changed to the frame, those in registers
+// first so that the others can use any register.
+bool BaselineCacheIRCompiler::emitSuperStubStackValues(
+    const FailurePath& failure, size_t valuesStart, size_t valuesEnd) {
+  uint32_t stackPushed = failure.stackPushed();
+  auto frameAddress = [&](uint32_t belowPeak) {
+    MOZ_ASSERT(belowPeak > 0);
+    return Address(masm.getStackPointer(),
+                   stackPushed + sizeof(uintptr_t) +
+                       (belowPeak - 1) * sizeof(Value));
+  };
+  auto stackAddress = [&](uint32_t offset) {
+    return Address(masm.getStackPointer(), stackPushed - offset);
+  };
+  auto storeHighTag = [&](JSValueType type, const Address& dest) {
+    masm.store32(Imm32(int32_t(JSVAL_TYPE_TO_SHIFTED_TAG(type) >> 32)),
+                 Address(dest.base, dest.offset + sizeof(int32_t)));
+  };
+  auto isInt32Sized = [](JSValueType type) {
+    return type == JSVAL_TYPE_INT32 || type == JSVAL_TYPE_BOOLEAN;
+  };
+
+  for (size_t i = valuesStart; i < valuesEnd; i++) {
+    const OperandLocation& loc = failure.input(i - valuesStart);
+    Address dest = frameAddress(superStubValues_[i]);
+    switch (loc.kind()) {
+      case OperandLocation::ValueReg:
+        masm.storeValue(loc.valueReg(), dest);
+        break;
+      case OperandLocation::PayloadReg:
+        if (isInt32Sized(loc.payloadType())) {
+          masm.store32(loc.payloadReg(), dest);
+          storeHighTag(loc.payloadType(), dest);
+        } else {
+          masm.storeValue(loc.payloadType(), loc.payloadReg(), dest);
+        }
+        break;
+      case OperandLocation::Constant:
+        MOZ_ASSERT(!loc.constant().isGCThing());
+        masm.storeValue(loc.constant(), dest);
+        break;
+      case OperandLocation::PayloadStack:
+      case OperandLocation::ValueStack:
+        break;
+      default:
+        MOZ_CRASH("Unexpected location of a SuperStub stack value");
+    }
+  }
+
+  AllocatableGeneralRegisterSet regs = BaselineICAvailableGeneralRegs(0);
+  Register temp = regs.takeAny();
+  for (size_t i = valuesStart; i < valuesEnd; i++) {
+    const OperandLocation& loc = failure.input(i - valuesStart);
+    Address dest = frameAddress(superStubValues_[i]);
+    switch (loc.kind()) {
+      case OperandLocation::PayloadStack:
+        if (isInt32Sized(loc.payloadType())) {
+          masm.load32(stackAddress(loc.payloadStack()), temp);
+          masm.store32(temp, dest);
+          storeHighTag(loc.payloadType(), dest);
+        } else {
+          masm.loadPtr(stackAddress(loc.payloadStack()), temp);
+          masm.storeValue(loc.payloadType(), temp, dest);
+        }
+        break;
+      case OperandLocation::ValueStack:
+        masm.loadPtr(stackAddress(loc.valueStack()), temp);
+        masm.storePtr(temp, dest);
+        break;
+      default:
+        break;
+    }
+  }
+  return true;
+}
+#endif
 
 bool BaselineCacheIRCompiler::emitSuperStubIC(bool failsToNextStub) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
@@ -2508,7 +2605,8 @@ ICAttachResult js::jit::AttachBaselineCacheIRStubLocked(
 
 ICAttachResult js::jit::AttachSuperStub(
     JSContext* cx, const CacheIRWriter& writer, ICScript* icScript,
-    ICFallbackStub* stub, mozilla::Span<ICCacheIRStub* const> parts) {
+    ICFallbackStub* stub, mozilla::Span<ICCacheIRStub* const> parts,
+    uint32_t firstIC, ICCacheIRStub** tailSlot) {
   CacheIRStubInfo* stubInfo;
   JitCode* code = nullptr;
   ICAttachResult result = CompileBaselineCacheIRStub(
@@ -2523,7 +2621,7 @@ ICAttachResult js::jit::AttachSuperStub(
   ICEntry* icEntry = icScript->icEntryForStub(stub);
 
   ICCacheIRStub* prev = nullptr;
-  for (ICStub* iter = icEntry->firstStub(); iter != stub;
+  for (ICStub* iter = tailSlot ? stub : icEntry->firstStub(); iter != stub;
        iter = iter->toCacheIRStub()->next()) {
     ICCacheIRStub* other = iter->toCacheIRStub();
     if (other->stubInfo() == stubInfo &&
@@ -2538,23 +2636,29 @@ ICAttachResult js::jit::AttachSuperStub(
     prev = other;
   }
 
-  if (stub->numOptimizedStubs() >= SuperStubMaxChainLength) {
+  if (!tailSlot && stub->numOptimizedStubs() >= SuperStubMaxChainLength) {
     return ICAttachResult::TooLarge;
   }
 
-  // The parts follow the stub data.
-  size_t partsOffset = stubInfo->stubDataOffset() + stubInfo->stubDataSize();
+  uint32_t numICs = parts.size() - firstIC;
+  size_t trailerOffset = stubInfo->stubDataOffset() + stubInfo->stubDataSize();
   void* newStubMem = cx->zone()->jitZone()->stubSpace()->alloc(
-      partsOffset + parts.size_bytes());
+      trailerOffset + SuperStubTrailer::sizeFor(firstIC, numICs));
   if (!newStubMem) {
     return ICAttachResult::OOM;
   }
   auto* newStub = new (newStubMem) ICCacheIRStub(code, stubInfo);
   writer.copyStubData(newStub->stubDataStart());
-  std::copy(parts.begin(), parts.end(),
-            reinterpret_cast<ICCacheIRStub**>(
-                static_cast<uint8_t*>(newStubMem) + partsOffset));
-  stub->addNewStub(icEntry, newStub);
+  auto* trailer = new (static_cast<uint8_t*>(newStubMem) + trailerOffset)
+      SuperStubTrailer{firstIC, numICs};
+  std::fill_n(trailer->tails(), numICs, nullptr);
+  std::copy(parts.begin(), parts.end(), trailer->parts());
+  if (tailSlot) {
+    newStub->setNext(stub);
+    *tailSlot = newStub;
+  } else {
+    stub->addNewStub(icEntry, newStub);
+  }
   return ICAttachResult::Attached;
 }
 
