@@ -4,6 +4,8 @@
 
 #include "jit/SuperStubs.h"
 
+#include "mozilla/HashFunctions.h"
+
 #include <algorithm>
 
 #include "jit/BaselineCacheIRCompiler.h"
@@ -17,6 +19,8 @@
 #include "jit/JitRuntime.h"
 #include "jit/JitScript.h"
 #include "jit/JitSpewer.h"
+#include "js/HashTable.h"
+#include "js/Printf.h"
 #include "vm/BytecodeIterator.h"
 #include "vm/BytecodeLocation.h"
 #include "vm/BytecodeUtil.h"
@@ -985,6 +989,124 @@ static bool IsInChain(ICEntry& entry, ICCacheIRStub* stub) {
   return false;
 }
 
+// Observation mode, behind JS_SUPERSTUB_OBSERVE: regions never attach, so
+// every execution replays, and the tuples of parts they ran are counted and
+// written to the log at exit.
+static bool SuperStubObserving() {
+  static bool observing = getenv("JS_SUPERSTUB_OBSERVE");
+  return observing;
+}
+
+namespace {
+
+struct ObservedTuple {
+  uint64_t count = 0;
+  uint64_t first = 0;
+  uint64_t runs = 0;
+  UniqueChars text;
+};
+
+struct ObservedRegion {
+  HashNumber last = 0;
+  uint64_t executions = 0;
+};
+
+using ObservedTuples = HashMap<HashNumber, ObservedTuple,
+                               DefaultHasher<HashNumber>, SystemAllocPolicy>;
+using ObservedRegions = HashMap<HashNumber, ObservedRegion,
+                                DefaultHasher<HashNumber>, SystemAllocPolicy>;
+
+ObservedTuples* observedTuples = nullptr;
+ObservedRegions* observedRegions = nullptr;
+uint64_t observedSeq = 0;
+
+}  // namespace
+
+static void DumpObservedTuples() {
+  FILE* log = SuperStubLog();
+  if (!log) {
+    return;
+  }
+  for (auto iter = observedTuples->iter(); !iter.done(); iter.next()) {
+    const ObservedTuple& t = iter.get().value();
+    fprintf(log, "tuple %llu %llu %llu %s\n", (unsigned long long)t.count,
+            (unsigned long long)t.first, (unsigned long long)t.runs,
+            t.text.get());
+  }
+  fflush(log);
+}
+
+static HashNumber HashPart(ICCacheIRStub* part) {
+  if (!part) {
+    return 0;
+  }
+  const CacheIRStubInfo* info = part->stubInfo();
+  HashNumber h = mozilla::HashBytes(info->code(), info->codeLength());
+  h = mozilla::AddToHash(h, uint32_t(info->kind()));
+  static bool codeOnly = getenv("JS_SUPERSTUB_OBSERVE_CODE");
+  if (!codeOnly) {
+    h = mozilla::AddToHash(
+        h, mozilla::HashBytes(part->stubDataStart(), info->stubDataSize()));
+  }
+  return h ? h : 1;
+}
+
+static void ObserveTuple(JSScript* script, const SuperStubRegion& region,
+                         mozilla::Span<ICCacheIRStub*> parts) {
+  if (!observedTuples) {
+    observedTuples = js_new<ObservedTuples>();
+    observedRegions = js_new<ObservedRegions>();
+    MOZ_RELEASE_ASSERT(observedTuples && observedRegions);
+    atexit(DumpObservedTuples);
+  }
+  HashNumber regionHash =
+      mozilla::HashString(script->filename(), strlen(script->filename()));
+  regionHash =
+      mozilla::AddToHash(regionHash, script->lineno(),
+                         script->column().oneOriginValue(), region.startOffset);
+  HashNumber tupleHash = regionHash;
+  char tokens[8 * 9 + 3 + 8 * 17 + 1] = {};
+  size_t length = 0;
+  for (ICCacheIRStub* part : parts) {
+    HashNumber h = HashPart(part);
+    tupleHash = mozilla::AddToHash(tupleHash, h);
+    length += snprintf(tokens + length, sizeof(tokens) - length, " %08x", h);
+  }
+  length += snprintf(tokens + length, sizeof(tokens) - length, " |");
+  for (ICCacheIRStub* part : parts) {
+    tupleHash = mozilla::AddToHash(tupleHash, part);
+    length += snprintf(tokens + length, sizeof(tokens) - length, " %p",
+                       static_cast<void*>(part));
+  }
+  uint64_t seq = observedSeq++;
+
+  auto r = observedRegions->lookupForAdd(regionHash);
+  if (!r) {
+    MOZ_RELEASE_ASSERT(observedRegions->add(r, regionHash, ObservedRegion()));
+  }
+  ObservedRegion& reg = r->value();
+  bool sameAsLast = reg.executions > 0 && reg.last == tupleHash;
+  reg.executions++;
+  reg.last = tupleHash;
+
+  auto t = observedTuples->lookupForAdd(tupleHash);
+  if (!t) {
+    ObservedTuple tuple;
+    tuple.first = seq;
+    tuple.text =
+        JS_smprintf("%s:%u:%u %u %u%s", script->filename(), script->lineno(),
+                    script->column().oneOriginValue(), region.startOffset,
+                    region.numICs, tokens);
+    MOZ_RELEASE_ASSERT(tuple.text);
+    MOZ_RELEASE_ASSERT(observedTuples->add(t, tupleHash, std::move(tuple)));
+  }
+  ObservedTuple& tuple = t->value();
+  tuple.count++;
+  if (!sameAsLast) {
+    tuple.runs++;
+  }
+}
+
 static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
                                      ICFallbackStub* fallback,
                                      const SuperStubRegion& region,
@@ -1071,7 +1193,9 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
   ICCacheIRStub* failed = nullptr;
   uint32_t failedIC = 0;
   cx->runtime()->jitRuntime()->takeSuperStubFailure(stub, &failed, &failedIC);
-  LogSuperStubEvent(script, "fallback", region.startOffset, failedIC, 0);
+  if (!SuperStubObserving()) {
+    LogSuperStubEvent(script, "fallback", region.startOffset, failedIC, 0);
+  }
   JitSpew(JitSpew_SuperStubs, "Fallback of %s:%u:%u region %u-%u at IC %u",
           script->filename(), script->lineno(),
           script->column().oneOriginValue(), region.startOffset,
@@ -1119,6 +1243,10 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
   }
   MOZ_ASSERT(ic == region.numICs);
 
+  if (SuperStubObserving()) {
+    ObserveTuple(script, region, mozilla::Span(parts.begin(), parts.length()));
+    return true;
+  }
   AttachSuperStubForRegion(cx, frame, stub, region,
                            mozilla::Span(parts.begin(), parts.length()));
   return true;
