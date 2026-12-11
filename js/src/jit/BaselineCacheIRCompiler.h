@@ -89,6 +89,13 @@ ICAttachResult AttachSuperStub(JSContext* cx, const CacheIRWriter& writer,
                                mozilla::Span<ICCacheIRStub* const> parts,
                                uint32_t firstIC, ICCacheIRStub** tailSlot);
 
+// Unlinks the SuperStub of the region's chain that ran the fewest times since
+// the last eviction, and clears the entered counts of the chain.
+void EvictSuperStub(JSContext* cx, ICScript* icScript, ICFallbackStub* stub);
+
+// Unlinks all the SuperStubs of the region's chain for good.
+void DiscardSuperStubs(JSContext* cx, ICScript* icScript, ICFallbackStub* stub);
+
 // BaselineCacheIRCompiler compiles CacheIR to BaselineIC native code.
 
 class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {

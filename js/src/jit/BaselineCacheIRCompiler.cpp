@@ -2292,6 +2292,49 @@ static void ResetEnteredCounts(const ICEntry* icEntry) {
   }
 }
 
+void js::jit::EvictSuperStub(JSContext* cx, ICScript* icScript,
+                             ICFallbackStub* stub) {
+  gc::AutoMarkingLock lock(cx->zone(), icScript->markingLock());
+  ICEntry* icEntry = icScript->icEntryForStub(stub);
+
+  // A stub's runs are its entries less those of the next stub, which its
+  // first failures enter.
+  ICCacheIRStub* prev = nullptr;
+  ICCacheIRStub* victim = nullptr;
+  ICCacheIRStub* victimPrev = nullptr;
+  int64_t fewest = INT64_MAX;
+  for (ICStub* iter = icEntry->firstStub(); iter != stub;
+       iter = iter->toCacheIRStub()->next()) {
+    ICCacheIRStub* chainStub = iter->toCacheIRStub();
+    int64_t runs = int64_t(chainStub->enteredCount()) -
+                   int64_t(chainStub->next()->enteredCount());
+    if (runs <= fewest) {
+      fewest = runs;
+      victim = chainStub;
+      victimPrev = prev;
+    }
+    prev = chainStub;
+  }
+  MOZ_ASSERT(victim);
+  stub->unlinkStub(cx->zone(), icEntry, victimPrev, victim);
+
+  for (ICStub* iter = icEntry->firstStub(); iter != stub;
+       iter = iter->toCacheIRStub()->next()) {
+    iter->resetEnteredCount();
+  }
+  stub->resetEnteredCount();
+}
+
+void js::jit::DiscardSuperStubs(JSContext* cx, ICScript* icScript,
+                                ICFallbackStub* stub) {
+  gc::AutoMarkingLock lock(cx->zone(), icScript->markingLock());
+  stub->discardStubs(cx->zone(), icScript->icEntryForStub(stub), lock);
+  // A stub at its most failures goes generic in one transition.
+  while (stub->state().mode() != ICState::Mode::Generic) {
+    stub->state().forceTransition();
+  }
+}
+
 static constexpr uint32_t StubDataOffset = sizeof(ICCacheIRStub);
 static_assert(StubDataOffset % sizeof(uint64_t) == 0,
               "Stub fields must be aligned");
