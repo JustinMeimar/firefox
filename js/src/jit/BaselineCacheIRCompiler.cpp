@@ -2264,6 +2264,48 @@ static void ResetEnteredCounts(const ICEntry* icEntry) {
   }
 }
 
+void js::jit::EvictSuperStub(JSContext* cx, ICScript* icScript,
+                             ICFallbackStub* stub) {
+  gc::AutoMarkingLock lock(cx->zone(), icScript->markingLock());
+  ICEntry* icEntry = icScript->icEntryForStub(stub);
+
+  // A stub's runs are its entries less those of the next stub, which its
+  // first failures enter.
+  ICCacheIRStub* prev = nullptr;
+  ICCacheIRStub* victim = nullptr;
+  ICCacheIRStub* victimPrev = nullptr;
+  int64_t fewest = INT64_MAX;
+  for (ICStub* iter = icEntry->firstStub(); iter != stub;
+       iter = iter->toCacheIRStub()->next()) {
+    ICCacheIRStub* chainStub = iter->toCacheIRStub();
+    int64_t runs = int64_t(chainStub->enteredCount()) -
+                   int64_t(chainStub->next()->enteredCount());
+    if (runs <= fewest) {
+      fewest = runs;
+      victim = chainStub;
+      victimPrev = prev;
+    }
+    prev = chainStub;
+  }
+  MOZ_ASSERT(victim);
+  stub->unlinkStub(cx->zone(), icEntry, victimPrev, victim);
+
+  for (ICStub* iter = icEntry->firstStub(); iter != stub;
+       iter = iter->toCacheIRStub()->next()) {
+    iter->resetEnteredCount();
+  }
+  stub->resetEnteredCount();
+}
+
+void js::jit::DiscardSuperStubs(JSContext* cx, ICScript* icScript,
+                                ICFallbackStub* stub) {
+  gc::AutoMarkingLock lock(cx->zone(), icScript->markingLock());
+  stub->discardStubs(cx->zone(), icScript->icEntryForStub(stub), lock);
+  stub->state().forceTransition();
+  stub->state().forceTransition();
+  MOZ_ASSERT(stub->state().mode() == ICState::Mode::Generic);
+}
+
 #ifdef ENABLE_JS_AOT_ICS
 void DumpNonAOTICStubAndQuit(CacheKind kind, const CacheIRWriter& writer) {
   // Generate a random filename (unlikely to conflict with others).

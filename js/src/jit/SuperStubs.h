@@ -74,6 +74,10 @@ static constexpr size_t SuperStubMaxChainLength = 6;
 // The most tails the SuperStubs of a region's chain hold together.
 static constexpr size_t SuperStubMaxTails = 8;
 
+// The most SuperStubs a region's chain evicts to make room for others before
+// the region gives up on SuperStubs.
+static constexpr size_t SuperStubMaxEvictions = 32;
+
 // What follows the stub data of a SuperStub: the region's IC it starts at,
 // how many ICs it does, the tail each of its ICs' failures jump to if it has
 // one, and the parts of the region's ICs up to its last.
@@ -110,6 +114,7 @@ struct SuperStubRegion {
   uint32_t entryDepth;
   uint32_t peakDepth;
   uint32_t numICs;
+  uint32_t numEvictions = 0;
 };
 
 using SuperStubRegionVector = Vector<SuperStubRegion, 0, SystemAllocPolicy>;

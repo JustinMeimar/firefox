@@ -909,11 +909,10 @@ const SuperStubRegion* BaselineScript::maybeSuperStubRegion(
   return found ? &superStubRegions_[loc] : nullptr;
 }
 
-const SuperStubRegion& BaselineScript::superStubRegion(
-    uint32_t startOffset) const {
+SuperStubRegion& BaselineScript::superStubRegion(uint32_t startOffset) {
   const SuperStubRegion* region = maybeSuperStubRegion(startOffset);
   MOZ_RELEASE_ASSERT(region);
-  return *region;
+  return *const_cast<SuperStubRegion*>(region);
 }
 
 void JS::DeletePolicy<js::jit::BaselineScript>::operator()(

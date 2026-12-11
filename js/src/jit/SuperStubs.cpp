@@ -238,7 +238,12 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
   jsbytecode* end = script->codeEnd();
   for (jsbytecode* pc = script->code(); pc < end;) {
     if (!CanStartSuperStubRegion(script, pc) ||
-        !SingleStub(icScript, script, pc, GetSuperStubForm(script, pc))) {
+        !SingleStub(icScript, script, pc, GetSuperStubForm(script, pc)) ||
+        icScript
+                ->fallbackStub(
+                    icScript->superStubEntryIndex(script->pcToOffset(pc)))
+                ->state()
+                .mode() == ICState::Mode::Generic) {
       pc += GetBytecodeLength(pc);
       continue;
     }
@@ -1140,7 +1145,7 @@ static void ObserveTuple(JSScript* script, const SuperStubRegion& region,
 // region's chain, or as the tail the slot holds.
 static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
                                      ICFallbackStub* fallback,
-                                     const SuperStubRegion& region,
+                                     SuperStubRegion& region,
                                      mozilla::Span<ICCacheIRStub*> parts,
                                      uint32_t firstIC,
                                      ICCacheIRStub** tailSlot) {
@@ -1208,6 +1213,19 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
 
   ICAttachResult result = AttachSuperStub(cx, writer, icScript, fallback,
                                           parts, firstIC, tailSlot);
+  if (result == ICAttachResult::TooLarge && !tailSlot) {
+    if (region.numEvictions == SuperStubMaxEvictions) {
+      LogSuperStubEvent(script, "generic", region.startOffset, 0, 0);
+      DiscardSuperStubs(cx, icScript, fallback);
+      return;
+    }
+    region.numEvictions++;
+    LogSuperStubEvent(script, "evict", region.startOffset,
+                      region.numEvictions, 0);
+    EvictSuperStub(cx, icScript, fallback);
+    result = AttachSuperStub(cx, writer, icScript, fallback, parts, firstIC,
+                             nullptr);
+  }
   LogSuperStubEvent(script, tailSlot ? "tail" : "attach", region.startOffset,
                     uint32_t(result), uint32_t(writer.codeLength()));
   JitSpew(JitSpew_SuperStubs, "  %s, %u bytes of CacheIR",
@@ -1227,7 +1245,7 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
   res.setUndefined();
 
   JSScript* script = frame->script();
-  const SuperStubRegion& region =
+  SuperStubRegion& region =
       script->baselineScript()->superStubRegion(stub->pcOffset());
 
   // A SuperStub failing an IC after a write got here through the trampoline,
@@ -1288,6 +1306,9 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
 
   if (SuperStubObserving()) {
     ObserveTuple(script, region, mozilla::Span(parts.begin(), parts.length()));
+    return true;
+  }
+  if (stub->state().mode() == ICState::Mode::Generic) {
     return true;
   }
   if (!failed) {
