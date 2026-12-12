@@ -538,24 +538,10 @@ bool BaselineCacheIRCompiler::emitStoreBaselineStackValue(uint32_t belowPeak,
   return true;
 }
 
-bool BaselineCacheIRCompiler::emitLoadResultValue(ValOperandId resultId,
-                                                  bool canonicalize) {
+bool BaselineCacheIRCompiler::emitLoadResultValue(ValOperandId resultId) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
-  ValueOperand result = outputUnchecked_->valueReg();
-  allocator.defineFixedValueRegister(masm, resultId, result);
-  if (!canonicalize) {
-    return true;
-  }
-
-  AutoScratchRegister scratch(allocator, masm);
-  AutoAvailableFloatRegister floatScratch(*this, FloatReg0);
-  Label done;
-  masm.branchTestDouble(Assembler::NotEqual, result, &done);
-  masm.unboxDouble(result, floatScratch);
-  masm.convertDoubleToInt32(floatScratch, scratch, &done,
-                            /* negativeZeroCheck = */ true);
-  masm.tagValue(JSVAL_TYPE_INT32, scratch, result);
-  masm.bind(&done);
+  allocator.defineFixedValueRegister(masm, resultId,
+                                     outputUnchecked_->valueReg());
   return true;
 }
 
