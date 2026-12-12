@@ -2771,6 +2771,18 @@ bool FallbackICCodeCompiler::emit_GetImport() {
 }
 
 bool FallbackICCodeCompiler::emit_SuperStub() {
+  // Frames reaching a generic region continue in the Baseline Interpreter.
+  Label notGeneric;
+  masm.push(ICStubReg);
+  using GenericFn = bool (*)(ICFallbackStub*);
+  masm.setupUnalignedABICall(R0.scratchReg());
+  masm.passABIArg(ICStubReg);
+  masm.callWithABI<GenericFn, SuperStubRegionIsGeneric>();
+  masm.pop(ICStubReg);
+  masm.branchIfFalseBool(ReturnReg, &notGeneric);
+  masm.jump(cx->runtime()->jitRuntime()->superStubExit());
+  masm.bind(&notGeneric);
+
   EmitRestoreTailCallReg(masm);
 
   masm.push(ICStubReg);
