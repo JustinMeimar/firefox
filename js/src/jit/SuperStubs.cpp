@@ -1255,10 +1255,22 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
                     uint32_t(result), uint32_t(writer.codeLength()));
   JitSpew(JitSpew_SuperStubs, "  %s, %u bytes of CacheIR",
           result == ICAttachResult::Attached        ? "attached"
-          : result == ICAttachResult::DuplicateStub ? "moved to front"
+          : result == ICAttachResult::DuplicateStub ? "duplicate"
           : result == ICAttachResult::TooLarge      ? "too large"
                                                     : "out of memory",
           uint32_t(writer.codeLength()));
+  if (result == ICAttachResult::DuplicateStub) {
+    // Every SuperStub of the chain failed on this input before writing, yet
+    // the replay built one of them again, so the region can't learn the input.
+    // The replay sees the values the VM produces, which can differ in
+    // representation from those the parts produce: an arithmetic part on
+    // doubles boxes a whole result as a double where the VM makes it an int32,
+    // so the replay picks a later part guarding on an int32, which fails on
+    // every run of the SuperStub. This is a stopgap that gives up on the
+    // region instead of having the replay see what the parts produce.
+    MakeSuperStubRegionGeneric(cx, frame, fallback, region, 2);
+    return;
+  }
   if (result == ICAttachResult::OOM) {
     cx->recoverFromOutOfMemory();
   }
