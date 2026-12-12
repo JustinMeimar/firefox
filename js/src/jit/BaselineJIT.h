@@ -234,6 +234,10 @@ class alignas(uintptr_t) BaselineScript final
     // Flag set when compiled for use with Debugger. Handles various
     // Debugger hooks and compiles toggled calls for traps.
     HAS_DEBUG_INSTRUMENTATION = 1 << 0,
+
+    // Flag set when a SuperStub region of this code gave up and continued in
+    // the Baseline Interpreter. See SuperStubs.h.
+    SUPER_STUBS_FAILED = 1 << 1,
   };
 
   // Native code offset for OSR from Baseline Interpreter into Baseline JIT at
@@ -325,6 +329,9 @@ class alignas(uintptr_t) BaselineScript final
   bool hasDebugInstrumentation() const {
     return flags_ & HAS_DEBUG_INSTRUMENTATION;
   }
+
+  bool superStubsFailed() const { return flags_ & SUPER_STUBS_FAILED; }
+  void setSuperStubsFailed() { flags_ |= SUPER_STUBS_FAILED; }
 
   uint8_t* warmUpCheckPrologueAddr() const {
     return method_->raw() + warmUpCheckPrologueOffset_;

@@ -541,7 +541,12 @@ static MethodStatus CanEnterBaselineJIT(JSContext* cx, HandleScript script,
   }
 
   if (script->hasBaselineScript()) {
-    return Method_Compiled;
+    if (!script->baselineScript()->superStubsFailed()) {
+      return Method_Compiled;
+    }
+    if (!MaybeDiscardFailedSuperStubs(cx, script)) {
+      return Method_Skipped;
+    }
   }
 
   if (!CanBaselineCompileScript(cx, script)) {
@@ -1294,6 +1299,11 @@ bool BaselineScript::OSREntryForFrame(JSContext* cx, BaselineFrame* frame,
   BaselineScript* baselineScript = script->baselineScript();
   jsbytecode* pc = frame->interpreterPC();
   size_t pcOffset = script->pcToOffset(pc);
+
+  if (baselineScript->superStubsFailed()) {
+    *entry = nullptr;
+    return true;
+  }
 
   if (MOZ_UNLIKELY(frame->isDebuggee() &&
                    !baselineScript->hasDebugInstrumentation())) {

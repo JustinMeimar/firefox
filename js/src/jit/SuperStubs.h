@@ -67,6 +67,16 @@ class OperandLocation;
 // would have. The SuperFallback then attaches a SuperStub of the stubs the
 // replay ran: to the chain if the region started there, or else as the tail
 // of the IC that failed, until the region has the most tails it can.
+//
+// A full chain evicts the SuperStub that ran the fewest times since the last
+// eviction, as the stubs a region runs tend to change in phases. A region
+// evicting too often, or whose IC has a stub making calls that may collect
+// garbage, discards its chain and its fallback becomes generic. The code of
+// the script is then failed: calls of the script start in the Baseline
+// Interpreter, and frames reaching a generic region continue there at its
+// start, the region's site having stored the stack. Once no frame runs the
+// failed code, the Baseline Interpreter discards it and compiles the script
+// again, leaving out the generic regions.
 
 // The most SuperStubs a region's chain holds.
 static constexpr size_t SuperStubMaxChainLength = 6;
@@ -149,6 +159,19 @@ void SuperStubFailure(BaselineFrame* frame, uintptr_t* regs);
 
 bool DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
                          ICFallbackStub* stub, JS::MutableHandleValue res);
+
+// Whether the SuperFallback's region is generic, so frames reaching it
+// continue in the Baseline Interpreter.
+bool SuperStubRegionIsGeneric(ICFallbackStub* stub);
+
+// Called by the exit of a generic region with the registers it saved, the
+// stack the region's site called the chain with following them. Switches the
+// frame to the Baseline Interpreter at the region's start, sets the saved
+// stack register and returns where the interpreter continues.
+uint8_t* SuperStubExit(BaselineFrame* frame, uintptr_t* regs);
+
+// Discards the failed Baseline code of the script if no frame runs it.
+bool MaybeDiscardFailedSuperStubs(JSContext* cx, JSScript* script);
 
 // Set while the SuperFallback runs an IC op through its fallback. The stub
 // the IC would have run, or the one it attached, is its part.

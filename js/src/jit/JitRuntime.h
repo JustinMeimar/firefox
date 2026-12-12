@@ -147,6 +147,9 @@ class JitRuntime {
   // Trampoline the failures of SuperStubs call.
   WriteOnceData<uint32_t> superStubFailureOffset_{0};
 
+  // Trampoline the fallbacks of generic SuperStub regions jump to.
+  WriteOnceData<uint32_t> superStubExitOffset_{0};
+
   // The SuperStub whose failure the trampoline hands to the fallback it
   // enters next, and which IC failed.
   MainThreadData<ICFallbackStub*> superStubFailureFallback_{nullptr};
@@ -283,6 +286,7 @@ class JitRuntime {
                                  Label* bailoutTail);
   void generateBailoutTailStub(MacroAssembler& masm, Label* bailoutTail);
   void generateSuperStubFailureStub(MacroAssembler& masm);
+  void generateSuperStubExitStub(MacroAssembler& masm);
 
   enum class EnterJitMode { Normal, GeneratorResume };
   void generateEnterJIT(JSContext* cx, MacroAssembler& masm, EnterJitMode mode);
@@ -451,6 +455,9 @@ class JitRuntime {
 
   TrampolinePtr superStubFailure() const {
     return trampolineCode(superStubFailureOffset_);
+  }
+  TrampolinePtr superStubExit() const {
+    return trampolineCode(superStubExitOffset_);
   }
   void setSuperStubFailure(ICFallbackStub* fallback, ICCacheIRStub* stub,
                            uint32_t ic) {

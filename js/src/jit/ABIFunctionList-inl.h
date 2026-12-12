@@ -34,7 +34,7 @@
 
 #include "jit/Ion.h"          // js::jit::LazyLinkTopActivation
 #include "jit/JitFrames.h"    // HandleException
-#include "jit/SuperStubs.h"   // js::jit::SuperStubFailure
+#include "jit/SuperStubs.h"   // js::jit::SuperStubFailure, SuperStubExit
 #include "jit/VMFunctions.h"  // Rest of js::jit::* functions.
 #include "js/CallArgs.h"      // JSNative
 #include "js/Conversions.h"   // JS::ToInt32
@@ -182,7 +182,9 @@ namespace jit {
   _(js::jit::StringFromCharCodeNoGC)                                           \
   _(js::jit::StringTrimEndIndex)                                               \
   _(js::jit::StringTrimStartIndex)                                             \
+  _(js::jit::SuperStubExit)                                                    \
   _(js::jit::SuperStubFailure)                                                 \
+  _(js::jit::SuperStubRegionIsGeneric)                                         \
   _(js::jit::TypeOfNameObject)                                                 \
   _(js::jit::TypeOfEqObject)                                                   \
   _(js::jit::WeakMapValueReadBarrier)                                          \

@@ -19,6 +19,7 @@
 #include "jit/JitRuntime.h"
 #include "jit/JitScript.h"
 #include "jit/JitSpewer.h"
+#include "jit/JSJitFrameIter.h"
 #include "js/HashTable.h"
 #include "js/Printf.h"
 #include "vm/BytecodeIterator.h"
@@ -30,8 +31,10 @@
 
 #include "jit/BaselineFrame-inl.h"
 #include "jit/JitScript-inl.h"
+#include "jit/JSJitFrameIter-inl.h"
 #include "vm/BytecodeIterator-inl.h"
 #include "vm/BytecodeLocation-inl.h"
+#include "vm/GeckoProfiler-inl.h"
 #include "vm/JSScript-inl.h"
 
 using namespace js;
@@ -1141,6 +1144,22 @@ static void ObserveTuple(JSScript* script, const SuperStubRegion& region,
   }
 }
 
+// Makes the region generic and fails the Baseline code of the script.
+static void MakeSuperStubRegionGeneric(JSContext* cx, BaselineFrame* frame,
+                                       ICFallbackStub* fallback,
+                                       const SuperStubRegion& region,
+                                       uint32_t reason) {
+  JSScript* script = frame->script();
+  LogSuperStubEvent(script, "generic", region.startOffset, reason, 0);
+  DiscardSuperStubs(cx, frame->icScript(), fallback);
+  BaselineScript* baselineScript = script->baselineScript();
+  if (!baselineScript->superStubsFailed()) {
+    baselineScript->setSuperStubsFailed();
+    script->updateJitCodeRaw(cx->runtime());
+    script->jitScript()->resetWarmUpCount(0);
+  }
+}
+
 // Attaches a SuperStub of the parts of the region's ICs from firstIC: to the
 // region's chain, or as the tail the slot holds.
 static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
@@ -1174,10 +1193,15 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
     ICCacheIRStub* part = nullptr;
     if (IsICForm(form)) {
       part = parts[ic++];
-      if (!part || !CanTakeStub(part, pc, form) ||
-          !IsInChain(EntryForOp(icScript, script, pc), part)) {
+      // A part the replay didn't run may have left its IC's chain since,
+      // and been freed.
+      if (part && !IsInChain(EntryForOp(icScript, script, pc), part)) {
+        part = nullptr;
+      }
+      if (!part || !CanTakeStub(part, pc, form)) {
         JitSpew(JitSpew_SuperStubs, "  IC %u at %u has no part to take",
                 ic - 1, uint32_t(script->pcToOffset(pc)));
+        bool gcCalls = part && part->stubInfo()->makesGCCalls();
         if (FILE* log = SuperStubLog()) {
           ICEntry& entry = EntryForOp(icScript, script, pc);
           uint32_t chainLength = 0;
@@ -1186,10 +1210,9 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
             chainLength++;
           }
           fprintf(log, "no-part-op %s %s %u %u %u %u\n", CodeName(JSOp(*pc)),
-                  !part                              ? "none"
-                  : part->stubInfo()->makesGCCalls() ? "gc-calls"
-                  : !CanTakeStub(part, pc, form)     ? "shape"
-                                                     : "evicted",
+                  !part     ? "none-or-evicted"
+                  : gcCalls ? "gc-calls"
+                            : "shape",
                   chainLength,
                   uint32_t(
                       icScript->fallbackStubForICEntry(&entry)->state().mode()),
@@ -1197,6 +1220,9 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
         }
         LogSuperStubEvent(script, "no-part", region.startOffset, ic - 1,
                           part ? 1 : 0);
+        if (gcCalls) {
+          MakeSuperStubRegionGeneric(cx, frame, fallback, region, 1);
+        }
         return;
       }
     }
@@ -1215,8 +1241,7 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
                                           parts, firstIC, tailSlot);
   if (result == ICAttachResult::TooLarge && !tailSlot) {
     if (region.numEvictions == SuperStubMaxEvictions) {
-      LogSuperStubEvent(script, "generic", region.startOffset, 0, 0);
-      DiscardSuperStubs(cx, icScript, fallback);
+      MakeSuperStubRegionGeneric(cx, frame, fallback, region, 0);
       return;
     }
     region.numEvictions++;
@@ -1342,6 +1367,95 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
                            mozilla::Span(parts.begin(), parts.length()),
                            failedIC, tailSlot);
   return true;
+}
+
+bool jit::SuperStubRegionIsGeneric(ICFallbackStub* stub) {
+  AutoUnsafeCallWithABI unsafe;
+  return stub->state().mode() == ICState::Mode::Generic;
+}
+
+uint8_t* jit::SuperStubExit(BaselineFrame* frame, uintptr_t* regs) {
+  AutoUnsafeCallWithABI unsafe;
+  JSContext* cx = TlsContext.get();
+  JSScript* script = frame->script();
+  auto* fallback = reinterpret_cast<ICFallbackStub*>(regs[ICStubReg.code()]);
+  const SuperStubRegion& region =
+      script->baselineScript()->superStubRegion(fallback->pcOffset());
+  LogSuperStubEvent(script, "exit", region.startOffset, 0, 0);
+
+  // The return address of the site's call, above the values from the
+  // region's peak down.
+  auto* entryStack = reinterpret_cast<uint8_t*>(regs + Registers::Total);
+  regs[StackPointer.code()] = uintptr_t(
+      entryStack + sizeof(uintptr_t) +
+      (region.peakDepth - region.entryDepth) * sizeof(Value));
+
+  AutoSuppressProfilerSampling suppressProfilerSampling(cx);
+  frame->switchFromJitToInterpreter(cx,
+                                    script->offsetToPC(region.startOffset));
+  return cx->runtime()
+      ->jitRuntime()
+      ->baselineInterpreter()
+      .interpretOpAddr()
+      .value;
+}
+
+bool jit::MaybeDiscardFailedSuperStubs(JSContext* cx, JSScript* script) {
+  BaselineScript* baselineScript = script->baselineScript();
+  MOZ_ASSERT(baselineScript->superStubsFailed());
+  if (script->hasIonScript() || baselineScript->hasPendingIonCompileTask()) {
+    return false;
+  }
+  for (JitActivationIterator iter(cx); !iter.done(); ++iter) {
+    for (OnlyJSJitFrameIter frames(iter); !frames.done(); ++frames) {
+      const JSJitFrameIter& frame = frames.frame();
+      if (frame.isBaselineJS() && frame.script() == script &&
+          !frame.baselineFrame()->runningInInterpreter()) {
+        LogSuperStubEvent(script, "discard-blocked", 0, 0, 0);
+        script->jitScript()->resetWarmUpCount(0);
+        return false;
+      }
+    }
+  }
+  LogSuperStubEvent(script, "discard", 0, 0, 0);
+  BaselineScript* cleared =
+      script->jitScript()->clearBaselineScript(cx->gcContext(), script);
+  MOZ_ASSERT(cleared == baselineScript);
+  BaselineScript::Destroy(cx->gcContext(), cleared);
+  return true;
+}
+
+void JitRuntime::generateSuperStubExitStub(MacroAssembler& masm) {
+  AutoCreatedBy acb(masm, "JitRuntime::generateSuperStubExitStub");
+  superStubExitOffset_ = startTrampolineCode(masm);
+
+#ifdef JS_CODEGEN_X64
+  // The registers, indexed by code, then the return address of the site's
+  // call.
+  masm.subFromStackPtr(Imm32(Registers::Total * sizeof(uintptr_t)));
+  for (GeneralRegisterIterator iter(GeneralRegisterSet::All()); iter.more();
+       ++iter) {
+    Register reg = *iter;
+    masm.storePtr(reg, Address(StackPointer, reg.code() * sizeof(uintptr_t)));
+  }
+
+  AllocatableGeneralRegisterSet regs(GeneralRegisterSet::Volatile());
+  Register frame = regs.takeAny();
+  Register regsPtr = regs.takeAny();
+  Register temp = regs.takeAny();
+  masm.moveStackPtrTo(regsPtr);
+  masm.loadBaselineFramePtr(FramePointer, frame);
+  using Fn = uint8_t* (*)(BaselineFrame*, uintptr_t*);
+  masm.setupUnalignedABICall(temp);
+  masm.passABIArg(frame);
+  masm.passABIArg(regsPtr);
+  masm.callWithABI<Fn, SuperStubExit>();
+  masm.loadStackPtr(
+      Address(StackPointer, StackPointer.code() * sizeof(uintptr_t)));
+  masm.jump(ReturnReg);
+#else
+  masm.assumeUnreachable("SuperStubs are x64 only");
+#endif
 }
 
 void JitRuntime::generateSuperStubFailureStub(MacroAssembler& masm) {
