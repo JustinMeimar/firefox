@@ -455,7 +455,11 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
   switch (form) {
     case SuperStubForm::Result:
     case SuperStubForm::GlobalResult:
-      push(writer_.loadResultValue().id());
+      push(writer_
+               .loadResultValue(
+                   stub->stubInfo()->kind() == CacheKind::BinaryArith ||
+                   stub->stubInfo()->kind() == CacheKind::UnaryArith)
+               .id());
       break;
     case SuperStubForm::StoreLast:
     case SuperStubForm::InitFirst:

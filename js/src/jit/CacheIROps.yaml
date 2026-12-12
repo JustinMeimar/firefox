@@ -4017,13 +4017,16 @@
     belowPeak: UInt32Imm
     val: ValId
 
-# The result the last IC left in the output register.
+# The result the last IC left in the output register. With canonicalize, an
+# int32 stored as a double is retagged as an int32, as the VM's arithmetic
+# returns it.
 - name: LoadResultValue
   shared: false
   transpile: false
   cost_estimate: 1
   args:
     result: ValId
+    canonicalize: BoolImm
 
 - name: CopyOperand
   shared: false
