@@ -394,8 +394,8 @@ bool CaptureAOTBaselineScript(JSContext* cx, const BaselineSnapshot& snapshot) {
       snapshot.baseWarmUpThreshold(), snapshot.isIonCompileable(),
       /* compileDebugInstrumentation = */ false, JitCodeSharing::Image);
   BaselineFunctionKey key;
-  if (!InitBaselineFunctionKey(script, sharedSnapshot.baseWarmUpThreshold(),
-                               sharedSnapshot.isIonCompileable(), &key)) {
+  if (!InitBaselineFunctionKey(script, sharedSnapshot.isIonCompileable(),
+                               &key)) {
     ReportOutOfMemory(cx);
     return false;
   }

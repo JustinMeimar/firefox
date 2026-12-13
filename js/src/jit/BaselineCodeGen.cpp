@@ -629,8 +629,7 @@ bool BaselineCompiler::finishCompile(JSContext* cx) {
 
   if (shared) {
     cx->runtime()->jitRuntime()->baselineCache().add(
-        script, code, extractMetadata(), handler.baseWarmUpThreshold(),
-        handler.maybeIonCompileable());
+        script, code, extractMetadata(), handler.maybeIonCompileable());
   }
 
   perfSpewer_.saveProfile(cx, script, code);
@@ -1934,9 +1933,14 @@ bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
 
   Label done;
 
-  uint32_t warmUpThreshold = OptimizationInfo::warmUpThresholdForPC(
-      script, pc, handler.baseWarmUpThreshold());
-  int32_t delta = warmUpThreshold - handler.baseWarmUpThreshold();
+  int32_t delta;
+  if (masm.sharing() == JitCodeSharing::Realm) {
+    uint32_t warmUpThreshold = OptimizationInfo::warmUpThresholdForPC(
+        script, pc, handler.baseWarmUpThreshold());
+    delta = warmUpThreshold - handler.baseWarmUpThreshold();
+  } else {
+    delta = SharedWarmUpThresholdDelta(script, pc);
+  }
   masm.load32(Address(scriptReg, ICScript::offsetOfIonThreshold()),
               R1.scratchReg());
   if (delta != 0) {

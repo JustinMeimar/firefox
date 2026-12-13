@@ -229,7 +229,7 @@ static bool TryInstallAOTBaselineScript(JSContext* cx,
       OptimizationInfo::baseWarmUpThresholdForScript(cx, script);
   bool ionCompileable = IsIonEnabled(cx) && CanIonCompileScript(cx, script);
   BaselineFunctionKey key;
-  if (!InitBaselineFunctionKey(script, warmUpThreshold, ionCompileable, &key)) {
+  if (!InitBaselineFunctionKey(script, ionCompileable, &key)) {
     ReportOutOfMemory(cx);
     return false;
   }

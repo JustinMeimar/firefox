@@ -890,9 +890,13 @@ BaselineScript* BaselineScript::New(JSContext* cx,
   return script;
 }
 
-bool jit::InitBaselineFunctionKey(JSScript* script,
-                                  uint32_t baseWarmUpThreshold,
-                                  bool ionCompileable,
+int32_t jit::SharedWarmUpThresholdDelta(JSScript* script, jsbytecode* pc) {
+  uint32_t base = JitOptions.normalIonWarmUpThreshold;
+  return int32_t(OptimizationInfo::warmUpThresholdForPC(script, pc, base) -
+                 base);
+}
+
+bool jit::InitBaselineFunctionKey(JSScript* script, bool ionCompileable,
                                   BaselineFunctionKey* key) {
   JSFunction* fun = script->function();
   *key = BaselineFunctionKey{
@@ -923,10 +927,8 @@ bool jit::InitBaselineFunctionKey(JSScript* script,
     return true;
   }
   auto appendDelta = [&](jsbytecode* pc) {
-    uint32_t threshold = OptimizationInfo::warmUpThresholdForPC(
-        script, pc, baseWarmUpThreshold);
     return key->warmUpThresholdDeltas.append(
-        int32_t(threshold - baseWarmUpThreshold));
+        SharedWarmUpThresholdDelta(script, pc));
   };
   if (!appendDelta(script->code())) {
     return false;
@@ -1049,7 +1051,7 @@ bool BaselineCache::install(JSContext* cx, HandleScript script,
       OptimizationInfo::baseWarmUpThresholdForScript(cx, script);
   bool ionCompileable = IsIonEnabled(cx) && CanIonCompileScript(cx, script);
   BaselineFunctionKey key;
-  if (!InitBaselineFunctionKey(script, warmUpThreshold, ionCompileable, &key)) {
+  if (!InitBaselineFunctionKey(script, ionCompileable, &key)) {
     ReportOutOfMemory(cx);
     return false;
   }
@@ -1068,11 +1070,10 @@ bool BaselineCache::install(JSContext* cx, HandleScript script,
 
 void BaselineCache::add(JSScript* script, JitCode* code,
                         const BaselineScriptMetadata& md,
-                        uint32_t baseWarmUpThreshold, bool ionCompileable) {
+                        bool ionCompileable) {
   MOZ_ASSERT(!md.flags && md.debugTrapEntries.empty());
   auto entry = MakeUnique<Entry>();
-  if (!entry || !InitBaselineFunctionKey(script, baseWarmUpThreshold,
-                                         ionCompileable, &entry->key)) {
+  if (!entry || !InitBaselineFunctionKey(script, ionCompileable, &entry->key)) {
     return;
   }
   entry->hash = script->sharedData()->hash();

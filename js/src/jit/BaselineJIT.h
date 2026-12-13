@@ -598,9 +598,14 @@ struct BaselineFunctionKey {
 };
 
 [[nodiscard]] bool InitBaselineFunctionKey(JSScript* script,
-                                           uint32_t baseWarmUpThreshold,
                                            bool ionCompileable,
                                            BaselineFunctionKey* key);
+
+// The warm-up threshold of a loop head or the script's start, relative to the
+// Ion threshold the code loads from the ICScript, in code shared by scripts
+// whose Ion threshold hints differ. It scales with the default threshold
+// rather than the script's, so the code and its key don't depend on the hint.
+int32_t SharedWarmUpThresholdDelta(JSScript* script, jsbytecode* pc);
 
 // Gives the script a baseline script running code compiled for another script
 // with the same key. Callers enter it at |entry|.
@@ -651,7 +656,7 @@ class BaselineCache {
   // Adds code compiled for the script unless an entry has its key. Failure
   // leaves the cache unchanged.
   void add(JSScript* script, JitCode* code, const BaselineScriptMetadata& md,
-           uint32_t baseWarmUpThreshold, bool ionCompileable);
+           bool ionCompileable);
 
   void toggleProfilerInstrumentation(bool enable);
 };
