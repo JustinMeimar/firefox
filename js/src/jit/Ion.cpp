@@ -558,6 +558,7 @@ void JitZone::traceWeak(JSTracer* trc, Zone* zone) {
   }
 
   baselineCacheIRStubCodes_.traceWeak(trc);
+  TraceWeakSuperStubTemplates(trc, superStubTemplates_);
   inlinedCompilations_.traceWeak(trc);
 
   TraceOrClearWeakEdge(trc, &lastStubFoldingBailoutInner_,

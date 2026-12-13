@@ -55,6 +55,13 @@ class MOZ_RAII CacheIRCloner {
     operandIds_[from.id()] = to.id();
   }
 
+  using FieldOffsets = Vector<uint32_t, 16, SystemAllocPolicy>;
+
+  // Records the offset in the stub of each field it clones, in the order it
+  // writes them.
+  void recordFieldOffsets(FieldOffsets* offsets) { fieldOffsets_ = offsets; }
+  bool recordedFieldOffsets() const { return !fieldOffsetsOOM_; }
+
   CACHE_IR_CLONE_GENERATED
 
  private:
@@ -63,6 +70,15 @@ class MOZ_RAII CacheIRCloner {
 
   // The writer's id for each operand id of the stub.
   mozilla::Array<uint16_t, CacheIRWriter::MaxOperandIds> operandIds_;
+
+  FieldOffsets* fieldOffsets_ = nullptr;
+  bool fieldOffsetsOOM_ = false;
+
+  void recordFieldOffset(uint32_t offset) {
+    if (fieldOffsets_ && !fieldOffsets_->append(offset)) {
+      fieldOffsetsOOM_ = true;
+    }
+  }
 
   template <typename T>
   T mapOperandId(T id) const {

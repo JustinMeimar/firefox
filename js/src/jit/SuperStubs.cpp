@@ -8,6 +8,7 @@
 
 #include <algorithm>
 
+#include "gc/Tracer.h"
 #include "jit/BaselineCacheIRCompiler.h"
 #include "jit/BaselineFrame.h"
 #include "jit/BaselineIC.h"
@@ -336,6 +337,7 @@ class MOZ_RAII SuperStubBuilder {
 
   JSScript* script_;
   CacheIRWriter& writer_;
+  uint32_t regionStart_;
   uint32_t nfixed_;
   uint32_t peakDepth_;
   Vector<StackEntry, 16, SystemAllocPolicy> stack_;
@@ -345,6 +347,18 @@ class MOZ_RAII SuperStubBuilder {
   bool ok_ = true;
   // Whether the ops added so far wrote the frame or the heap.
   bool wrote_ = false;
+  // The ICs added so far.
+  uint32_t numICs_ = 0;
+  SuperStubFieldSources sources_;
+
+  void recordField(const SuperStubFieldSource& source) {
+    ok_ &= sources_.append(source);
+  }
+
+  void pushInt32(uint32_t value) {
+    push(writer_.loadInt32Constant(value).id());
+    recordField(mozilla::AsVariant(SuperStubConstant{value}));
+  }
 
   uint32_t belowPeak(uint32_t depth) const {
     MOZ_RELEASE_ASSERT(depth < peakDepth_);
@@ -399,9 +413,11 @@ class MOZ_RAII SuperStubBuilder {
 
  public:
   SuperStubBuilder(JSScript* script, CacheIRWriter& writer,
-                   uint32_t entryDepth, uint32_t peakDepth, bool wrote)
+                   uint32_t regionStart, uint32_t entryDepth,
+                   uint32_t peakDepth, bool wrote)
       : script_(script),
         writer_(writer),
+        regionStart_(regionStart),
         nfixed_(script->nfixed()),
         peakDepth_(peakDepth),
         wrote_(wrote) {
@@ -417,6 +433,9 @@ class MOZ_RAII SuperStubBuilder {
   // Writes the stack values the region changed to the frame. Returns false
   // on OOM.
   [[nodiscard]] bool finish();
+
+  // Where each field written comes from.
+  SuperStubFieldSources& fieldSources() { return sources_; }
 };
 
 }  // namespace
@@ -443,6 +462,7 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
   if (form == SuperStubForm::GlobalResult) {
     JSObject* env = &script_->global().lexicalEnvironment();
     otherInput = writer_.loadObject(env).id();
+    recordField(mozilla::AsVariant(SuperStubGlobalLexicalEnvironment{}));
   }
   for (size_t i = inputsStart; i < stack_.length(); i++) {
     operandAt(i);
@@ -466,10 +486,17 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
   for (size_t i = inputsStart; i < stack_.length(); i++) {
     map(input++, stack_[i].operand);
   }
+  CacheIRCloner::FieldOffsets offsets;
+  cloner.recordFieldOffsets(&offsets);
   CacheIRReader reader(stub->stubInfo());
   while (reader.more()) {
     cloner.cloneOp(reader.readOp(), reader, writer_);
   }
+  ok_ &= cloner.recordedFieldOffsets();
+  for (uint32_t offset : offsets) {
+    recordField(mozilla::AsVariant(SuperStubPartField{numICs_, offset}));
+  }
+  numICs_++;
   for (uint32_t operand : kept) {
     writer_.keepOperandAlive(ValOperandId(uint16_t(operand)));
   }
@@ -552,24 +579,26 @@ void SuperStubBuilder::add(BytecodeLocation loc, ICCacheIRStub* stub) {
       break;
     case JSOp::Zero:
     case JSOp::One:
-      push(writer_.loadInt32Constant(op == JSOp::One).id());
+      pushInt32(op == JSOp::One);
       break;
     case JSOp::Int8:
-      push(writer_.loadInt32Constant(uint32_t(loc.getInt8())).id());
+      pushInt32(uint32_t(loc.getInt8()));
       break;
     case JSOp::Uint16:
-      push(writer_.loadInt32Constant(loc.getUint16()).id());
+      pushInt32(loc.getUint16());
       break;
     case JSOp::Uint24:
-      push(writer_.loadInt32Constant(loc.getUint24()).id());
+      pushInt32(loc.getUint24());
       break;
     case JSOp::Int32:
-      push(writer_.loadInt32Constant(uint32_t(loc.getInt32())).id());
+      pushInt32(uint32_t(loc.getInt32()));
       break;
     case JSOp::String:
       push(
           writer_.loadConstantString(script_->getString(loc.toRawBytecode()))
               .id());
+      recordField(mozilla::AsVariant(SuperStubScriptString{
+          uint32_t(script_->pcToOffset(loc.toRawBytecode())) - regionStart_}));
       break;
     default:
       MOZ_CRASH("Unexpected op in a SuperStub region");
@@ -589,6 +618,8 @@ bool SuperStubBuilder::finish() {
           belowPeak(depth), ValOperandId(uint16_t(stack_[depth].operand)));
     }
   }
+  MOZ_ASSERT_IF(ok_ && !writer_.failed(),
+                sources_.length() == writer_.numStubFields());
   return ok_ && !writer_.oom();
 }
 
@@ -1191,6 +1222,146 @@ static void MakeSuperStubRegionGeneric(JSContext* cx, BaselineFrame* frame,
   }
 }
 
+SuperStubTemplate::Lookup::Lookup(JSScript* script,
+                                  const SuperStubRegion& region,
+                                  uint32_t firstIC,
+                                  mozilla::Span<ICCacheIRStub* const> parts)
+    : entryDepth(region.entryDepth),
+      peakDepth(region.peakDepth),
+      firstIC(firstIC),
+      parts(parts) {
+  jsbytecode* start = script->offsetToPC(region.startOffset);
+  jsbytecode* last = script->offsetToPC(region.lastOffset);
+  bytecode = mozilla::Span<const jsbytecode>(start,
+                                             last + GetBytecodeLength(last));
+  hash = mozilla::HashBytes(bytecode.data(), bytecode.size());
+  hash = mozilla::AddToHash(hash, entryDepth, peakDepth, firstIC);
+  for (ICCacheIRStub* part : parts) {
+    hash = mozilla::AddToHash(hash, part->stubInfo());
+  }
+}
+
+bool SuperStubTemplate::match(const UniquePtr<SuperStubTemplate>& entry,
+                              const Lookup& lookup) {
+  const SuperStubTemplate& tmpl = *entry;
+  if (tmpl.entryDepth_ != lookup.entryDepth ||
+      tmpl.peakDepth_ != lookup.peakDepth || tmpl.firstIC_ != lookup.firstIC ||
+      tmpl.parts_.length() != lookup.parts.size() ||
+      !std::equal(tmpl.bytecode_.begin(), tmpl.bytecode_.end(),
+                  lookup.bytecode.begin(), lookup.bytecode.end())) {
+    return false;
+  }
+  for (size_t i = 0; i < lookup.parts.size(); i++) {
+    if (tmpl.parts_[i].stubInfo != lookup.parts[i]->stubInfo()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+UniquePtr<SuperStubTemplate> SuperStubTemplate::create(
+    const Lookup& lookup, CacheIRStubInfo* stubInfo, JitCode* code,
+    SuperStubFieldSources&& sources) {
+  auto tmpl = js::MakeUnique<SuperStubTemplate>(lookup.entryDepth,
+                                            lookup.peakDepth, lookup.firstIC,
+                                            stubInfo, code, std::move(sources));
+  if (!tmpl ||
+      !tmpl->bytecode_.append(lookup.bytecode.data(), lookup.bytecode.size()) ||
+      !tmpl->parts_.reserve(lookup.parts.size())) {
+    return nullptr;
+  }
+  for (ICCacheIRStub* part : lookup.parts) {
+    tmpl->parts_.infallibleEmplaceBack(part->stubInfo(), part->jitCode());
+  }
+  return tmpl;
+}
+
+bool SuperStubTemplate::traceWeak(JSTracer* trc) {
+  bool alive = TraceWeakEdge(trc, &code_, "SuperStubTemplate code");
+  for (Part& part : parts_) {
+    alive &= TraceWeakEdge(trc, &part.code, "SuperStubTemplate part code");
+  }
+  return alive;
+}
+
+void jit::TraceWeakSuperStubTemplates(JSTracer* trc,
+                                      SuperStubTemplateSet& set) {
+  for (auto iter = set.modIter(); !iter.done(); iter.next()) {
+    if (!iter.get()->traceWeak(trc)) {
+      iter.remove();
+    }
+  }
+}
+
+using StubFieldVector = Vector<StubField, 32, SystemAllocPolicy>;
+
+// Lays out the fields of the template's SuperStub from the parts of its ICs.
+static bool LayOutSuperStubFields(JSScript* script,
+                                  const SuperStubRegion& region,
+                                  const SuperStubTemplate& tmpl,
+                                  mozilla::Span<ICCacheIRStub* const> parts,
+                                  StubFieldVector& fields) {
+  const SuperStubFieldSources& sources = tmpl.sources();
+  if (!fields.reserve(sources.length())) {
+    return false;
+  }
+  for (size_t i = 0; i < sources.length(); i++) {
+    StubField::Type type = tmpl.stubInfo()->fieldType(i);
+    uint64_t value = sources[i].match(
+        [&](const SuperStubPartField& field) -> uint64_t {
+          ICCacheIRStub* part = parts[field.ic];
+          const CacheIRStubInfo* info = part->stubInfo();
+          if (StubField::sizeIsWord(type)) {
+            return info->getStubRawWord(part, field.offset);
+          }
+          return uint64_t(info->getStubRawInt64(part, field.offset));
+        },
+        [&](const SuperStubGlobalLexicalEnvironment&) -> uint64_t {
+          return uintptr_t(&script->global().lexicalEnvironment());
+        },
+        [&](const SuperStubScriptString& string) -> uint64_t {
+          jsbytecode* pc =
+              script->offsetToPC(region.startOffset + string.pcDelta);
+          return uintptr_t(script->getString(pc));
+        },
+        [&](const SuperStubConstant& constant) -> uint64_t {
+          return constant.value;
+        });
+    fields.infallibleEmplaceBack(value, type);
+  }
+  return true;
+}
+
+// Writes the CacheIR of the SuperStub of the parts from the region's IC firstIC
+// on, which is the op at loc with the stack at the depth.
+static bool WriteSuperStub(JSScript* script, const SuperStubRegion& region,
+                           BytecodeLocation loc, uint32_t depth,
+                           mozilla::Span<ICCacheIRStub* const> parts,
+                           uint32_t firstIC, CacheIRWriter& writer,
+                           SuperStubFieldSources& sources) {
+  writer.setSuperStubLayout();
+  SuperStubBuilder builder(script, writer, region.startOffset, depth,
+                           region.peakDepth, firstIC > 0);
+  BytecodeLocation last(script, script->offsetToPC(region.lastOffset));
+  uint32_t ic = firstIC;
+  for (;; loc = loc.next()) {
+    ICCacheIRStub* part = nullptr;
+    if (IsICForm(GetSuperStubForm(script, loc.toRawBytecode()))) {
+      part = parts[ic++];
+    }
+    builder.add(loc, part);
+    if (loc == last) {
+      break;
+    }
+  }
+  MOZ_ASSERT(ic == region.numICs);
+  if (!builder.finish()) {
+    return false;
+  }
+  sources = std::move(builder.fieldSources());
+  return true;
+}
+
 // Attaches a SuperStub of the parts of the region's ICs from firstIC: to the
 // region's chain, or as the tail the slot holds.
 static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
@@ -1213,17 +1384,12 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
     depth = depth - StackUses(loc.getOp(), pc) + StackDefs(loc.getOp());
   }
 
-  CacheIRWriter writer(cx);
-  writer.setSuperStubLimits();
-  SuperStubBuilder builder(script, writer, depth, region.peakDepth,
-                           firstIC > 0);
   uint32_t ic = firstIC;
-  for (;; loc = loc.next()) {
-    jsbytecode* pc = loc.toRawBytecode();
+  for (BytecodeLocation iter = loc;; iter = iter.next()) {
+    jsbytecode* pc = iter.toRawBytecode();
     SuperStubForm form = GetSuperStubForm(script, pc);
-    ICCacheIRStub* part = nullptr;
     if (IsICForm(form)) {
-      part = parts[ic++];
+      ICCacheIRStub* part = parts[ic++];
       // A part the replay didn't run may have left its IC's chain since,
       // and been freed.
       if (part && !IsInChain(EntryForOp(icScript, script, pc), part)) {
@@ -1257,19 +1423,80 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
         return;
       }
     }
-    builder.add(loc, part);
-    if (loc == last) {
+    if (iter == last) {
       break;
     }
   }
   MOZ_ASSERT(ic == region.numICs);
-  if (!builder.finish()) {
-    cx->recoverFromOutOfMemory();
-    return;
-  }
 
-  ICAttachResult result = AttachSuperStub(cx, writer, icScript, fallback,
-                                          parts, firstIC, tailSlot);
+  // The SuperStub is that of a template for the same ops and parts of the
+  // same CacheIR, or else is written and becomes a template.
+  mozilla::Span<ICCacheIRStub* const> taken = parts.From(firstIC);
+  SuperStubTemplate::Lookup lookup(script, region, firstIC, taken);
+  SuperStubTemplateSet& templates = cx->zone()->jitZone()->superStubTemplates();
+  SuperStubTemplateSet::AddPtr tmpl = templates.lookupForAdd(lookup);
+  CacheIRWriter writer(cx);
+  StubFieldVector templateFields;
+  CacheIRStubInfo* stubInfo = nullptr;
+  JitCode* code = nullptr;
+  mozilla::Span<const StubField> fields;
+  ICAttachResult prepared = ICAttachResult::Attached;
+  if (tmpl) {
+    stubInfo = (*tmpl)->stubInfo();
+    code = (*tmpl)->code();
+    if (!LayOutSuperStubFields(script, region, **tmpl, taken,
+                               templateFields)) {
+      return;
+    }
+    fields = templateFields;
+    LogSuperStubEvent(script, "template", region.startOffset, firstIC, 0);
+#ifdef DEBUG
+    CacheIRWriter written(cx);
+    SuperStubFieldSources sources;
+    if (WriteSuperStub(script, region, loc, depth, parts, firstIC, written,
+                       sources) &&
+        !written.failed()) {
+      MOZ_ASSERT(std::equal(written.codeStart(),
+                            written.codeStart() + written.codeLength(),
+                            stubInfo->code(),
+                            stubInfo->code() + stubInfo->codeLength()));
+      MOZ_ASSERT(std::equal(written.stubFields().begin(),
+                            written.stubFields().end(), fields.begin(),
+                            fields.end(),
+                            [](const StubField& a, const StubField& b) {
+                              return a.type() == b.type() &&
+                                     a.rawData() == b.rawData();
+                            }));
+    }
+#endif
+  } else {
+    SuperStubFieldSources sources;
+    if (!WriteSuperStub(script, region, loc, depth, parts, firstIC, writer,
+                        sources)) {
+      cx->recoverFromOutOfMemory();
+      return;
+    }
+    prepared = CompileSuperStub(cx, writer, &stubInfo, &code);
+    if (prepared == ICAttachResult::Attached) {
+      fields = writer.stubFields();
+      // The set is a cache, which a SuperStub not becoming a template leaves
+      // as it was.
+      if (UniquePtr<SuperStubTemplate> created = SuperStubTemplate::create(
+              lookup, stubInfo, code, std::move(sources))) {
+        (void)templates.add(tmpl, std::move(created));
+      }
+    }
+  }
+  uint32_t codeLength = stubInfo ? stubInfo->codeLength() : writer.codeLength();
+
+  auto attach = [&](ICCacheIRStub** slot) {
+    if (prepared != ICAttachResult::Attached) {
+      return prepared;
+    }
+    return AttachSuperStub(cx, stubInfo, code, fields, icScript, fallback,
+                           parts, firstIC, slot);
+  };
+  ICAttachResult result = attach(tailSlot);
   if (result == ICAttachResult::TooLarge && !tailSlot) {
     uint32_t& numEvictions =
         script->baselineScript()->superStubEvictions(region.startOffset);
@@ -1280,8 +1507,7 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
     numEvictions++;
     LogSuperStubEvent(script, "evict", region.startOffset, numEvictions, 0);
     EvictSuperStub(cx, icScript, fallback);
-    result = AttachSuperStub(cx, writer, icScript, fallback, parts, firstIC,
-                             nullptr);
+    result = attach(nullptr);
   }
   if (result == ICAttachResult::Attached) {
     ICStub* attached =
@@ -1290,13 +1516,13 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
                   /* folded = */ false);
   }
   LogSuperStubEvent(script, tailSlot ? "tail" : "attach", region.startOffset,
-                    uint32_t(result), uint32_t(writer.codeLength()));
+                    uint32_t(result), codeLength);
   JitSpew(JitSpew_SuperStubs, "  %s, %u bytes of CacheIR",
           result == ICAttachResult::Attached        ? "attached"
           : result == ICAttachResult::DuplicateStub ? "duplicate"
           : result == ICAttachResult::TooLarge      ? "too large"
                                                     : "out of memory",
-          uint32_t(writer.codeLength()));
+          codeLength);
   if (result == ICAttachResult::DuplicateStub) {
     // Every SuperStub of the chain failed on this input before writing, yet
     // the replay built one of them again, so the region can't learn the input.

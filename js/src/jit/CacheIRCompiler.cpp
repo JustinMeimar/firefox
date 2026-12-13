@@ -1213,10 +1213,9 @@ static void InitInt64StubField(StubField::Type type, void* dest,
   }
 }
 
-void CacheIRWriter::copyStubData(uint8_t* dest) const {
-  MOZ_ASSERT(!failed());
-
-  for (const StubField& field : stubFields_) {
+void CacheIRWriter::copyStubData(mozilla::Span<const StubField> fields,
+                                 uint8_t* dest) {
+  for (const StubField& field : fields) {
     if (field.sizeIsWord()) {
       InitWordStubField(field.type(), dest, field.asWord());
       dest += sizeof(uintptr_t);
@@ -1532,12 +1531,11 @@ template bool jit::TraceWeakCacheIRStub(JSTracer* trc, ICCacheIRStub* stub,
 template bool jit::TraceWeakCacheIRStub(JSTracer* trc, IonICStub* stub,
                                         const CacheIRStubInfo* stubInfo);
 
-bool CacheIRWriter::stubDataEquals(const uint8_t* stubData) const {
-  MOZ_ASSERT(!failed());
-
+bool CacheIRWriter::stubDataEquals(mozilla::Span<const StubField> fields,
+                                   const uint8_t* stubData) {
   const uintptr_t* stubDataWords = reinterpret_cast<const uintptr_t*>(stubData);
 
-  for (const StubField& field : stubFields_) {
+  for (const StubField& field : fields) {
     if (field.sizeIsWord()) {
       if (field.asWord() != *stubDataWords) {
         return false;

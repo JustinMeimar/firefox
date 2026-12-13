@@ -203,9 +203,11 @@ void CacheIRCloner::cloneOp(CacheOp op, CacheIRReader& reader,
 }
 
 uintptr_t CacheIRCloner::readStubWord(uint32_t offset) {
+  recordFieldOffset(offset);
   return stubInfo_->getStubRawWord(stubData_, offset);
 }
 int64_t CacheIRCloner::readStubInt64(uint32_t offset) {
+  recordFieldOffset(offset);
   return stubInfo_->getStubRawInt64(stubData_, offset);
 }
 

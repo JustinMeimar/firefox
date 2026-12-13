@@ -23,6 +23,7 @@
 #include "jit/ICStubSpace.h"
 #include "jit/Invalidation.h"
 #include "jit/JitScript.h"
+#include "jit/SuperStubs.h"
 #include "js/AllocPolicy.h"
 #include "js/GCHashTable.h"
 #include "js/HashTable.h"
@@ -137,6 +138,9 @@ class JitZone {
                 SystemAllocPolicy, BaselineCacheIRStubCodeMapGCPolicy>;
   BaselineCacheIRStubCodeMap baselineCacheIRStubCodes_;
 
+  // The templates of the SuperStubs written for the stub code above.
+  SuperStubTemplateSet superStubTemplates_;
+
   // Executable allocator for all code except wasm code.
   MainThreadData<ExecutableAllocator> execAlloc_;
 
@@ -218,6 +222,8 @@ class JitZone {
     MOZ_ASSERT(!p);
     return baselineCacheIRStubCodes_.add(p, std::move(key), stubCode);
   }
+
+  SuperStubTemplateSet& superStubTemplates() { return superStubTemplates_; }
 
   CacheIRStubInfo* getIonCacheIRStubInfo(const CacheIRStubKey::Lookup& key) {
     IonCacheIRStubInfoSet::Ptr p = ionCacheIRStubInfoSet_.lookup(key);

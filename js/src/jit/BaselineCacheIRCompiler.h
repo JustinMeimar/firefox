@@ -81,10 +81,18 @@ ICAttachResult AttachBaselineCacheIRStubLocked(
     DiscardExistingStubs discardFallbackStubs, const char* name,
     MaybeMarkingLock& lock);
 
-// Attaches a SuperStub of the parts from the region's IC firstIC on, as the
-// tail the slot holds or else to the region's chain, where an identical one
-// moves to the front instead and is reported as a duplicate.
-ICAttachResult AttachSuperStub(JSContext* cx, const CacheIRWriter& writer,
+// Finds the zone's code for the CacheIR of a SuperStub, compiling it if the
+// zone has none.
+ICAttachResult CompileSuperStub(JSContext* cx, const CacheIRWriter& writer,
+                                CacheIRStubInfo** stubInfo, JitCode** code);
+
+// Attaches a SuperStub of the code and fields, of the parts from the region's
+// IC firstIC on, as the tail the slot holds or else to the region's chain,
+// where an identical one moves to the front instead and is reported as a
+// duplicate.
+ICAttachResult AttachSuperStub(JSContext* cx, CacheIRStubInfo* stubInfo,
+                               JitCode* code,
+                               mozilla::Span<const StubField> fields,
                                ICScript* icScript, ICFallbackStub* stub,
                                mozilla::Span<ICCacheIRStub* const> parts,
                                uint32_t firstIC, ICCacheIRStub** tailSlot);

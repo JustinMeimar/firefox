@@ -92,6 +92,7 @@ class MOZ_RAII CacheIRWriter : public JS::CustomAutoRooter {
 
   size_t maxOperandIds_ = MaxOperandIds;
   size_t maxStubDataSizeInBytes_ = MaxStubDataSizeInBytes;
+  bool shareEqualStubFields_ = true;
   bool tooLarge_;
 
   // Assume this stub can't be trial inlined until we see a scripted call/inline
@@ -160,8 +161,8 @@ class MOZ_RAII CacheIRWriter : public JS::CustomAutoRooter {
   void writeCallFlagsImm(CallFlags flags) { buffer_.writeByte(flags.toByte()); }
 
   void addStubField(uint64_t value, StubField::Type fieldType) {
-    size_t fieldOffset = 0;
-    for (size_t i = 0; i < numStubFields(); i++) {
+    size_t fieldOffset = shareEqualStubFields_ ? 0 : stubDataSize_;
+    for (size_t i = 0; shareEqualStubFields_ && i < numStubFields(); i++) {
       auto existing = stubField(i);
       if (value == existing.rawData() && fieldType == existing.type()) {
         // We found an existing stub field with the same content. Reuse it.
@@ -359,13 +360,16 @@ class MOZ_RAII CacheIRWriter : public JS::CustomAutoRooter {
   static const size_t MaxStubDataSizeInBytes = 20 * sizeof(uintptr_t);
 
   // A SuperStub takes in the stubs of several ICs, as many operand ids and as
-  // much stub data as their single byte encoding allows.
+  // much stub data as their single byte encoding allows. It keeps equal
+  // fields apart, so that the layout of its fields follows from its ops alone
+  // and its stub data can be laid out again from the stubs it took in.
   static const size_t SuperStubMaxOperandIds = UINT8_MAX;
   static const size_t SuperStubMaxStubDataSizeInBytes =
       UINT8_MAX * sizeof(uintptr_t);
-  void setSuperStubLimits() {
+  void setSuperStubLayout() {
     maxOperandIds_ = SuperStubMaxOperandIds;
     maxStubDataSizeInBytes_ = SuperStubMaxStubDataSizeInBytes;
+    shareEqualStubFields_ = false;
   }
 
   // Keeps the operand alive through the last instruction written so far.
@@ -424,8 +428,19 @@ class MOZ_RAII CacheIRWriter : public JS::CustomAutoRooter {
   }
 
   size_t stubDataSize() const { return stubDataSize_; }
-  void copyStubData(uint8_t* dest) const;
-  bool stubDataEquals(const uint8_t* stubData) const;
+  mozilla::Span<const StubField> stubFields() const { return stubFields_; }
+  void copyStubData(uint8_t* dest) const {
+    MOZ_ASSERT(!failed());
+    copyStubData(stubFields_, dest);
+  }
+  bool stubDataEquals(const uint8_t* stubData) const {
+    MOZ_ASSERT(!failed());
+    return stubDataEquals(stubFields_, stubData);
+  }
+  static void copyStubData(mozilla::Span<const StubField> fields,
+                           uint8_t* dest);
+  static bool stubDataEquals(mozilla::Span<const StubField> fields,
+                             const uint8_t* stubData);
   bool stubDataEqualsIgnoringShapeAndOffset(
       const uint8_t* stubData, uint32_t shapeFieldOffset,
       mozilla::Maybe<uint32_t> offsetFieldOffset) const;

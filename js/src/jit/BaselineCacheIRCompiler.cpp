@@ -2646,18 +2646,20 @@ ICAttachResult js::jit::AttachBaselineCacheIRStubLocked(
   return ICAttachResult::Attached;
 }
 
+ICAttachResult js::jit::CompileSuperStub(JSContext* cx,
+                                         const CacheIRWriter& writer,
+                                         CacheIRStubInfo** stubInfo,
+                                         JitCode** code) {
+  *code = nullptr;
+  return CompileBaselineCacheIRStub(cx, writer, CacheKind::SuperStub,
+                                    "SuperStub", stubInfo, code);
+}
+
 ICAttachResult js::jit::AttachSuperStub(
-    JSContext* cx, const CacheIRWriter& writer, ICScript* icScript,
+    JSContext* cx, CacheIRStubInfo* stubInfo, JitCode* code,
+    mozilla::Span<const StubField> fields, ICScript* icScript,
     ICFallbackStub* stub, mozilla::Span<ICCacheIRStub* const> parts,
     uint32_t firstIC, ICCacheIRStub** tailSlot) {
-  CacheIRStubInfo* stubInfo;
-  JitCode* code = nullptr;
-  ICAttachResult result = CompileBaselineCacheIRStub(
-      cx, writer, CacheKind::SuperStub, "SuperStub", &stubInfo, &code);
-  if (result != ICAttachResult::Attached) {
-    return result;
-  }
-
   AutoAssertNoPendingException aanpe(cx);
   JS::AutoCheckCannotGC nogc;
   gc::AutoMarkingLock lock(cx->zone(), icScript->markingLock());
@@ -2668,7 +2670,7 @@ ICAttachResult js::jit::AttachSuperStub(
        iter = iter->toCacheIRStub()->next()) {
     ICCacheIRStub* other = iter->toCacheIRStub();
     if (other->stubInfo() == stubInfo &&
-        writer.stubDataEquals(other->stubDataStart())) {
+        CacheIRWriter::stubDataEquals(fields, other->stubDataStart())) {
       if (prev) {
         prev->setNext(other->next());
         other->setNext(icEntry->firstStub());
@@ -2691,7 +2693,7 @@ ICAttachResult js::jit::AttachSuperStub(
     return ICAttachResult::OOM;
   }
   auto* newStub = new (newStubMem) ICCacheIRStub(code, stubInfo);
-  writer.copyStubData(newStub->stubDataStart());
+  CacheIRWriter::copyStubData(fields, newStub->stubDataStart());
   auto* trailer = new (static_cast<uint8_t*>(newStubMem) + trailerOffset)
       SuperStubTrailer{firstIC, numICs};
   std::fill_n(trailer->tails(), numICs, nullptr);

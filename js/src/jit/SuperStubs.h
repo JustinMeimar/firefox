@@ -5,14 +5,19 @@
 #ifndef jit_SuperStubs_h
 #define jit_SuperStubs_h
 
+#include "mozilla/HashFunctions.h"
 #include "mozilla/Span.h"
+#include "mozilla/Variant.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
+#include "gc/Barrier.h"
 #include "js/AllocPolicy.h"
+#include "js/HashTable.h"
 #include "js/RootingAPI.h"
 #include "js/TypeDecls.h"
+#include "js/UniquePtr.h"
 #include "js/Value.h"
 #include "js/Vector.h"
 
@@ -25,10 +30,12 @@ namespace jit {
 
 class BaselineFrame;
 class BaselineScript;
+class CacheIRStubInfo;
 class CompactBufferWriter;
 class ICCacheIRStub;
 class ICFallbackStub;
 class ICScript;
+class JitCode;
 class OperandLocation;
 
 // [SMDOC] SuperStubs
@@ -79,6 +86,13 @@ class OperandLocation;
 // start, the region's site having stored the stack. Once no frame runs the
 // failed code, the Baseline Interpreter discards it and compiles the script
 // again, leaving out the generic regions.
+//
+// The SuperStub of a region is the same for parts with the same CacheIR, but
+// for its fields, whose values the parts and the realm give. So the zone keeps
+// a template for each SuperStub it wrote: its code, and where each of its
+// fields comes from. A SuperFallback for the same ops and parts of the same
+// CacheIR, in any script of the zone, lays out the fields of the template from
+// its parts instead of writing the CacheIR again.
 
 // The most SuperStubs a region's chain holds.
 static constexpr size_t SuperStubMaxChainLength = 6;
@@ -209,6 +223,90 @@ enum class SuperStubForm : uint8_t {
 };
 
 SuperStubForm GetSuperStubForm(JSScript* script, jsbytecode* pc);
+
+// Where a field of a SuperStub comes from.
+struct SuperStubPartField {
+  // The IC whose part has the field, counting from the SuperStub's first.
+  uint32_t ic;
+  uint32_t offset;
+};
+struct SuperStubGlobalLexicalEnvironment {};
+struct SuperStubScriptString {
+  // The offset of the op from the region's start.
+  uint32_t pcDelta;
+};
+struct SuperStubConstant {
+  uint64_t value;
+};
+using SuperStubFieldSource =
+    mozilla::Variant<SuperStubPartField, SuperStubGlobalLexicalEnvironment,
+                     SuperStubScriptString, SuperStubConstant>;
+using SuperStubFieldSources =
+    Vector<SuperStubFieldSource, 16, SystemAllocPolicy>;
+
+class SuperStubTemplate {
+  struct Part {
+    const CacheIRStubInfo* stubInfo;
+    WeakHeapPtr<JitCode*> code;
+
+    Part(const CacheIRStubInfo* stubInfo, JitCode* code)
+        : stubInfo(stubInfo), code(code) {}
+  };
+
+  Vector<jsbytecode, 64, SystemAllocPolicy> bytecode_;
+  uint32_t entryDepth_;
+  uint32_t peakDepth_;
+  uint32_t firstIC_;
+  // The parts from the first IC on, whose code keeps their CacheIR alive.
+  Vector<Part, 8, SystemAllocPolicy> parts_;
+  CacheIRStubInfo* stubInfo_;
+  WeakHeapPtr<JitCode*> code_;
+  SuperStubFieldSources sources_;
+
+ public:
+  struct Lookup {
+    mozilla::Span<const jsbytecode> bytecode;
+    uint32_t entryDepth;
+    uint32_t peakDepth;
+    uint32_t firstIC;
+    mozilla::Span<ICCacheIRStub* const> parts;
+    HashNumber hash;
+
+    Lookup(JSScript* script, const SuperStubRegion& region, uint32_t firstIC,
+           mozilla::Span<ICCacheIRStub* const> parts);
+  };
+
+  SuperStubTemplate(uint32_t entryDepth, uint32_t peakDepth, uint32_t firstIC,
+                    CacheIRStubInfo* stubInfo, JitCode* code,
+                    SuperStubFieldSources&& sources)
+      : entryDepth_(entryDepth),
+        peakDepth_(peakDepth),
+        firstIC_(firstIC),
+        stubInfo_(stubInfo),
+        code_(code),
+        sources_(std::move(sources)) {}
+
+  static UniquePtr<SuperStubTemplate> create(const Lookup& lookup,
+                                             CacheIRStubInfo* stubInfo,
+                                             JitCode* code,
+                                             SuperStubFieldSources&& sources);
+
+  CacheIRStubInfo* stubInfo() const { return stubInfo_; }
+  JitCode* code() const { return code_; }
+  const SuperStubFieldSources& sources() const { return sources_; }
+
+  // Whether the code of the SuperStub and its parts survives.
+  bool traceWeak(JSTracer* trc);
+
+  static HashNumber hash(const Lookup& lookup) { return lookup.hash; }
+  static bool match(const UniquePtr<SuperStubTemplate>& entry,
+                    const Lookup& lookup);
+};
+
+using SuperStubTemplateSet = HashSet<UniquePtr<SuperStubTemplate>,
+                                     SuperStubTemplate, SystemAllocPolicy>;
+
+void TraceWeakSuperStubTemplates(JSTracer* trc, SuperStubTemplateSet& set);
 
 }  // namespace jit
 }  // namespace js
