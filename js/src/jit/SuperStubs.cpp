@@ -106,87 +106,100 @@ bool jit::HasGenericSuperStubRegion(JSScript* script) {
 static constexpr uint32_t SuperStubMaxICs = 8;
 static constexpr uint32_t SuperStubMaxOps = 48;
 
-SuperStubForm jit::GetSuperStubForm(JSScript* script, jsbytecode* pc) {
-  switch (JSOp(*pc)) {
-    case JSOp::GetLocal:
-    case JSOp::SetLocal:
-    case JSOp::Pop:
-    case JSOp::PopN:
-    case JSOp::Dup:
-    case JSOp::Dup2:
-    case JSOp::Swap:
-    case JSOp::Nop:
-    case JSOp::NopDestructuring:
-    case JSOp::NopIsAssignOp:
-    case JSOp::Lineno:
-    case JSOp::Undefined:
-    case JSOp::True:
-    case JSOp::False:
-    case JSOp::Zero:
-    case JSOp::One:
-    case JSOp::Int8:
-    case JSOp::Uint16:
-    case JSOp::Uint24:
-    case JSOp::Int32:
-    case JSOp::String:
-      return SuperStubForm::Cheap;
-    case JSOp::GetArg:
-    case JSOp::SetArg:
-      return script->needsArgsObj() ? SuperStubForm::None
-                                    : SuperStubForm::Cheap;
-    case JSOp::Add:
-    case JSOp::Sub:
-    case JSOp::Mul:
-    case JSOp::Div:
-    case JSOp::Mod:
-    case JSOp::Pow:
-    case JSOp::BitOr:
-    case JSOp::BitXor:
-    case JSOp::BitAnd:
-    case JSOp::Lsh:
-    case JSOp::Rsh:
-    case JSOp::Ursh:
-    case JSOp::Pos:
-    case JSOp::Neg:
-    case JSOp::BitNot:
-    case JSOp::Inc:
-    case JSOp::Dec:
-    case JSOp::ToNumeric:
-    case JSOp::Eq:
-    case JSOp::Ne:
-    case JSOp::StrictEq:
-    case JSOp::StrictNe:
-    case JSOp::Lt:
-    case JSOp::Le:
-    case JSOp::Gt:
-    case JSOp::Ge:
-    case JSOp::GetProp:
-    case JSOp::GetElem:
-    case JSOp::In:
-    case JSOp::HasOwn:
-    case JSOp::Instanceof:
-    case JSOp::Typeof:
-    case JSOp::TypeofExpr:
-    case JSOp::TypeofEq:
-      return SuperStubForm::Result;
-    case JSOp::GetGName:
-      return script->hasNonSyntacticScope() ? SuperStubForm::None
-                                            : SuperStubForm::GlobalResult;
-    case JSOp::SetProp:
-    case JSOp::StrictSetProp:
-    case JSOp::SetElem:
-    case JSOp::StrictSetElem:
-      return SuperStubForm::StoreLast;
-    case JSOp::InitProp:
-    case JSOp::InitHiddenProp:
-    case JSOp::InitLockedProp:
-    case JSOp::InitElem:
-    case JSOp::InitHiddenElem:
-    case JSOp::InitLockedElem:
-      return SuperStubForm::InitFirst;
-    default:
-      return SuperStubForm::None;
+class MOZ_STATIC_CLASS SuperStubFormTable {
+  SuperStubForm table_[JSOP_LIMIT] = {};
+
+  constexpr void set(JSOp op, SuperStubForm form) {
+    table_[size_t(op)] = form;
   }
+
+ public:
+  SuperStubForm lookup(JSOp op) const { return table_[size_t(op)]; }
+
+  constexpr SuperStubFormTable() {
+    set(JSOp::GetLocal, SuperStubForm::Cheap);
+    set(JSOp::SetLocal, SuperStubForm::Cheap);
+    set(JSOp::Pop, SuperStubForm::Cheap);
+    set(JSOp::PopN, SuperStubForm::Cheap);
+    set(JSOp::Dup, SuperStubForm::Cheap);
+    set(JSOp::Dup2, SuperStubForm::Cheap);
+    set(JSOp::Swap, SuperStubForm::Cheap);
+    set(JSOp::Nop, SuperStubForm::Cheap);
+    set(JSOp::NopDestructuring, SuperStubForm::Cheap);
+    set(JSOp::NopIsAssignOp, SuperStubForm::Cheap);
+    set(JSOp::Lineno, SuperStubForm::Cheap);
+    set(JSOp::Undefined, SuperStubForm::Cheap);
+    set(JSOp::True, SuperStubForm::Cheap);
+    set(JSOp::False, SuperStubForm::Cheap);
+    set(JSOp::Zero, SuperStubForm::Cheap);
+    set(JSOp::One, SuperStubForm::Cheap);
+    set(JSOp::Int8, SuperStubForm::Cheap);
+    set(JSOp::Uint16, SuperStubForm::Cheap);
+    set(JSOp::Uint24, SuperStubForm::Cheap);
+    set(JSOp::Int32, SuperStubForm::Cheap);
+    set(JSOp::String, SuperStubForm::Cheap);
+    set(JSOp::GetArg, SuperStubForm::Cheap);
+    set(JSOp::SetArg, SuperStubForm::Cheap);
+    set(JSOp::Add, SuperStubForm::Result);
+    set(JSOp::Sub, SuperStubForm::Result);
+    set(JSOp::Mul, SuperStubForm::Result);
+    set(JSOp::Div, SuperStubForm::Result);
+    set(JSOp::Mod, SuperStubForm::Result);
+    set(JSOp::Pow, SuperStubForm::Result);
+    set(JSOp::BitOr, SuperStubForm::Result);
+    set(JSOp::BitXor, SuperStubForm::Result);
+    set(JSOp::BitAnd, SuperStubForm::Result);
+    set(JSOp::Lsh, SuperStubForm::Result);
+    set(JSOp::Rsh, SuperStubForm::Result);
+    set(JSOp::Ursh, SuperStubForm::Result);
+    set(JSOp::Pos, SuperStubForm::Result);
+    set(JSOp::Neg, SuperStubForm::Result);
+    set(JSOp::BitNot, SuperStubForm::Result);
+    set(JSOp::Inc, SuperStubForm::Result);
+    set(JSOp::Dec, SuperStubForm::Result);
+    set(JSOp::ToNumeric, SuperStubForm::Result);
+    set(JSOp::Eq, SuperStubForm::Result);
+    set(JSOp::Ne, SuperStubForm::Result);
+    set(JSOp::StrictEq, SuperStubForm::Result);
+    set(JSOp::StrictNe, SuperStubForm::Result);
+    set(JSOp::Lt, SuperStubForm::Result);
+    set(JSOp::Le, SuperStubForm::Result);
+    set(JSOp::Gt, SuperStubForm::Result);
+    set(JSOp::Ge, SuperStubForm::Result);
+    set(JSOp::GetProp, SuperStubForm::Result);
+    set(JSOp::GetElem, SuperStubForm::Result);
+    set(JSOp::In, SuperStubForm::Result);
+    set(JSOp::HasOwn, SuperStubForm::Result);
+    set(JSOp::Instanceof, SuperStubForm::Result);
+    set(JSOp::Typeof, SuperStubForm::Result);
+    set(JSOp::TypeofExpr, SuperStubForm::Result);
+    set(JSOp::TypeofEq, SuperStubForm::Result);
+    set(JSOp::GetGName, SuperStubForm::GlobalResult);
+    set(JSOp::SetProp, SuperStubForm::StoreLast);
+    set(JSOp::StrictSetProp, SuperStubForm::StoreLast);
+    set(JSOp::SetElem, SuperStubForm::StoreLast);
+    set(JSOp::StrictSetElem, SuperStubForm::StoreLast);
+    set(JSOp::InitProp, SuperStubForm::InitFirst);
+    set(JSOp::InitHiddenProp, SuperStubForm::InitFirst);
+    set(JSOp::InitLockedProp, SuperStubForm::InitFirst);
+    set(JSOp::InitElem, SuperStubForm::InitFirst);
+    set(JSOp::InitHiddenElem, SuperStubForm::InitFirst);
+    set(JSOp::InitLockedElem, SuperStubForm::InitFirst);
+  }
+};
+
+static constexpr SuperStubFormTable SuperStubForms;
+
+SuperStubForm jit::GetSuperStubForm(JSScript* script, jsbytecode* pc) {
+  JSOp op = JSOp(*pc);
+  SuperStubForm form = SuperStubForms.lookup(op);
+  if ((op == JSOp::GetArg || op == JSOp::SetArg) && script->needsArgsObj()) {
+    return SuperStubForm::None;
+  }
+  if (form == SuperStubForm::GlobalResult && script->hasNonSyntacticScope()) {
+    return SuperStubForm::None;
+  }
+  return form;
 }
 
 static bool IsICForm(SuperStubForm form) {
