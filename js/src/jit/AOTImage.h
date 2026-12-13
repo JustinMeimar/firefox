@@ -194,13 +194,16 @@ class AOTImage {
 
 // Borrows CacheIR bytes and field types for recording or installation. The
 // compiler's buffers or embedded image must outlive this view.
-struct AOTICStubMetadata {
+struct AOTICStubKey {
   uint8_t cacheKind = 0;
-  bool makesGCCalls = false;
   uint8_t stubDataOffset = 0;
-  uint8_t localTracingSlots = 0;
   mozilla::Span<const uint8_t> cacheIRCode;
   mozilla::Span<const uint8_t> fieldTypes;
+};
+
+struct AOTICStubMetadata {
+  bool makesGCCalls = false;
+  uint8_t localTracingSlots = 0;
 };
 
 mozilla::Span<const uint8_t> CurrentAOTBuildIdentity();

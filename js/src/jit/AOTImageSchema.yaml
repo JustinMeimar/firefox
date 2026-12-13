@@ -161,7 +161,7 @@ artifacts:
       CacheIRStubInfo; the resulting CacheIRStubKey names the image
       text range in the per-zone stub map.
     key:
-      cpp_type: "js::jit::AOTICStubMetadata"
+      cpp_type: "js::jit::AOTICStubKey"
       fields:
         - u8: cacheKind
         - u8: stubDataOffset

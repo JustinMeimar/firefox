@@ -310,21 +310,22 @@ bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone) {
       continue;
     }
 
+    AOTICStubKey key;
     AOTICStubMetadata md;
-    MOZ_ALWAYS_TRUE(DecodeKey_InlineCacheStub(reader.key(), &md));
+    MOZ_ALWAYS_TRUE(DecodeKey_InlineCacheStub(reader.key(), &key));
     MOZ_ALWAYS_TRUE(DecodeMetadata_InlineCacheStub(reader.metadata(), &md));
 
     CacheIRStubInfo* stubInfo = CacheIRStubInfo::NewFromSerialized(
-        CacheKind(md.cacheKind), ICStubEngine::Baseline, md.makesGCCalls,
-        md.stubDataOffset, md.cacheIRCode.data(), md.cacheIRCode.size(),
-        md.fieldTypes.data(), md.fieldTypes.size());
+        CacheKind(key.cacheKind), ICStubEngine::Baseline, md.makesGCCalls,
+        key.stubDataOffset, key.cacheIRCode.data(), key.cacheIRCode.size(),
+        key.fieldTypes.data(), key.fieldTypes.size());
     if (!stubInfo) {
       ReportOutOfMemory(cx);
       return false;
     }
 
-    CacheIRStubKey key(stubInfo);
-    CacheIRStubKey::Lookup lookup(CacheKind(md.cacheKind),
+    CacheIRStubKey stubKey(stubInfo);
+    CacheIRStubKey::Lookup lookup(CacheKind(key.cacheKind),
                                   ICStubEngine::Baseline, stubInfo->code(),
                                   stubInfo->codeLength());
 
@@ -337,7 +338,7 @@ bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone) {
     }
     jitCode->setLocalTracingSlots(md.localTracingSlots);
 
-    if (!jitZone->putBaselineCacheIRStubCode(lookup, key, jitCode)) {
+    if (!jitZone->putBaselineCacheIRStubCode(lookup, stubKey, jitCode)) {
       ReportOutOfMemory(cx);
       return false;
     }

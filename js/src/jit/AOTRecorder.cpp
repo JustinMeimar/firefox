@@ -349,9 +349,10 @@ bool AOTBaselineArtifactRecorder::recordSelfHostedBaselineCorpus(
 }
 
 bool AOTBaselineArtifactRecorder::recordICStub(JSContext* cx, JitCode* code,
+                                               const AOTICStubKey& key,
                                                const AOTICStubMetadata& md) {
   return record(cx, code, AOTBaselineArtifactKind::InlineCacheStub, 0,
-                EncodeKey_InlineCacheStub(md),
+                EncodeKey_InlineCacheStub(key),
                 EncodeMetadata_InlineCacheStub(md));
 }
 
@@ -458,15 +459,17 @@ bool CaptureAOTICStub(JSContext* cx, CacheKind kind,
   for (uint32_t i = 0; i < writer.numStubFields(); i++) {
     fieldTypes.infallibleAppend(uint8_t(writer.stubFieldType(i)));
   }
-  AOTICStubMetadata md = {
+  AOTICStubKey key = {
       .cacheKind = uint8_t(kind),
-      .makesGCCalls = compiler.makesGCCalls(),
       .stubDataOffset = uint8_t(stubDataOffset),
-      .localTracingSlots = code->localTracingSlots(),
       .cacheIRCode = {writer.codeStart(), writer.codeLength()},
       .fieldTypes = fieldTypes,
   };
-  return recorder->recordICStub(cx, code, md);
+  AOTICStubMetadata md = {
+      .makesGCCalls = compiler.makesGCCalls(),
+      .localTracingSlots = code->localTracingSlots(),
+  };
+  return recorder->recordICStub(cx, code, key, md);
 }
 
 }  // namespace js::jit

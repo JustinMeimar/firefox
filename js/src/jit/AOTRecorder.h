@@ -26,6 +26,7 @@ class JitCode;
 class BaselineInterpreter;
 struct BaselineInterpreterMetadata;
 struct BaselineScriptMetadata;
+struct AOTICStubKey;
 struct AOTICStubMetadata;
 struct BaselineFunctionKey;
 class BaselineSnapshot;
@@ -69,6 +70,7 @@ class AOTBaselineArtifactRecorder {
                                             const BaselineScriptMetadata& md);
 
   [[nodiscard]] bool recordICStub(JSContext* cx, JitCode* code,
+                                  const AOTICStubKey& key,
                                   const AOTICStubMetadata& md);
 
   // Delazifies and baseline compiles every self hosted function.
