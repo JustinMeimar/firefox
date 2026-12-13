@@ -1253,6 +1253,12 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
     result = AttachSuperStub(cx, writer, icScript, fallback, parts, firstIC,
                              nullptr);
   }
+  if (result == ICAttachResult::Attached) {
+    ICStub* attached =
+        tailSlot ? *tailSlot : icScript->icEntryForStub(fallback)->firstStub();
+    LogMonoAttach(script, icScript, fallback, attached->toCacheIRStub(),
+                  /* folded = */ false);
+  }
   LogSuperStubEvent(script, tailSlot ? "tail" : "attach", region.startOffset,
                     uint32_t(result), uint32_t(writer.codeLength()));
   JitSpew(JitSpew_SuperStubs, "  %s, %u bytes of CacheIR",
