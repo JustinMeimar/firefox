@@ -426,6 +426,8 @@ class BaselineCompilerHandler {
   uint32_t icEntryIndex() const { return icEntryIndex_; }
   void moveToNextICEntry() { icEntryIndex_++; }
 
+  bool hasSuperStubRegions() const { return !superStubRegions_.empty(); }
+
   // The next region of a SuperStub at or after the pc, if any.
   SuperStubRegion* superStubRegionAt(uint32_t pcOffset) {
     while (nextSuperStubRegion_ < superStubRegions_.length() &&

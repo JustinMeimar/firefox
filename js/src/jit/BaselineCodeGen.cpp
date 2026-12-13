@@ -1882,8 +1882,8 @@ bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
   }
 
   // Emit no warm-up counter increments if Ion is not enabled or if the script
-  // will never be Ion-compileable.
-  if (!handler.maybeIonCompileable()) {
+  // will never be Ion-compileable, unless the code has SuperStub regions.
+  if (!handler.maybeIonCompileable() && !handler.hasSuperStubRegions()) {
     return true;
   }
 
@@ -1898,6 +1898,29 @@ bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
   masm.load32(warmUpCounterAddr, countReg);
   masm.add32(Imm32(1), countReg);
   masm.store32(countReg, warmUpCounterAddr);
+
+  if (handler.hasSuperStubRegions()) {
+    Label noSuperStubHint;
+    masm.branch32(Assembler::NotEqual, countReg,
+                  Imm32(JitOptions.baselineJitWarmUpThreshold +
+                        JitOptions.superStubHintWarmUp),
+                  &noSuperStubHint);
+    prepareVMCall();
+
+    masm.PushBaselineFramePtr(FramePointer, R1.scratchReg());
+
+    using Fn = bool (*)(JSContext*, BaselineFrame*);
+    if (!callVMNonOp<Fn, RecordSuperStubHint>()) {
+      return false;
+    }
+    masm.loadPtr(frame.addressOfICScript(), scriptReg);
+    masm.load32(warmUpCounterAddr, countReg);
+    masm.bind(&noSuperStubHint);
+  }
+
+  if (!handler.maybeIonCompileable()) {
+    return true;
+  }
 
   if (!JitOptions.disableInlining) {
     // Consider trial inlining.

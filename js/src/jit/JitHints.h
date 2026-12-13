@@ -186,6 +186,18 @@ class JitHintsMap {
   uint32_t baselineEntryCount_ = 0;
   void incrementBaselineEntryCount();
 
+  /* SuperStub Hints
+   * --------------------------------------------------------------------------
+   * A filter like the Baseline hints' of the scripts whose Baseline code with
+   * regions reached JitOptions.superStubHintWarmUp warm-ups past its compile.
+   * Eager compiles of a script take code with regions only if it has one, so
+   * scripts that run little in each realm don't pay a SuperFallback for each
+   * of their regions in every realm.
+   */
+  mozilla::BitBloomFilter<EagerBaselineCacheSize_, ScriptKey>
+      superStubHintMap_;
+  uint32_t superStubEntryCount_ = 0;
+
   void updateAsRecentlyUsed(IonHint* hint);
   IonHint* addIonHint(ScriptKey key, ScriptToHintMap::AddPtr& p);
 
@@ -194,6 +206,9 @@ class JitHintsMap {
 
   void setEagerBaselineHint(JSScript* script);
   bool mightHaveEagerBaselineHint(JSScript* script) const;
+
+  void setSuperStubHint(JSScript* script);
+  bool mightHaveSuperStubHint(JSScript* script) const;
 
   bool recordIonCompilation(JSScript* script);
   bool getIonThresholdHint(JSScript* script, uint32_t& thresholdOut);
