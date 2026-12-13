@@ -180,9 +180,10 @@ void SuperStubFailure(BaselineFrame* frame, uintptr_t* regs);
 bool DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
                          ICFallbackStub* stub, JS::MutableHandleValue res);
 
-// Called once by Baseline code with regions when its warm-up count shows the
-// regions likely paid for their SuperFallbacks.
-bool RecordSuperStubHint(JSContext* cx, BaselineFrame* frame);
+// Called by a warm-up check of Baseline code with regions once the count shows
+// the regions likely paid for their SuperFallbacks, turning that check off.
+bool RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
+                         uint32_t toggleOffset);
 
 // Whether code with regions likely paid off for the script in an earlier
 // realm, so a compile before it warms up should install such code.
