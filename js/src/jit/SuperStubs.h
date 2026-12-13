@@ -24,6 +24,7 @@ namespace js {
 namespace jit {
 
 class BaselineFrame;
+class BaselineScript;
 class CompactBufferWriter;
 class ICCacheIRStub;
 class ICFallbackStub;
@@ -137,9 +138,15 @@ uint32_t NumSuperStubEntries(JSScript* script);
 // cheap ops lead from it to another.
 bool CanStartSuperStubRegion(JSScript* script, jsbytecode* pc);
 
-// Logs the regions of a Baseline compile when JS_SUPERSTUB_LOG names a file.
-void LogSuperStubRegions(JSScript* script,
-                         mozilla::Span<const SuperStubRegion> regions);
+// Gives the script's new Baseline code its regions, discarding the SuperStubs
+// of an earlier compile's, which may have other extents.
+[[nodiscard]] bool InitSuperStubRegions(
+    JSContext* cx, JSScript* script, BaselineScript* baselineScript,
+    mozilla::Span<const SuperStubRegion> regions);
+
+// Whether a region of the script became generic. Its Baseline code leaves the
+// region out, so it is the script's own.
+bool HasGenericSuperStubRegion(JSScript* script);
 
 // Plans the regions of a Baseline compile of the script from its ICs.
 [[nodiscard]] bool PlanSuperStubRegions(JSContext* cx, JSScript* script,

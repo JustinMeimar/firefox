@@ -147,8 +147,7 @@ void js::AttachFinishedBaselineCompilations(JSContext* cx,
 
 bool BaselineSnapshot::planSuperStubRegions(JSContext* cx) {
   JSScript* script = script_;
-  if (compileDebugInstrumentation_ || script->isDebuggee() ||
-      sharing_ != JitCodeSharing::Realm) {
+  if (compileDebugInstrumentation_ || script->isDebuggee()) {
     return true;
   }
   return PlanSuperStubRegions(cx, script, superStubRegions_);

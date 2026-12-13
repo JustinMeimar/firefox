@@ -486,6 +486,7 @@ BaselineScriptMetadata BaselineCompiler::extractMetadata() {
   md.osrEntries = handler.osrEntries();
   md.debugTrapEntries = debugTrapEntries_;
   md.resumeOffsetEntries = resumeOffsetEntries_;
+  md.superStubRegions = handler.compiledSuperStubRegions();
   return md;
 }
 
@@ -578,19 +579,10 @@ bool BaselineCompiler::finishCompile(JSContext* cx) {
   baselineScript->copyOSREntries(handler.osrEntries().begin());
   baselineScript->copyDebugTrapEntries(debugTrapEntries_.begin());
 
-  // SuperStubs of an earlier compile may be for regions of other extents.
-  ICScript* icScript = script->jitScript()->icScript();
-  if (icScript->numSuperStubEntries() > 0) {
-    gc::AutoMarkingLock lock(cx->zone(), icScript->markingLock());
-    for (uint32_t i = icScript->numICEntries(); i < icScript->numAllICEntries();
-         i++) {
-      icScript->fallbackStub(i)->discardStubs(cx->zone(),
-                                              &icScript->icEntry(i), lock);
-    }
+  if (!InitSuperStubRegions(cx, script, baselineScript.get(),
+                            handler.compiledSuperStubRegions())) {
+    return false;
   }
-  LogSuperStubRegions(script, handler.compiledSuperStubRegions());
-  baselineScript->setSuperStubRegions(
-      std::move(handler.compiledSuperStubRegions()));
 
   if (handler.monoStats()) {
     LogMonoCompile(script, baselineScript.get(), handler.compilingOffThread(),

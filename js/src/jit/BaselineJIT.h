@@ -302,8 +302,10 @@ class alignas(uintptr_t) BaselineScript final
 
   static void Destroy(JS::GCContext* gcx, BaselineScript* script);
 
-  void setSuperStubRegions(SuperStubRegionVector&& regions) {
-    superStubRegions_ = std::move(regions);
+  [[nodiscard]] bool initSuperStubRegions(
+      mozilla::Span<const SuperStubRegion> regions) {
+    MOZ_ASSERT(superStubRegions_.empty());
+    return superStubRegions_.append(regions.data(), regions.size());
   }
   SuperStubRegion& superStubRegion(uint32_t startOffset);
   const SuperStubRegion* maybeSuperStubRegion(uint32_t startOffset) const;
@@ -571,6 +573,7 @@ struct BaselineScriptMetadata {
   mozilla::Span<const BaselineScript::OSREntry> osrEntries;
   mozilla::Span<const BaselineScript::DebugTrapEntry> debugTrapEntries;
   mozilla::Span<const ResumeOffsetEntry> resumeOffsetEntries;
+  mozilla::Span<const SuperStubRegion> superStubRegions;
 };
 
 // The script state and warm-up thresholds a baseline function's code embeds
@@ -619,6 +622,7 @@ class BaselineCache {
     Vector<RetAddrEntry, 0, SystemAllocPolicy> retAddrEntries;
     Vector<BaselineScript::OSREntry, 0, SystemAllocPolicy> osrEntries;
     ResumeOffsetEntryVector resumeOffsetEntries;
+    SuperStubRegionVector superStubRegions;
   };
 
   struct Lookup {

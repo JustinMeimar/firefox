@@ -63,12 +63,41 @@ static void LogSuperStubEvent(JSScript* script, const char* event,
           b);
 }
 
-void jit::LogSuperStubRegions(JSScript* script,
-                              mozilla::Span<const SuperStubRegion> regions) {
+bool jit::InitSuperStubRegions(JSContext* cx, JSScript* script,
+                               BaselineScript* baselineScript,
+                               mozilla::Span<const SuperStubRegion> regions) {
+  ICScript* icScript = script->jitScript()->icScript();
+  if (icScript->numSuperStubEntries() > 0) {
+    gc::AutoMarkingLock lock(cx->zone(), icScript->markingLock());
+    for (uint32_t i = icScript->numICEntries(); i < icScript->numAllICEntries();
+         i++) {
+      icScript->fallbackStub(i)->discardStubs(cx->zone(),
+                                              &icScript->icEntry(i), lock);
+    }
+  }
   for (const SuperStubRegion& region : regions) {
     LogSuperStubEvent(script, "region", region.startOffset, region.lastOffset,
                       region.numICs);
   }
+  if (!baselineScript->initSuperStubRegions(regions)) {
+    ReportOutOfMemory(cx);
+    return false;
+  }
+  return true;
+}
+
+bool jit::HasGenericSuperStubRegion(JSScript* script) {
+  if (!script->hasJitScript()) {
+    return false;
+  }
+  ICScript* icScript = script->jitScript()->icScript();
+  for (uint32_t i = icScript->numICEntries(); i < icScript->numAllICEntries();
+       i++) {
+    if (icScript->fallbackStub(i)->state().mode() == ICState::Mode::Generic) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // The most ICs and ops of a region, so that its SuperStub likely fits in the

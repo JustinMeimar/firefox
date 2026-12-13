@@ -396,7 +396,8 @@ static bool CanShareBaselineFunction(JSContext* cx, JSScript* script,
   JSRuntime* rt = cx->runtime();
   return JitOptions.useBaselineCache && !compileDebugInstrumentation &&
          !script->hasScriptCounts() && !cx->realm()->collectCoverageForDebug() &&
-         !rt->jitRuntime()->isProfilerInstrumentationEnabled(rt);
+         !rt->jitRuntime()->isProfilerInstrumentationEnabled(rt) &&
+         !HasGenericSuperStubRegion(script);
 }
 
 static MethodStatus BaselineCompileImpl(JSContext* cx, JSScript* script,
@@ -453,9 +454,14 @@ static MethodStatus BaselineCompileImpl(JSContext* cx, JSScript* script,
       OptimizationInfo::baseWarmUpThresholdForScript(cx, script);
   bool isIonCompileable = IsIonEnabled(cx) && CanIonCompileScript(cx, script);
 
-  JitCodeSharing sharing = shareable && cache.hasRoom()
-                               ? JitCodeSharing::Runtime
-                               : JitCodeSharing::Realm;
+  // The regions of SuperStubs are planned from the stubs of a warm script's
+  // ICs, so code compiled before the script warmed up, as for a JitHint, would
+  // take the cache's place without them.
+  bool warm = script->getWarmUpCount() > JitOptions.baselineJitWarmUpThreshold;
+  JitCodeSharing sharing =
+      shareable && cache.hasRoom() && (warm || !JitOptions.superStubs)
+          ? JitCodeSharing::Runtime
+          : JitCodeSharing::Realm;
   BaselineSnapshot snapshot(script, globalLexical, globalThis,
                             baseWarmUpThreshold, isIonCompileable,
                             compileDebugInstrumentation, sharing);
@@ -970,6 +976,9 @@ bool jit::InstallBaselineScript(JSContext* cx, HandleScript script,
     bs->copyDebugTrapEntries(md.debugTrapEntries.data());
   }
   bs->computeResumeNativeOffsets(script, md.resumeOffsetEntries);
+  if (!InitSuperStubRegions(cx, script, bs, md.superStubRegions)) {
+    return false;
+  }
 
   if (md.flags & BaselineScript::HAS_DEBUG_INSTRUMENTATION) {
     bs->setHasDebugInstrumentation();
@@ -1079,7 +1088,9 @@ void BaselineCache::add(JSScript* script, JitCode* code,
                                     md.retAddrEntries.size()) ||
       !entry->osrEntries.append(md.osrEntries.data(), md.osrEntries.size()) ||
       !entry->resumeOffsetEntries.append(md.resumeOffsetEntries.data(),
-                                         md.resumeOffsetEntries.size())) {
+                                         md.resumeOffsetEntries.size()) ||
+      !entry->superStubRegions.append(md.superStubRegions.data(),
+                                      md.superStubRegions.size())) {
     return;
   }
   entry->key.immutableScriptData = {entry->immutableScriptData.begin(),
@@ -1092,6 +1103,8 @@ void BaselineCache::add(JSScript* script, JitCode* code,
                                 entry->osrEntries.length()};
   entry->metadata.resumeOffsetEntries = {entry->resumeOffsetEntries.begin(),
                                          entry->resumeOffsetEntries.length()};
+  entry->metadata.superStubRegions = {entry->superStubRegions.begin(),
+                                      entry->superStubRegions.length()};
 
   size_t bytes = code->instructionsSize() + data.size();
   if (!entries_.add(p, std::move(entry))) {
