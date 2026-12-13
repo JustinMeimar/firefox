@@ -454,14 +454,9 @@ static MethodStatus BaselineCompileImpl(JSContext* cx, JSScript* script,
       OptimizationInfo::baseWarmUpThresholdForScript(cx, script);
   bool isIonCompileable = IsIonEnabled(cx) && CanIonCompileScript(cx, script);
 
-  // The regions of SuperStubs are planned from the stubs of a warm script's
-  // ICs, so code compiled before the script warmed up, as for a JitHint, would
-  // take the cache's place without them.
-  bool warm = script->getWarmUpCount() > JitOptions.baselineJitWarmUpThreshold;
-  JitCodeSharing sharing =
-      shareable && cache.hasRoom() && (warm || !JitOptions.superStubs)
-          ? JitCodeSharing::Runtime
-          : JitCodeSharing::Realm;
+  JitCodeSharing sharing = shareable && cache.hasRoom()
+                               ? JitCodeSharing::Runtime
+                               : JitCodeSharing::Realm;
   BaselineSnapshot snapshot(script, globalLexical, globalThis,
                             baseWarmUpThreshold, isIonCompileable,
                             compileDebugInstrumentation, sharing);
