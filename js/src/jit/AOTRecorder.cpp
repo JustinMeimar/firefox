@@ -181,16 +181,20 @@ bool AOTBaselineArtifactRecorder::record(JSContext* cx, JitCode* code,
   size_t metadataSize = 0;
   mozilla::SHA1Sum::Hash identity;
   mozilla::SHA1Sum sha;
+  // The identity covers the metadata too, as the SuperStub regions a Function
+  // holds depend on the recorded workload rather than its key, and each
+  // variant is kept.
   key.forEachPart([&](mozilla::Span<const uint8_t> part) {
     parts[partCount++] = part;
     keySize += part.size();
     sha.update(part.data(), part.size());
   });
-  sha.finish(identity);
   metadata.forEachPart([&](mozilla::Span<const uint8_t> part) {
     parts[partCount++] = part;
     metadataSize += part.size();
+    sha.update(part.data(), part.size());
   });
+  sha.finish(identity);
 
   char idHex[2 * sizeof(identity) + 1];
   FixedBufferPrinter printer(idHex, sizeof(idHex));
@@ -402,6 +406,9 @@ bool CaptureAOTBaselineScript(JSContext* cx, const BaselineSnapshot& snapshot) {
       script, snapshot.globalLexical(), snapshot.globalThis(),
       snapshot.baseWarmUpThreshold(), snapshot.isIonCompileable(),
       /* compileDebugInstrumentation = */ false, JitCodeSharing::Image);
+  if (!sharedSnapshot.planSuperStubRegions(cx)) {
+    return false;
+  }
   BaselineFunctionKey key;
   if (!InitBaselineFunctionKey(script, sharedSnapshot.isIonCompileable(),
                                &key)) {

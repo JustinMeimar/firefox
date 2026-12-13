@@ -88,6 +88,7 @@ array_types:
   js::jit::BaselineScript::OSREntry: {size: 8, alignment: 4}
   js::jit::BaselineScript::DebugTrapEntry: {size: 8, alignment: 4}
   js::jit::ResumeOffsetEntry: {size: 8, alignment: 4}
+  js::jit::SuperStubRegion: {size: 20, alignment: 4}
 
 artifacts:
   Interpreter:
@@ -118,7 +119,10 @@ artifacts:
     doc: |
       Per-JSScript baseline JIT code plus the metadata needed to
       reconstruct a BaselineScript on load. The key holds the script
-      state and the Ion warm-up deltas the code embeds.
+      state and the Ion warm-up deltas the code embeds. The metadata
+      holds the SuperStub regions the recorded compile planned from the
+      script's ICs, which a script loading the code takes with it rather
+      than keys on, as with the Baseline cache.
     key:
       cpp_type: "js::jit::BaselineFunctionKey"
       fields:
@@ -153,6 +157,7 @@ artifacts:
         - js::jit::BaselineScript::OSREntry: osrEntries
         - js::jit::BaselineScript::DebugTrapEntry: debugTrapEntries
         - js::jit::ResumeOffsetEntry: resumeOffsetEntries
+        - js::jit::SuperStubRegion: superStubRegions
 
   InlineCacheStub:
     filename_prefix: ic

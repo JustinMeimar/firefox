@@ -23,6 +23,7 @@
 #include "jit/JitSpewer.h"
 #include "jit/JitZone.h"
 #include "jit/Linker.h"
+#include "jit/SuperStubs.h"
 #include "vm/CodeCoverage.h"
 #include "vm/GeckoProfiler.h"
 #include "vm/JSContext.h"
@@ -221,7 +222,8 @@ static bool TryInstallAOTBaselineScript(JSContext* cx,
                                         JS::HandleScript script) {
   JitRuntime* jrt = cx->runtime()->jitRuntime();
   if (!jrt->aotPolicy().shouldLoad(AOTBaselineArtifactKind::Function) ||
-      jrt->isProfilerInstrumentationEnabled(cx->runtime())) {
+      jrt->isProfilerInstrumentationEnabled(cx->runtime()) ||
+      HasGenericSuperStubRegion(script)) {
     return false;
   }
 
