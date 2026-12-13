@@ -3949,22 +3949,36 @@
 
 # The ops below only appear in SuperStubs, which read and write the Baseline
 # frame of the region they run directly.
-# Locals and arguments are at an offset from the frame pointer, which is stub
-# data so that regions doing the same on different slots share code.
-- name: LoadBaselineFrameSlot
+- name: LoadBaselineLocal
   shared: false
   transpile: false
   cost_estimate: 1
   args:
     result: ValId
-    offset: RawInt32Field
+    index: UInt32Imm
 
-- name: StoreBaselineFrameSlot
+- name: StoreBaselineLocal
   shared: false
   transpile: false
   cost_estimate: 1
   args:
-    offset: RawInt32Field
+    index: UInt32Imm
+    val: ValId
+
+- name: LoadBaselineArg
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    result: ValId
+    index: UInt32Imm
+
+- name: StoreBaselineArg
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    index: UInt32Imm
     val: ValId
 
 # Stack values count their depth down from the region's peak, which the

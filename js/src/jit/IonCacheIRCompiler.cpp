@@ -2440,13 +2440,23 @@ bool IonCacheIRCompiler::emitMetaCreateThis(uint32_t numFixedSlots,
   MOZ_CRASH("Call ICs not used in ion");
 }
 
-bool IonCacheIRCompiler::emitLoadBaselineFrameSlot(ValOperandId resultId,
-                                                   uint32_t offsetOffset) {
+bool IonCacheIRCompiler::emitLoadBaselineLocal(ValOperandId resultId,
+                                               uint32_t index) {
   MOZ_CRASH("SuperStubs are Baseline only");
 }
 
-bool IonCacheIRCompiler::emitStoreBaselineFrameSlot(uint32_t offsetOffset,
-                                                    ValOperandId valId) {
+bool IonCacheIRCompiler::emitStoreBaselineLocal(uint32_t index,
+                                                ValOperandId valId) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitLoadBaselineArg(ValOperandId resultId,
+                                             uint32_t index) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitStoreBaselineArg(uint32_t index,
+                                              ValOperandId valId) {
   MOZ_CRASH("SuperStubs are Baseline only");
 }
 
