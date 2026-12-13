@@ -224,8 +224,15 @@ class alignas(uintptr_t) BaselineScript final
   // See `Flag` type below.
   uint8_t flags_ = 0;
 
-  // The regions of SuperStubs, in bytecode order.
-  SuperStubRegionVector superStubRegions_;
+  // The regions of SuperStubs, in bytecode order, with the number of
+  // SuperStubs each evicted.
+  struct SuperStubSite {
+    SuperStubRegion region;
+    uint32_t numEvictions = 0;
+  };
+  Vector<SuperStubSite, 0, SystemAllocPolicy> superStubSites_;
+
+  SuperStubSite* maybeSuperStubSite(uint32_t startOffset) const;
 
   // End of fields.
 
@@ -303,12 +310,9 @@ class alignas(uintptr_t) BaselineScript final
   static void Destroy(JS::GCContext* gcx, BaselineScript* script);
 
   [[nodiscard]] bool initSuperStubRegions(
-      mozilla::Span<const SuperStubRegion> regions) {
-    MOZ_ASSERT(superStubRegions_.empty());
-    return superStubRegions_.append(regions.data(), regions.size());
-  }
-  SuperStubRegion& superStubRegion(uint32_t startOffset);
-  const SuperStubRegion* maybeSuperStubRegion(uint32_t startOffset) const;
+      mozilla::Span<const SuperStubRegion> regions);
+  const SuperStubRegion& superStubRegion(uint32_t startOffset) const;
+  uint32_t& superStubEvictions(uint32_t startOffset);
 
   void trace(JSTracer* trc);
 

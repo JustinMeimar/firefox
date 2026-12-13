@@ -126,7 +126,6 @@ struct SuperStubRegion {
   uint32_t entryDepth;
   uint32_t peakDepth;
   uint32_t numICs;
-  uint32_t numEvictions = 0;
 };
 
 using SuperStubRegionVector = Vector<SuperStubRegion, 0, SystemAllocPolicy>;

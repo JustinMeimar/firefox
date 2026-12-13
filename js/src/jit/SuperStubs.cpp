@@ -1195,7 +1195,7 @@ static void MakeSuperStubRegionGeneric(JSContext* cx, BaselineFrame* frame,
 // region's chain, or as the tail the slot holds.
 static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
                                      ICFallbackStub* fallback,
-                                     SuperStubRegion& region,
+                                     const SuperStubRegion& region,
                                      mozilla::Span<ICCacheIRStub*> parts,
                                      uint32_t firstIC,
                                      ICCacheIRStub** tailSlot) {
@@ -1271,13 +1271,14 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
   ICAttachResult result = AttachSuperStub(cx, writer, icScript, fallback,
                                           parts, firstIC, tailSlot);
   if (result == ICAttachResult::TooLarge && !tailSlot) {
-    if (region.numEvictions == SuperStubMaxEvictions) {
+    uint32_t& numEvictions =
+        script->baselineScript()->superStubEvictions(region.startOffset);
+    if (numEvictions == SuperStubMaxEvictions) {
       MakeSuperStubRegionGeneric(cx, frame, fallback, region, 0);
       return;
     }
-    region.numEvictions++;
-    LogSuperStubEvent(script, "evict", region.startOffset,
-                      region.numEvictions, 0);
+    numEvictions++;
+    LogSuperStubEvent(script, "evict", region.startOffset, numEvictions, 0);
     EvictSuperStub(cx, icScript, fallback);
     result = AttachSuperStub(cx, writer, icScript, fallback, parts, firstIC,
                              nullptr);
@@ -1319,7 +1320,7 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
   res.setUndefined();
 
   JSScript* script = frame->script();
-  SuperStubRegion& region =
+  const SuperStubRegion& region =
       script->baselineScript()->superStubRegion(stub->pcOffset());
 
   // A SuperStub failing an IC after a write got here through the trampoline,

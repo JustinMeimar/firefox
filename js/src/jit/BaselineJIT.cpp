@@ -1130,24 +1130,43 @@ void BaselineScript::Destroy(JS::GCContext* gcx, BaselineScript* script) {
   gcx->deleteUntracked(script);
 }
 
-const SuperStubRegion* BaselineScript::maybeSuperStubRegion(
+bool BaselineScript::initSuperStubRegions(
+    mozilla::Span<const SuperStubRegion> regions) {
+  MOZ_ASSERT(superStubSites_.empty());
+  if (!superStubSites_.reserve(regions.size())) {
+    return false;
+  }
+  for (const SuperStubRegion& region : regions) {
+    superStubSites_.infallibleAppend(SuperStubSite{region});
+  }
+  return true;
+}
+
+BaselineScript::SuperStubSite* BaselineScript::maybeSuperStubSite(
     uint32_t startOffset) const {
   size_t loc;
   bool found = mozilla::BinarySearchIf(
-      superStubRegions_, 0, superStubRegions_.length(),
-      [startOffset](const SuperStubRegion& region) {
-        return startOffset < region.startOffset   ? -1
-               : startOffset > region.startOffset ? 1
-                                                   : 0;
+      superStubSites_, 0, superStubSites_.length(),
+      [startOffset](const SuperStubSite& site) {
+        return startOffset < site.region.startOffset   ? -1
+               : startOffset > site.region.startOffset ? 1
+                                                        : 0;
       },
       &loc);
-  return found ? &superStubRegions_[loc] : nullptr;
+  return found ? const_cast<SuperStubSite*>(&superStubSites_[loc]) : nullptr;
 }
 
-SuperStubRegion& BaselineScript::superStubRegion(uint32_t startOffset) {
-  const SuperStubRegion* region = maybeSuperStubRegion(startOffset);
-  MOZ_RELEASE_ASSERT(region);
-  return *const_cast<SuperStubRegion*>(region);
+const SuperStubRegion& BaselineScript::superStubRegion(
+    uint32_t startOffset) const {
+  SuperStubSite* site = maybeSuperStubSite(startOffset);
+  MOZ_RELEASE_ASSERT(site);
+  return site->region;
+}
+
+uint32_t& BaselineScript::superStubEvictions(uint32_t startOffset) {
+  SuperStubSite* site = maybeSuperStubSite(startOffset);
+  MOZ_RELEASE_ASSERT(site);
+  return site->numEvictions;
 }
 
 void JS::DeletePolicy<js::jit::BaselineScript>::operator()(
