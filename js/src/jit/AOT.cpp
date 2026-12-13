@@ -56,6 +56,7 @@ bool AOTPolicy::init(JSContext* cx, const DefaultJitOptions& options) {
       (stayInTier && !options.useAOTIC && !options.useAOTBaseline);
   if (options.useAOTIC.valueOr(defaultComponents)) {
     load_ += AOTBaselineArtifactKind::InlineCacheStub;
+    load_ += AOTBaselineArtifactKind::SuperStub;
   }
   if (options.useAOTBaseline.valueOr(defaultComponents)) {
     load_ += AOTBaselineArtifactKind::Function;
@@ -70,6 +71,7 @@ bool AOTPolicy::init(JSContext* cx, const DefaultJitOptions& options) {
   if (options.dumpAOTBaseline || !options.aotRecordDir.empty()) {
     capture_ += AOTBaselineArtifactKind::Function;
     capture_ += AOTBaselineArtifactKind::InlineCacheStub;
+    capture_ += AOTBaselineArtifactKind::SuperStub;
   }
   if (!options.aotRecordDir.empty()) {
     recordDirectory_ = DuplicateString(cx, options.aotRecordDir.c_str());

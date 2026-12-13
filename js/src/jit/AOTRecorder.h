@@ -73,6 +73,10 @@ class AOTBaselineArtifactRecorder {
                                   const AOTICStubKey& key,
                                   const AOTICStubMetadata& md);
 
+  [[nodiscard]] bool recordSuperStub(JSContext* cx, JitCode* code,
+                                     const AOTICStubKey& key,
+                                     const AOTICStubMetadata& md);
+
   // Delazifies and baseline compiles every self hosted function.
   [[nodiscard]] bool recordSelfHostedBaselineCorpus(JSContext* cx);
 

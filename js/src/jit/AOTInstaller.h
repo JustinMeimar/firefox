@@ -13,6 +13,7 @@
 
 #include "jstypes.h"
 
+#include "jit/AOTImageFormatGenerated.h"
 #include "jit/JitContext.h"
 #include "js/RootingAPI.h"
 #include "js/TypeDecls.h"
@@ -56,6 +57,9 @@ bool BaselineInterpreterNeedsInstrumentation(JSContext* cx);
 // either by installing the image's code or by staying in the interpreter.
 mozilla::Maybe<MethodStatus> LoadAOTBaselineScript(
     JSContext* cx, JS::HandleScript script, bool compileDebugInstrumentation);
+
+// The kind of the artifact holding a Baseline CacheIR stub of the kind.
+AOTBaselineArtifactKind AOTStubArtifactKind(CacheKind kind);
 
 [[nodiscard]] bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone);
 

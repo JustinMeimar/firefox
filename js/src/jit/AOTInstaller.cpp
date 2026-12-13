@@ -293,27 +293,41 @@ mozilla::Maybe<MethodStatus> LoadAOTBaselineScript(
   return mozilla::Nothing();
 }
 
-bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone) {
-  if (!cx->runtime()->jitRuntime()->aotPolicy().shouldLoad(
-          AOTBaselineArtifactKind::InlineCacheStub)) {
-    return true;
-  }
+AOTBaselineArtifactKind AOTStubArtifactKind(CacheKind kind) {
+  return kind == CacheKind::SuperStub
+             ? AOTBaselineArtifactKind::SuperStub
+             : AOTBaselineArtifactKind::InlineCacheStub;
+}
 
+bool InstallAOTICStubs(JSContext* cx, JitZone* jitZone) {
   const AOTImage* image = CompatibleAOTImage();
   if (!image) {
     return true;
   }
 
+  const AOTPolicy& policy = cx->runtime()->jitRuntime()->aotPolicy();
   for (uint32_t i = 0; i < image->artifactCount(); i++) {
     AOTBaselineArtifactReader reader = image->artifactAt(i);
-    if (reader.kind() != AOTBaselineArtifactKind::InlineCacheStub) {
+    if (!policy.shouldLoad(reader.kind())) {
       continue;
     }
 
     AOTICStubKey key;
     AOTICStubMetadata md;
-    MOZ_ALWAYS_TRUE(DecodeKey_InlineCacheStub(reader.key(), &key));
-    MOZ_ALWAYS_TRUE(DecodeMetadata_InlineCacheStub(reader.metadata(), &md));
+    switch (reader.kind()) {
+      case AOTBaselineArtifactKind::InlineCacheStub:
+        MOZ_ALWAYS_TRUE(DecodeKey_InlineCacheStub(reader.key(), &key));
+        MOZ_ALWAYS_TRUE(
+            DecodeMetadata_InlineCacheStub(reader.metadata(), &md));
+        break;
+      case AOTBaselineArtifactKind::SuperStub:
+        MOZ_ALWAYS_TRUE(DecodeKey_SuperStub(reader.key(), &key));
+        MOZ_ALWAYS_TRUE(DecodeMetadata_SuperStub(reader.metadata(), &md));
+        break;
+      default:
+        continue;
+    }
+    MOZ_ASSERT(AOTStubArtifactKind(CacheKind(key.cacheKind)) == reader.kind());
 
     CacheIRStubInfo* stubInfo = CacheIRStubInfo::NewFromSerialized(
         CacheKind(key.cacheKind), ICStubEngine::Baseline, md.makesGCCalls,
@@ -378,7 +392,7 @@ JitCode* LoadAOTICStub(JSContext* cx, CacheKind kind,
                        const CacheIRWriter& writer,
                        CacheIRStubInfo** stubInfo) {
   const AOTPolicy& policy = cx->runtime()->jitRuntime()->aotPolicy();
-  if (!policy.shouldLoad(AOTBaselineArtifactKind::InlineCacheStub)) {
+  if (!policy.shouldLoad(AOTStubArtifactKind(kind))) {
     return nullptr;
   }
   JitCode* code = LookupAOTICStub(cx, kind, writer, stubInfo);

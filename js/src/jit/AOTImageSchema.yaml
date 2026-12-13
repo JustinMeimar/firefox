@@ -20,6 +20,7 @@
 #
 # The key holds exactly the inputs the generated code depends on that the
 # context does not already cover. An artifact without a key has one variant.
+# Kinds laid out alike share their records through YAML anchors.
 # The context holds the process wide inputs, recorded once per image.
 #
 # The format version is a hash of the derived layout, so it never needs a
@@ -160,7 +161,7 @@ artifacts:
       the trailing field-type table are used to reconstruct a
       CacheIRStubInfo; the resulting CacheIRStubKey names the image
       text range in the per-zone stub map.
-    key:
+    key: &ICStubKey
       cpp_type: "js::jit::AOTICStubKey"
       fields:
         - u8: cacheKind
@@ -168,8 +169,18 @@ artifacts:
       arrays:
         - uint8_t: cacheIRCode
         - uint8_t: fieldTypes
-    metadata:
+    metadata: &ICStubMetadata
       cpp_type: "js::jit::AOTICStubMetadata"
       fields:
         - bool: makesGCCalls
         - u8: localTracingSlots
+
+  SuperStub:
+    filename_prefix: superstub
+    doc: |
+      One AOT-compiled SuperStub, which runs the stubs of the ICs of a
+      SuperStub region in one, keyed and installed as an InlineCacheStub.
+      Which stubs of the region's chains it continues in on failure is
+      set when it attaches.
+    key: *ICStubKey
+    metadata: *ICStubMetadata

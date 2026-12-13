@@ -200,7 +200,8 @@ bool AOTBaselineArtifactRecorder::record(JSContext* cx, JitCode* code,
   auto path = JS_smprintf("%s/%s-%s.aotb", directory_.c_str(),
                           AOTBaselineArtifactPrefix(kind), idHex);
   if (!path) {
-    if (kind != AOTBaselineArtifactKind::InlineCacheStub) {
+    if (kind != AOTBaselineArtifactKind::InlineCacheStub &&
+        kind != AOTBaselineArtifactKind::SuperStub) {
       ReportOutOfMemory(cx);
     }
     return false;
@@ -356,6 +357,13 @@ bool AOTBaselineArtifactRecorder::recordICStub(JSContext* cx, JitCode* code,
                 EncodeMetadata_InlineCacheStub(md));
 }
 
+bool AOTBaselineArtifactRecorder::recordSuperStub(
+    JSContext* cx, JitCode* code, const AOTICStubKey& key,
+    const AOTICStubMetadata& md) {
+  return record(cx, code, AOTBaselineArtifactKind::SuperStub, 0,
+                EncodeKey_SuperStub(key), EncodeMetadata_SuperStub(md));
+}
+
 bool CaptureAOTBaselineInterpreter(JSContext* cx) {
   JitRuntime* jrt = cx->runtime()->jitRuntime();
   if (jrt->baselineInterpreter().code()->isImageCode() ||
@@ -430,8 +438,7 @@ bool CaptureAOTBaselineScript(JSContext* cx, const BaselineSnapshot& snapshot) {
 bool CaptureAOTICStub(JSContext* cx, CacheKind kind,
                       const CacheIRWriter& writer, uint32_t stubDataOffset) {
   JitRuntime* jrt = cx->runtime()->jitRuntime();
-  if (!jrt->aotPolicy().shouldCapture(
-          AOTBaselineArtifactKind::InlineCacheStub)) {
+  if (!jrt->aotPolicy().shouldCapture(AOTStubArtifactKind(kind))) {
     return true;
   }
 
@@ -469,7 +476,9 @@ bool CaptureAOTICStub(JSContext* cx, CacheKind kind,
       .makesGCCalls = compiler.makesGCCalls(),
       .localTracingSlots = code->localTracingSlots(),
   };
-  return recorder->recordICStub(cx, code, key, md);
+  return kind == CacheKind::SuperStub
+             ? recorder->recordSuperStub(cx, code, key, md)
+             : recorder->recordICStub(cx, code, key, md);
 }
 
 }  // namespace js::jit
