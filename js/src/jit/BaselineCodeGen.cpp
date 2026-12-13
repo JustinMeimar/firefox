@@ -229,6 +229,20 @@ bool BaselineIndirections::has(uintptr_t value) const {
   return indirections_.has(value) || isBytecode(value);
 }
 
+// The macro assembler may hold its scratch register around an indirect load,
+// which unboxObject takes on some platforms, so the loads unbox objects
+// without it.
+static void LoadUnboxedObject(MacroAssembler& masm, const Address& src,
+                              Register dest) {
+#ifdef JS_PUNBOX64
+  masm.loadPtr(src, dest);
+  masm.lshiftPtr(Imm32(64 - JSVAL_TAG_SHIFT), dest);
+  masm.rshiftPtr(Imm32(64 - JSVAL_TAG_SHIFT), dest);
+#else
+  masm.unboxObject(src, dest);
+#endif
+}
+
 void BaselineIndirections::load(MacroAssembler& masm, uintptr_t value,
                                 Register dest) const {
   if (auto p = indirections_.lookup(value)) {
@@ -269,8 +283,8 @@ void BaselineIndirections::load(MacroAssembler& masm, Indirection indirection,
       masm.loadPtr(Address(dest, PrivateScriptData::offsetOfGCThings() +
                                      index * sizeof(JS::GCCellPtr)),
                    dest);
-      uintptr_t tag = script_->gcthings()[index].unsafeAsUIntPtr() &
-                      JS::OutOfLineTraceKindMask;
+      uintptr_t tag = std::min(uintptr_t(script_->gcthings()[index].kind()),
+                               JS::OutOfLineTraceKindMask);
       if (tag) {
         masm.xorPtr(Imm32(int32_t(tag)), dest);
       }
@@ -281,7 +295,7 @@ void BaselineIndirections::load(MacroAssembler& masm, Indirection indirection,
       masm.loadPtr(Address(FramePointer,
                            BaselineFrame::reverseOffsetOfEnvironmentChain()),
                    dest);
-      masm.loadPtr(Address(dest, JSObject::offsetOfShape()), dest);
+      masm.loadObjShapeUnsafe(dest, dest);
       masm.loadPtr(Address(dest, Shape::offsetOfBaseShape()), dest);
       masm.loadPtr(Address(dest, BaseShape::offsetOfRealm()), dest);
       return;
@@ -295,7 +309,8 @@ void BaselineIndirections::load(MacroAssembler& masm, Indirection indirection,
       return;
     case Kind::GlobalThis:
       load(masm, {Kind::GlobalLexicalEnvironment}, dest);
-      masm.unboxObject(
+      LoadUnboxedObject(
+          masm,
           Address(dest,
                   GlobalLexicalEnvironmentObject::offsetOfThisValueSlot()),
           dest);
@@ -308,8 +323,9 @@ void BaselineIndirections::load(MacroAssembler& masm, Indirection indirection,
     case Kind::NamedLambdaTemplate:
       if (hasCallObject_) {
         load(masm, {Kind::CallObjectTemplate}, dest);
-        masm.unboxObject(
-            Address(dest, CallObject::offsetOfEnclosingEnvironment()), dest);
+        LoadUnboxedObject(
+            masm, Address(dest, CallObject::offsetOfEnclosingEnvironment()),
+            dest);
       } else {
         load(masm, {Kind::JitScript}, dest);
         masm.loadPtr(Address(dest, JitScript::offsetOfTemplateEnvironment()),
@@ -318,16 +334,16 @@ void BaselineIndirections::load(MacroAssembler& masm, Indirection indirection,
       return;
     case Kind::CallObjectTemplateShape:
       load(masm, {Kind::CallObjectTemplate}, dest);
-      masm.loadPtr(Address(dest, JSObject::offsetOfShape()), dest);
+      masm.loadObjShapeUnsafe(dest, dest);
       return;
     case Kind::NamedLambdaTemplateShape:
       load(masm, {Kind::NamedLambdaTemplate}, dest);
-      masm.loadPtr(Address(dest, JSObject::offsetOfShape()), dest);
+      masm.loadObjShapeUnsafe(dest, dest);
       return;
     case Kind::NamedLambdaTemplateCallee:
       load(masm, {Kind::NamedLambdaTemplate}, dest);
-      masm.unboxObject(Address(dest, NamedLambdaObject::offsetOfLambdaSlot()),
-                       dest);
+      LoadUnboxedObject(
+          masm, Address(dest, NamedLambdaObject::offsetOfLambdaSlot()), dest);
       return;
   }
   MOZ_CRASH("unexpected indirection");
