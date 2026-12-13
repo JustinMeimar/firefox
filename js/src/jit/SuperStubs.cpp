@@ -68,6 +68,9 @@ bool jit::InitSuperStubRegions(JSContext* cx, JSScript* script,
                                BaselineScript* baselineScript,
                                mozilla::Span<const SuperStubRegion> regions) {
   ICScript* icScript = script->jitScript()->icScript();
+  if (!regions.empty() && !icScript->ensureSuperStubEntries(cx, script)) {
+    return false;
+  }
   if (icScript->numSuperStubEntries() > 0) {
     gc::AutoMarkingLock lock(cx->zone(), icScript->markingLock());
     for (uint32_t i = icScript->numICEntries(); i < icScript->numAllICEntries();
@@ -231,19 +234,11 @@ jsbytecode* jit::NextSuperStubRegionStart(JSScript* script, jsbytecode* pc) {
   return nullptr;
 }
 
-uint32_t jit::NumSuperStubEntries(JSScript* script) {
+bool jit::SuperStubsEnabled() {
 #ifndef JS_CODEGEN_X64
-  return 0;
+  return false;
 #endif
-  if (!JitOptions.superStubs || JitOptions.enableICFramePointers) {
-    return 0;
-  }
-  uint32_t count = 0;
-  for (jsbytecode* pc = NextSuperStubRegionStart(script, script->code()); pc;
-       pc = NextSuperStubRegionStart(script, pc + GetBytecodeLength(pc))) {
-    count++;
-  }
-  return count;
+  return JitOptions.superStubs && !JitOptions.enableICFramePointers;
 }
 
 // Whether a SuperStub can take in the stub for an op of the form.
@@ -286,19 +281,23 @@ static ICCacheIRStub* SingleStub(ICScript* icScript, JSScript* script,
 
 bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
                                SuperStubRegionVector& regions) {
-  if (script->jitScript()->icScript()->numSuperStubEntries() == 0) {
+  if (!SuperStubsEnabled()) {
     return true;
   }
   ICScript* icScript = script->jitScript()->icScript();
+  auto isGeneric = [&](jsbytecode* pc) {
+    return icScript->superStubEntries() &&
+           icScript
+                   ->fallbackStub(
+                       icScript->superStubEntryIndex(script->pcToOffset(pc)))
+                   ->state()
+                   .mode() == ICState::Mode::Generic;
+  };
   jsbytecode* end = script->codeEnd();
   for (jsbytecode* pc = NextSuperStubRegionStart(script, script->code()); pc;
        pc = NextSuperStubRegionStart(script, pc)) {
     if (!SingleStub(icScript, script, pc, GetSuperStubForm(script, pc)) ||
-        icScript
-                ->fallbackStub(
-                    icScript->superStubEntryIndex(script->pcToOffset(pc)))
-                ->state()
-                .mode() == ICState::Mode::Generic) {
+        isGeneric(pc)) {
       pc += GetBytecodeLength(pc);
       continue;
     }
@@ -332,7 +331,7 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
       return false;
     }
   }
-  return true;
+  return regions.empty() || icScript->ensureSuperStubEntries(cx, script);
 }
 
 namespace {

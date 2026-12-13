@@ -425,23 +425,51 @@ void ICScript::initICEntries(JSContext* cx, JSScript* script) {
     new (stub) ICFallbackStub(offset, stubCode);
   }
 
+  // Assert all ICEntries have been initialized.
   MOZ_ASSERT(icEntryIndex == numICEntries());
+}
 
-  // Then the entries of the ops that can start a region for one SuperStub.
-  if (numSuperStubEntries() > 0) {
-    TrampolinePtr stubCode = fallbackCode.addr(BaselineICFallbackKind::SuperStub);
-    for (jsbytecode* pc = NextSuperStubRegionStart(script, script->code()); pc;
-         pc = NextSuperStubRegionStart(script, pc + GetBytecodeLength(pc))) {
-      ICEntry& entryRef = this->icEntry(icEntryIndex);
-      ICFallbackStub* stub = fallbackStub(icEntryIndex);
-      icEntryIndex++;
-      new (&entryRef) ICEntry(stub);
-      new (stub) ICFallbackStub(script->pcToOffset(pc), stubCode);
+UniquePtr<SuperStubEntries> SuperStubEntries::New(JSContext* cx,
+                                                  JSScript* script) {
+  Vector<uint32_t, 16, SystemAllocPolicy> offsets;
+  for (jsbytecode* pc = NextSuperStubRegionStart(script, script->code()); pc;
+       pc = NextSuperStubRegionStart(script, pc + GetBytecodeLength(pc))) {
+    if (!offsets.append(script->pcToOffset(pc))) {
+      ReportOutOfMemory(cx);
+      return nullptr;
     }
   }
+  MOZ_ASSERT(!offsets.empty());
 
-  // Assert all ICEntries have been initialized.
-  MOZ_ASSERT(icEntryIndex == numAllICEntries());
+  void* raw = cx->pod_malloc<uint8_t>(sizeFor(offsets.length()));
+  if (!raw) {
+    return nullptr;
+  }
+  UniquePtr<SuperStubEntries> entries(
+      new (raw) SuperStubEntries(offsets.length()));
+  TrampolinePtr stubCode =
+      cx->runtime()->jitRuntime()->baselineICFallbackCode().addr(
+          BaselineICFallbackKind::SuperStub);
+  for (uint32_t i = 0; i < offsets.length(); i++) {
+    ICFallbackStub* stub = entries->fallbackStubs() + i;
+    new (&entries->icEntries()[i]) ICEntry(stub);
+    new (stub) ICFallbackStub(offsets[i], stubCode);
+  }
+  return entries;
+}
+
+bool ICScript::ensureSuperStubEntries(JSContext* cx, JSScript* script) {
+  if (superStubEntries_ || !SuperStubsEnabled() ||
+      !NextSuperStubRegionStart(script, script->code())) {
+    return true;
+  }
+  UniquePtr<SuperStubEntries> entries = SuperStubEntries::New(cx, script);
+  if (!entries) {
+    return false;
+  }
+  gc::AutoMarkingLock lock(cx->zone(), markingLock());
+  superStubEntries_ = std::move(entries);
+  return true;
 }
 
 uint32_t ICScript::superStubEntryIndex(uint32_t pcOffset) {

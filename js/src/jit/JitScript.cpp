@@ -16,7 +16,6 @@
 #include "jit/IonScript.h"
 #include "jit/JitFrames.h"
 #include "jit/JitSpewer.h"
-#include "jit/SuperStubs.h"
 #include "jit/ScriptFromCalleeToken.h"
 #include "jit/ShapeList.h"
 #include "jit/TrialInlining.h"
@@ -40,15 +39,14 @@ using namespace js::jit;
 using mozilla::CheckedInt;
 
 JitScript::JitScript(JSScript* script, Offset fallbackStubsOffset,
-                     Offset endOffset, uint32_t numSuperStubEntries,
-                     const char* profileString)
+                     Offset endOffset, const char* profileString)
     : profileString_(profileString),
       owningScript_(script),
       endOffset_(endOffset),
       icScript_(script->getWarmUpCount(),
                 fallbackStubsOffset - offsetOfICScript(),
                 endOffset - offsetOfICScript(),
-                /*depth=*/0, script->length(), numSuperStubEntries) {
+                /*depth=*/0, script->length()) {
   // Ensure the baselineScript_ and ionScript_ fields match the BaselineDisabled
   // and IonDisabled script flags.
   if (!script->canBaselineCompile()) {
@@ -111,9 +109,7 @@ bool JSScript::createJitScript(JSContext* cx) {
       "icScript_ must be the last field");
 
   // Calculate allocation size.
-  uint32_t numSuperStubEntries = NumSuperStubEntries(this);
-  CheckedInt<uint32_t> numEntries =
-      CheckedInt<uint32_t>(numICEntries()) + numSuperStubEntries;
+  CheckedInt<uint32_t> numEntries = numICEntries();
   CheckedInt<uint32_t> allocSize = sizeof(JitScript);
   allocSize += numEntries * sizeof(ICEntry);
   allocSize += numEntries * sizeof(ICFallbackStub);
@@ -133,7 +129,7 @@ bool JSScript::createJitScript(JSContext* cx) {
 
   UniquePtr<JitScript> jitScript(
       new (raw) JitScript(this, fallbackStubsOffset, allocSize.value(),
-                          numSuperStubEntries, profileString));
+                          profileString));
 
   // Sanity check the length computation.
   MOZ_ASSERT(jitScript->numICEntries() == numICEntries());
@@ -968,6 +964,9 @@ void JitScript::addSizeOfIncludingThis(mozilla::MallocSizeOf mallocSizeOf,
     // JitScript.
     if (script != &icScript_) {
       *data += mallocSizeOf(script);
+    }
+    if (script->superStubEntries()) {
+      *data += mallocSizeOf(script->superStubEntries());
     }
 
     // |data| already includes the LifoAlloc and Vector, so use

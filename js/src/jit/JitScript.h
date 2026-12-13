@@ -117,11 +117,54 @@ static IonScript* const IonCompilingScriptPtr =
  * See ICScript::purgeStubs and ICScript::purgeInactiveICScripts.
  */
 
+// The entries of the ops of a script that can start a region for one
+// SuperStub, in bytecode order. An ICScript makes them only once its script
+// has Baseline code with regions, as most scripts never get that far.
+class alignas(uintptr_t) SuperStubEntries final
+    : public TrailingArray<SuperStubEntries> {
+  uint32_t numEntries_;
+
+  Offset fallbackStubsOffset() const {
+    return sizeof(SuperStubEntries) + numEntries_ * sizeof(ICEntry);
+  }
+
+ public:
+  explicit SuperStubEntries(uint32_t numEntries) : numEntries_(numEntries) {}
+
+  static js::UniquePtr<SuperStubEntries> New(JSContext* cx,
+                                             JSScript* script);
+
+  uint32_t numEntries() const { return numEntries_; }
+
+  ICEntry* icEntries() {
+    return offsetToPointer<ICEntry>(sizeof(SuperStubEntries));
+  }
+  ICFallbackStub* fallbackStubs() {
+    return offsetToPointer<ICFallbackStub>(fallbackStubsOffset());
+  }
+
+  bool hasStub(const ICFallbackStub* stub) {
+    return stub >= fallbackStubs() && stub < fallbackStubs() + numEntries_;
+  }
+  bool hasEntry(const ICEntry* entry) {
+    return entry >= icEntries() && entry < icEntries() + numEntries_;
+  }
+
+  static constexpr size_t offsetOfFirstStub(uint32_t index) {
+    return sizeof(SuperStubEntries) + index * sizeof(ICEntry) +
+           ICEntry::offsetOfFirstStub();
+  }
+
+  static size_t sizeFor(uint32_t numEntries) {
+    return sizeof(SuperStubEntries) +
+           numEntries * (sizeof(ICEntry) + sizeof(ICFallbackStub));
+  }
+};
+
 class alignas(uintptr_t) ICScript final : public TrailingArray<ICScript> {
  public:
   ICScript(uint32_t warmUpCount, Offset fallbackStubsOffset, Offset endOffset,
            uint32_t depth, uint32_t bytecodeSize,
-           uint32_t numSuperStubEntries,
            InliningRoot* inliningRoot = nullptr)
       : inliningRoot_(inliningRoot),
         warmUpCount_(warmUpCount),
@@ -129,8 +172,7 @@ class alignas(uintptr_t) ICScript final : public TrailingArray<ICScript> {
         fallbackStubsOffset_(fallbackStubsOffset),
         endOffset_(endOffset),
         depth_(depth),
-        bytecodeSize_(bytecodeSize),
-        numSuperStubEntries_(numSuperStubEntries) {}
+        bytecodeSize_(bytecodeSize) {}
 
   ~ICScript();
 
@@ -138,24 +180,44 @@ class alignas(uintptr_t) ICScript final : public TrailingArray<ICScript> {
 
   void initICEntries(JSContext* cx, JSScript* script);
 
+  // Makes the entries of the ops that can start a region, if the script has
+  // such ops and doesn't have them yet.
+  [[nodiscard]] bool ensureSuperStubEntries(JSContext* cx, JSScript* script);
+
   ICEntry& icEntry(size_t index) {
     MOZ_ASSERT(index < numAllICEntries());
+    if (index >= numICEntries()) {
+      return superStubEntries_->icEntries()[index - numICEntries()];
+    }
     return icEntries()[index];
   }
 
   ICFallbackStub* fallbackStub(size_t index) {
     MOZ_ASSERT(index < numAllICEntries());
+    if (index >= numICEntries()) {
+      return superStubEntries_->fallbackStubs() + (index - numICEntries());
+    }
     return fallbackStubs() + index;
   }
 
+  uint32_t icEntryIndex(const ICFallbackStub* stub) {
+    if (superStubEntries_ && superStubEntries_->hasStub(stub)) {
+      return numICEntries() + (stub - superStubEntries_->fallbackStubs());
+    }
+    MOZ_ASSERT(size_t(stub - fallbackStubs()) < numICEntries());
+    return stub - fallbackStubs();
+  }
+
   ICEntry* icEntryForStub(const ICFallbackStub* stub) {
-    size_t index = stub - fallbackStubs();
-    MOZ_ASSERT(index < numAllICEntries());
-    return &icEntry(index);
+    return &icEntry(icEntryIndex(stub));
   }
   ICFallbackStub* fallbackStubForICEntry(const ICEntry* entry) {
+    if (superStubEntries_ && superStubEntries_->hasEntry(entry)) {
+      return fallbackStub(numICEntries() +
+                          (entry - superStubEntries_->icEntries()));
+    }
     size_t index = entry - icEntries();
-    MOZ_ASSERT(index < numAllICEntries());
+    MOZ_ASSERT(index < numICEntries());
     return fallbackStub(index);
   }
 
@@ -180,17 +242,25 @@ class alignas(uintptr_t) ICScript final : public TrailingArray<ICScript> {
   static constexpr Offset offsetOfDepth() { return offsetof(ICScript, depth_); }
 
   static constexpr Offset offsetOfICEntries() { return sizeof(ICScript); }
-  // The entries of the script's ops with ICs, in bytecode order.
-  uint32_t numICEntries() const {
-    return numAllICEntries() - numSuperStubEntries_;
+  static constexpr Offset offsetOfSuperStubEntries() {
+    return offsetof(ICScript, superStubEntries_);
   }
 
-  // Those entries followed by one for each op that can start a region of
-  // ops for one SuperStub, in bytecode order.
-  uint32_t numAllICEntries() const {
+  // The entries of the script's ops with ICs, in bytecode order.
+  uint32_t numICEntries() const {
     return numElements<ICEntry>(icEntriesOffset(), fallbackStubsOffset());
   }
-  uint32_t numSuperStubEntries() const { return numSuperStubEntries_; }
+
+  // Those entries followed by the SuperStub entries, if made.
+  uint32_t numAllICEntries() const {
+    return numICEntries() + numSuperStubEntries();
+  }
+  uint32_t numSuperStubEntries() const {
+    return superStubEntries_ ? superStubEntries_->numEntries() : 0;
+  }
+  SuperStubEntries* superStubEntries() const {
+    return superStubEntries_.get();
+  }
 
   // The index of the entry of the region starting at the pc offset.
   uint32_t superStubEntryIndex(uint32_t pcOffset);
@@ -281,7 +351,7 @@ class alignas(uintptr_t) ICScript final : public TrailingArray<ICScript> {
   // Bytecode size of the JSScript corresponding to this ICScript.
   uint32_t bytecodeSize_;
 
-  uint32_t numSuperStubEntries_;
+  js::UniquePtr<SuperStubEntries> superStubEntries_;
 
   // Lock used to synchronise mutation during concurrent marking.
   gc::MarkingLock markingLock_;
@@ -419,7 +489,7 @@ class alignas(uintptr_t) JitScript final
 
  public:
   JitScript(JSScript* script, Offset fallbackStubsOffset, Offset endOffset,
-            uint32_t numSuperStubEntries, const char* profileString);
+            const char* profileString);
 
   ~JitScript();
 

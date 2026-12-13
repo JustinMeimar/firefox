@@ -7450,8 +7450,12 @@ bool BaselineCompiler::emitSuperStubSite(SuperStubRegion& region) {
   uint32_t start = masm.currentOffset();
   int64_t emitStart = handler.monoStats() ? MonoStatsNowNs() : 0;
   masm.loadPtr(frame.addressOfICScript(), ICStubReg);
-  masm.loadPtr(Address(ICStubReg, ICScript::offsetOfFirstStub(entryIndex)),
+  masm.loadPtr(Address(ICStubReg, ICScript::offsetOfSuperStubEntries()),
                ICStubReg);
+  masm.loadPtr(
+      Address(ICStubReg, SuperStubEntries::offsetOfFirstStub(
+                             entryIndex - icScript->numICEntries())),
+      ICStubReg);
   CodeOffset returnOffset;
   EmitCallIC(masm, &returnOffset);
   if (!handler.retAddrEntries().emplaceBack(

@@ -219,8 +219,7 @@ bool JitHintsMap::shouldTransitionMegamorphic(JSScript* script,
     return false;
   }
 
-  ICEntry* icEntry = icScript->icEntryForStub(stub);
-  uint32_t index = icEntry - icScript->icEntries();
+  uint32_t index = icScript->icEntryIndex(stub);
 
   if (index >= hint->numICModeHints()) {
     return false;

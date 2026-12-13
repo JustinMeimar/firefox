@@ -818,9 +818,7 @@ ICScript* TrialInliner::createInlinedICScript(JSScript* targetScript,
   // successfully allocated an ICScript with this number of entries
   // when creating the JitScript for the target function, and we
   // checked for overflow then.
-  uint32_t numSuperStubEntries =
-      targetScript->jitScript()->icScript()->numSuperStubEntries();
-  uint32_t numEntries = targetScript->numICEntries() + numSuperStubEntries;
+  uint32_t numEntries = targetScript->numICEntries();
   uint32_t fallbackStubsOffset =
       sizeof(ICScript) + numEntries * sizeof(ICEntry);
   uint32_t allocSize =
@@ -837,10 +835,12 @@ ICScript* TrialInliner::createInlinedICScript(JSScript* targetScript,
   uint32_t depth = icScript_->depth() + 1;
   UniquePtr<ICScript> inlinedICScript(
       new (raw) ICScript(initialWarmUpCount, fallbackStubsOffset, allocSize,
-                         depth, targetScript->length(), numSuperStubEntries,
-                         root));
+                         depth, targetScript->length(), root));
 
   inlinedICScript->initICEntries(cx(), targetScript);
+  if (!inlinedICScript->ensureSuperStubEntries(cx(), targetScript)) {
+    return nullptr;
+  }
 
   uint32_t pcOffset = loc.bytecodeToOffset(script_);
   ICScript* result = inlinedICScript.get();

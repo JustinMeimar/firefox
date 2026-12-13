@@ -144,8 +144,7 @@ struct SuperStubRegion {
 
 using SuperStubRegionVector = Vector<SuperStubRegion, 0, SystemAllocPolicy>;
 
-// The number of IC entries a script has for ops that can start a region.
-uint32_t NumSuperStubEntries(JSScript* script);
+bool SuperStubsEnabled();
 
 // The first op from pc on that can start a region, if any: it has an IC a
 // region takes in, and cheap ops lead from it to another.
