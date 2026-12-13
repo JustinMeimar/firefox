@@ -739,15 +739,19 @@ void jit::SuperStubFailure(BaselineFrame* frame, uintptr_t* regs) {
         values[i];
   }
 
+  regs[StackPointer.code()] = uintptr_t(entryStack);
   ICCacheIRStub* failed =
       reinterpret_cast<ICStub*>(regs[ICStubReg.code()])->toCacheIRStub();
+  SuperStubTrailer* trailer = GetSuperStubTrailer(failed);
+  if (ICCacheIRStub* tail = trailer->tails()[icIndex]) {
+    regs[ICStubReg.code()] = uintptr_t(tail);
+    return;
+  }
+
   ICStub* fallback = failed;
   while (!fallback->isFallback()) {
     fallback = fallback->toCacheIRStub()->next();
   }
-  regs[StackPointer.code()] = uintptr_t(entryStack);
-
-  SuperStubTrailer* trailer = GetSuperStubTrailer(failed);
   uint32_t ic = trailer->firstIC + icIndex;
   JSScript* script = frame->script();
   const SuperStubRegion& region = script->baselineScript()->superStubRegion(
@@ -1503,7 +1507,7 @@ void JitRuntime::generateSuperStubFailureStub(MacroAssembler& masm) {
   masm.passABIArg(regsPtr);
   masm.callWithABI<Fn, SuperStubFailure>();
 
-  // Enter the fallback as the SuperStub's call did.
+  // Enter the tail or the fallback as the SuperStub's call did.
   masm.loadPtr(Address(StackPointer, ICStubReg.code() * sizeof(uintptr_t)),
                ICStubReg);
   masm.loadStackPtr(

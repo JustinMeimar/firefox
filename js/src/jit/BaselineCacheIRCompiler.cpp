@@ -294,13 +294,7 @@ JitCode* BaselineCacheIRCompiler::compile() {
   perfSpewer_.recordOffset(masm, "FailurePath");
 
   for (size_t i = 0; i < failurePaths.length(); i++) {
-    // Failures of a SuperStub after it wrote the frame or the heap can't go
-    // to the next stub, but continue in its fallback.
-    if (!superStubFailures_.empty() &&
-        !superStubFailsToNextStub_[superStubICOfFailure(i)]) {
-      if (!emitSuperStubFailure(i)) {
-        return nullptr;
-      }
+    if (continuesInFallback(i)) {
       continue;
     }
     if (!emitFailurePath(i)) {
@@ -310,6 +304,9 @@ JitCode* BaselineCacheIRCompiler::compile() {
       PopICFrameRegs(masm);
     }
     EmitStubGuardFailure(masm);
+  }
+  if (!superStubFailures_.empty() && !emitSuperStubFailures()) {
+    return nullptr;
   }
 
   perfSpewer_.endRecording();
@@ -335,129 +332,71 @@ size_t BaselineCacheIRCompiler::superStubICOfFailure(size_t index) const {
   return ic;
 }
 
-// Calls the trampoline that continues in the fallback, with the state of the
-// failure written after the call.
-bool BaselineCacheIRCompiler::emitSuperStubFailure(size_t index) {
-  FailurePath& failure = failurePaths[index];
-  size_t ic = superStubICOfFailure(index);
-  size_t valuesStart = superStubValuesStarts_[ic];
-  size_t valuesEnd = ic + 1 < superStubValuesStarts_.length()
-                         ? superStubValuesStarts_[ic + 1]
-                         : superStubValues_.length();
-
-  CompactBufferWriter state;
-  if (!EncodeSuperStubFailure(
-          state, failure.stackPushed(), uint32_t(ic),
-          mozilla::Span(superStubValues_.begin() + valuesStart,
-                        superStubValues_.begin() + valuesEnd),
-          failure.inputs())) {
-    return false;
-  }
-
-  masm.bind(failure.label());
-#ifdef JS_CODEGEN_X64
-  // Jump to the IC's tail if it has one, with the stack values written to the
-  // frame and the stack as the SuperStub was entered.
-  Label noTail;
-  Address tail(ICStubReg, stubDataOffset_ + writer_.stubDataSize() +
-                              SuperStubTrailer::offsetOfTail(ic));
-  {
-    ScratchRegisterScope scratch(masm);
-    masm.loadPtr(tail, scratch);
-    masm.branchTestPtr(Assembler::Zero, scratch, scratch, &noTail);
-  }
-  if (!emitSuperStubStackValues(failure, valuesStart, valuesEnd)) {
-    return false;
-  }
-  masm.addToStackPtr(Imm32(failure.stackPushed()));
-  masm.loadPtr(tail, ICStubReg);
-  masm.jump(Address(ICStubReg, ICStub::offsetOfStubCode()));
-  masm.bind(&noTail);
-#endif
-  masm.call(cx_->runtime()->jitRuntime()->superStubFailure());
-  uint32_t length = state.length();
-  masm.writeRawData(reinterpret_cast<const uint8_t*>(&length), sizeof(length));
-  masm.writeRawData(state.buffer(), length);
-  return true;
+// Failures of a SuperStub after it wrote the frame or the heap can't go to
+// the next stub, but continue in its fallback or in a tail.
+bool BaselineCacheIRCompiler::continuesInFallback(size_t index) const {
+  return !superStubFailures_.empty() &&
+         !superStubFailsToNextStub_[superStubICOfFailure(index)];
 }
 
-#ifdef JS_CODEGEN_X64
-// Writes the stack values the region changed to the frame, those in registers
-// first so that the others can use any register.
-bool BaselineCacheIRCompiler::emitSuperStubStackValues(
-    const FailurePath& failure, size_t valuesStart, size_t valuesEnd) {
-  uint32_t stackPushed = failure.stackPushed();
-  auto frameAddress = [&](uint32_t belowPeak) {
-    MOZ_ASSERT(belowPeak > 0);
-    return Address(masm.getStackPointer(),
-                   stackPushed + sizeof(uintptr_t) +
-                       (belowPeak - 1) * sizeof(Value));
+// Calls the trampoline with the state of the failure written after the call,
+// one call for the failures leaving the same state.
+bool BaselineCacheIRCompiler::emitSuperStubFailures() {
+  struct State {
+    size_t start;
+    size_t length;
   };
-  auto stackAddress = [&](uint32_t offset) {
-    return Address(masm.getStackPointer(), stackPushed - offset);
-  };
-  auto storeHighTag = [&](JSValueType type, const Address& dest) {
-    masm.store32(Imm32(int32_t(JSVAL_TYPE_TO_SHIFTED_TAG(type) >> 32)),
-                 Address(dest.base, dest.offset + sizeof(int32_t)));
-  };
-  auto isInt32Sized = [](JSValueType type) {
-    return type == JSVAL_TYPE_INT32 || type == JSVAL_TYPE_BOOLEAN;
-  };
-
-  for (size_t i = valuesStart; i < valuesEnd; i++) {
-    const OperandLocation& loc = failure.input(i - valuesStart);
-    Address dest = frameAddress(superStubValues_[i]);
-    switch (loc.kind()) {
-      case OperandLocation::ValueReg:
-        masm.storeValue(loc.valueReg(), dest);
-        break;
-      case OperandLocation::PayloadReg:
-        if (isInt32Sized(loc.payloadType())) {
-          masm.store32(loc.payloadReg(), dest);
-          storeHighTag(loc.payloadType(), dest);
-        } else {
-          masm.storeValue(loc.payloadType(), loc.payloadReg(), dest);
+  CompactBufferWriter encoded;
+  Vector<State, 8, SystemAllocPolicy> states;
+  Vector<size_t, 16, SystemAllocPolicy> stateOfFailure;
+  for (size_t i = 0; i < failurePaths.length(); i++) {
+    size_t state = SIZE_MAX;
+    if (continuesInFallback(i)) {
+      FailurePath& failure = failurePaths[i];
+      size_t ic = superStubICOfFailure(i);
+      size_t valuesStart = superStubValuesStarts_[ic];
+      size_t valuesEnd = ic + 1 < superStubValuesStarts_.length()
+                             ? superStubValuesStarts_[ic + 1]
+                             : superStubValues_.length();
+      size_t start = encoded.length();
+      if (!EncodeSuperStubFailure(
+              encoded, failure.stackPushed(), uint32_t(ic),
+              mozilla::Span(superStubValues_.begin() + valuesStart,
+                            superStubValues_.begin() + valuesEnd),
+              failure.inputs())) {
+        return false;
+      }
+      State encodedState{start, encoded.length() - start};
+      for (state = 0; state < states.length(); state++) {
+        if (states[state].length == encodedState.length &&
+            !memcmp(encoded.buffer() + states[state].start,
+                    encoded.buffer() + start, encodedState.length)) {
+          break;
         }
-        break;
-      case OperandLocation::Constant:
-        MOZ_ASSERT(!loc.constant().isGCThing());
-        masm.storeValue(loc.constant(), dest);
-        break;
-      case OperandLocation::PayloadStack:
-      case OperandLocation::ValueStack:
-        break;
-      default:
-        MOZ_CRASH("Unexpected location of a SuperStub stack value");
+      }
+      if (state == states.length() && !states.append(encodedState)) {
+        return false;
+      }
+    }
+    if (!stateOfFailure.append(state)) {
+      return false;
     }
   }
 
-  AllocatableGeneralRegisterSet regs = BaselineICAvailableGeneralRegs(0);
-  Register temp = regs.takeAny();
-  for (size_t i = valuesStart; i < valuesEnd; i++) {
-    const OperandLocation& loc = failure.input(i - valuesStart);
-    Address dest = frameAddress(superStubValues_[i]);
-    switch (loc.kind()) {
-      case OperandLocation::PayloadStack:
-        if (isInt32Sized(loc.payloadType())) {
-          masm.load32(stackAddress(loc.payloadStack()), temp);
-          masm.store32(temp, dest);
-          storeHighTag(loc.payloadType(), dest);
-        } else {
-          masm.loadPtr(stackAddress(loc.payloadStack()), temp);
-          masm.storeValue(loc.payloadType(), temp, dest);
-        }
-        break;
-      case OperandLocation::ValueStack:
-        masm.loadPtr(stackAddress(loc.valueStack()), temp);
-        masm.storePtr(temp, dest);
-        break;
-      default:
-        break;
+  for (size_t state = 0; state < states.length(); state++) {
+    for (size_t i = 0; i < failurePaths.length(); i++) {
+      if (stateOfFailure[i] == state) {
+        masm.bind(failurePaths[i].label());
+      }
     }
+    masm.call(cx_->runtime()->jitRuntime()->superStubFailure());
+    uint32_t length = states[state].length;
+    masm.writeRawData(reinterpret_cast<const uint8_t*>(&length),
+                      sizeof(length));
+    masm.writeRawData(encoded.buffer() + states[state].start, length);
   }
   return true;
 }
-#endif
 
 bool BaselineCacheIRCompiler::emitSuperStubIC(bool failsToNextStub) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);

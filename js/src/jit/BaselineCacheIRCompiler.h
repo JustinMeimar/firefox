@@ -123,12 +123,8 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
 
   Address superStubStackValueAddress(uint32_t belowPeak) const;
   size_t superStubICOfFailure(size_t index) const;
-  [[nodiscard]] bool emitSuperStubFailure(size_t index);
-#ifdef JS_CODEGEN_X64
-  [[nodiscard]] bool emitSuperStubStackValues(const FailurePath& failure,
-                                              size_t valuesStart,
-                                              size_t valuesEnd);
-#endif
+  bool continuesInFallback(size_t index) const;
+  [[nodiscard]] bool emitSuperStubFailures();
 
   // This register points to the baseline frame of the caller. It should only
   // be used before we enter a stub frame. This is normally the frame pointer
