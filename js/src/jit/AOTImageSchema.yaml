@@ -48,6 +48,7 @@ records:
     - bool: baselineJit
     - bool: baselineBatching
     - bool: disableInlining
+    - bool: superStubs
   AOTImageHeader:
     - u32: magic
     - u32: version

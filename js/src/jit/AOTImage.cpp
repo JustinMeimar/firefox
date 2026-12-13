@@ -47,6 +47,7 @@ AOTContext CurrentAOTContext() {
       .baselineJit = JitOptions.baselineJit,
       .baselineBatching = JitOptions.baselineBatching,
       .disableInlining = JitOptions.disableInlining,
+      .superStubs = JitOptions.superStubs,
   };
 }
 
