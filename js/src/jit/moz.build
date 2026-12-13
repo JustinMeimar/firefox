@@ -72,6 +72,7 @@ UNIFIED_SOURCES += [
     "MIR-wasm.cpp",
     "MIR.cpp",
     "MIRGraph.cpp",
+    "MonoStats.cpp",
     "MoveResolver.cpp",
     "PerfSpewer.cpp",
     "ProcessExecutableMemory.cpp",

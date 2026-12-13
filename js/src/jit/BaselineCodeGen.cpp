@@ -495,6 +495,9 @@ bool BaselineCompiler::compileImpl() {
 
   AutoCreatedBy acb(masm, "BaselineCompiler::compile");
 
+  handler.initMonoStats();
+  int64_t codegenStart = handler.monoStats() ? MonoStatsNowNs() : 0;
+
   perfSpewer_.startRecording(runtime);
   perfSpewer_.recordOffset(masm, "Prologue");
   if (!emitPrologue()) {
@@ -515,10 +518,15 @@ bool BaselineCompiler::compileImpl() {
 
   perfSpewer_.endRecording();
 
+  if (handler.monoStats()) {
+    handler.setMonoCodegenNs(MonoStatsNowNs() - codegenStart);
+  }
+
   return true;
 }
 
 bool BaselineCompiler::finishCompile(JSContext* cx) {
+  int64_t linkStart = handler.monoStats() ? MonoStatsNowNs() : 0;
   Rooted<JSScript*> script(cx, handler.script());
   bool shared = masm.sharing() != JitCodeSharing::Realm;
 
@@ -583,6 +591,12 @@ bool BaselineCompiler::finishCompile(JSContext* cx) {
   LogSuperStubRegions(script, handler.compiledSuperStubRegions());
   baselineScript->setSuperStubRegions(
       std::move(handler.compiledSuperStubRegions()));
+
+  if (handler.monoStats()) {
+    LogMonoCompile(script, baselineScript.get(), handler.compilingOffThread(),
+                   handler.monoCodegenNs(), MonoStatsNowNs() - linkStart,
+                   handler.monoStatsICs());
+  }
 
   // Compute native resume addresses for the script's resume offsets.
   baselineScript->computeResumeNativeOffsets(script, resumeOffsetEntries_);
@@ -995,6 +1009,9 @@ bool BaselineCompilerCodeGen::emitNextIC() {
     return false;
   }
 
+  uint32_t start = masm.currentOffset();
+  int64_t emitStart = handler.monoStats() ? MonoStatsNowNs() : 0;
+
   // Load stub pointer into ICStubReg.
   masm.loadPtr(frame.addressOfICScript(), ICStubReg);
   size_t firstStubOffset = ICScript::offsetOfFirstStub(entryIndex);
@@ -1008,6 +1025,15 @@ bool BaselineCompilerCodeGen::emitNextIC() {
     return false;
   }
 
+  if (handler.monoStats()) {
+    return handler.monoStatsICs().append(
+        MonoStatsIC{.entryIndex = entryIndex,
+                    .pcOffset = pcOffset,
+                    .start = start,
+                    .end = masm.currentOffset(),
+                    .emitNs = uint32_t(MonoStatsNowNs() - emitStart),
+                    .disposition = MonoICDisposition::Chain});
+  }
   return true;
 }
 
@@ -7425,6 +7451,8 @@ bool BaselineCompiler::emitSuperStubSite(SuperStubRegion& region) {
 
   ICScript* icScript = script->jitScript()->icScript();
   uint32_t entryIndex = icScript->superStubEntryIndex(region.startOffset);
+  uint32_t start = masm.currentOffset();
+  int64_t emitStart = handler.monoStats() ? MonoStatsNowNs() : 0;
   masm.loadPtr(frame.addressOfICScript(), ICStubReg);
   masm.loadPtr(Address(ICStubReg, ICScript::offsetOfFirstStub(entryIndex)),
                ICStubReg);
@@ -7432,6 +7460,16 @@ bool BaselineCompiler::emitSuperStubSite(SuperStubRegion& region) {
   EmitCallIC(masm, &returnOffset);
   if (!handler.retAddrEntries().emplaceBack(
           region.startOffset, RetAddrEntry::Kind::IC, returnOffset)) {
+    return false;
+  }
+  if (handler.monoStats() &&
+      !handler.monoStatsICs().append(
+          MonoStatsIC{.entryIndex = entryIndex,
+                      .pcOffset = region.startOffset,
+                      .start = start,
+                      .end = masm.currentOffset(),
+                      .emitNs = uint32_t(MonoStatsNowNs() - emitStart),
+                      .disposition = MonoICDisposition::SuperStub})) {
     return false;
   }
 
@@ -7723,6 +7761,7 @@ bool BaselineInterpreterGenerator::generate(JSContext* cx,
     if (!code) {
       return false;
     }
+    LogMonoCode(code->raw(), code->instructionsSize(), "blinterp", "-");
 
     // Register BaselineInterpreter code with the profiler's JitCode table.
     {

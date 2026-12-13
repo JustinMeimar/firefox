@@ -20,6 +20,7 @@
 #include "jit/JitScript.h"
 #include "jit/JitSpewer.h"
 #include "jit/JSJitFrameIter.h"
+#include "jit/MonoStats.h"
 #include "js/HashTable.h"
 #include "js/Printf.h"
 #include "vm/BytecodeIterator.h"
@@ -52,6 +53,7 @@ static FILE* SuperStubLog() {
 
 static void LogSuperStubEvent(JSScript* script, const char* event,
                               uint32_t startOffset, uint32_t a, uint32_t b) {
+  LogMonoSuperStubEvent(script, event, startOffset, a, b);
   FILE* log = SuperStubLog();
   if (!log) {
     return;

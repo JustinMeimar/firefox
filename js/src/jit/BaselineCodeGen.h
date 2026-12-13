@@ -10,6 +10,7 @@
 #include "jit/CompileWrappers.h"
 #include "jit/FixedList.h"
 #include "jit/MacroAssembler.h"
+#include "jit/MonoStats.h"
 #include "jit/PerfSpewer.h"
 #include "jit/SuperStubs.h"
 #include "js/HashTable.h"
@@ -360,6 +361,11 @@ class BaselineCompilerHandler {
 
   bool compilingOffThread_ = false;
 
+  // Diagnostics, see MonoStats.h.
+  bool monoStats_ = false;
+  Vector<MonoStatsIC, 0, SystemAllocPolicy> monoStatsICs_;
+  int64_t monoCodegenNs_ = 0;
+
   bool needsEnvAllocSite_ = false;
 
   const SourceLocationIterator& sourceLocationIterAtCurrentPc() const;
@@ -470,6 +476,16 @@ class BaselineCompilerHandler {
 
   bool compilingOffThread() const { return compilingOffThread_; }
   void setCompilingOffThread() { compilingOffThread_ = true; }
+
+  void initMonoStats() {
+    monoStats_ = MonoStatsEnabled() || MonoCodeMapEnabled();
+  }
+  bool monoStats() const { return monoStats_; }
+  Vector<MonoStatsIC, 0, SystemAllocPolicy>& monoStatsICs() {
+    return monoStatsICs_;
+  }
+  void setMonoCodegenNs(int64_t ns) { monoCodegenNs_ = ns; }
+  int64_t monoCodegenNs() const { return monoCodegenNs_; }
 
   bool addEnvAllocSite() {
     needsEnvAllocSite_ = true;

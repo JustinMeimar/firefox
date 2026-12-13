@@ -44,6 +44,7 @@
 #include "jit/Linker.h"
 #include "jit/LIR.h"
 #include "jit/Lowering.h"
+#include "jit/MonoStats.h"
 #include "jit/PerfSpewer.h"
 #include "jit/RangeAnalysis.h"
 #include "jit/ScalarReplacement.h"
@@ -268,6 +269,8 @@ bool JitRuntime::generateTrampolines(JSContext* cx) {
   }
 
   rangeRecorder.collectRangesForJitCode(trampolineCode_);
+  LogMonoCode(trampolineCode_->raw(), trampolineCode_->instructionsSize(),
+              "trampolines", "-");
 #ifdef MOZ_VTUNE
   vtune::MarkStub(trampolineCode_, "Trampolines");
 #endif
