@@ -147,9 +147,9 @@ using SuperStubRegionVector = Vector<SuperStubRegion, 0, SystemAllocPolicy>;
 // The number of IC entries a script has for ops that can start a region.
 uint32_t NumSuperStubEntries(JSScript* script);
 
-// Whether a region can start at the op: it has an IC a region takes in, and
-// cheap ops lead from it to another.
-bool CanStartSuperStubRegion(JSScript* script, jsbytecode* pc);
+// The first op from pc on that can start a region, if any: it has an IC a
+// region takes in, and cheap ops lead from it to another.
+jsbytecode* NextSuperStubRegionStart(JSScript* script, jsbytecode* pc);
 
 // Gives the script's new Baseline code its regions, discarding the SuperStubs
 // of an earlier compile's, which may have other extents.

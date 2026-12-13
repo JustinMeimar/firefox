@@ -430,15 +430,13 @@ void ICScript::initICEntries(JSContext* cx, JSScript* script) {
   // Then the entries of the ops that can start a region for one SuperStub.
   if (numSuperStubEntries() > 0) {
     TrampolinePtr stubCode = fallbackCode.addr(BaselineICFallbackKind::SuperStub);
-    for (BytecodeLocation loc : js::AllBytecodesIterable(script)) {
-      if (!CanStartSuperStubRegion(script, loc.toRawBytecode())) {
-        continue;
-      }
+    for (jsbytecode* pc = NextSuperStubRegionStart(script, script->code()); pc;
+         pc = NextSuperStubRegionStart(script, pc + GetBytecodeLength(pc))) {
       ICEntry& entryRef = this->icEntry(icEntryIndex);
       ICFallbackStub* stub = fallbackStub(icEntryIndex);
       icEntryIndex++;
       new (&entryRef) ICEntry(stub);
-      new (stub) ICFallbackStub(loc.bytecodeToOffset(script), stubCode);
+      new (stub) ICFallbackStub(script->pcToOffset(pc), stubCode);
     }
   }
 

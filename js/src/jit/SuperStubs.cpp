@@ -198,18 +198,24 @@ static uint32_t NumOtherInputs(SuperStubForm form) {
   return form == SuperStubForm::GlobalResult ? 1 : 0;
 }
 
-bool jit::CanStartSuperStubRegion(JSScript* script, jsbytecode* pc) {
-  if (!IsICForm(GetSuperStubForm(script, pc))) {
-    return false;
-  }
+jsbytecode* jit::NextSuperStubRegionStart(JSScript* script, jsbytecode* pc) {
   jsbytecode* end = script->codeEnd();
-  for (pc += GetBytecodeLength(pc); pc < end; pc += GetBytecodeLength(pc)) {
+  jsbytecode* start = nullptr;
+  for (; pc < end; pc += GetBytecodeLength(pc)) {
     SuperStubForm form = GetSuperStubForm(script, pc);
-    if (form != SuperStubForm::Cheap) {
-      return IsICForm(form);
+    if (form == SuperStubForm::Cheap) {
+      continue;
     }
+    if (!IsICForm(form)) {
+      start = nullptr;
+      continue;
+    }
+    if (start) {
+      return start;
+    }
+    start = pc;
   }
-  return false;
+  return nullptr;
 }
 
 uint32_t jit::NumSuperStubEntries(JSScript* script) {
@@ -220,8 +226,9 @@ uint32_t jit::NumSuperStubEntries(JSScript* script) {
     return 0;
   }
   uint32_t count = 0;
-  for (BytecodeLocation loc : js::AllBytecodesIterable(script)) {
-    count += CanStartSuperStubRegion(script, loc.toRawBytecode());
+  for (jsbytecode* pc = NextSuperStubRegionStart(script, script->code()); pc;
+       pc = NextSuperStubRegionStart(script, pc + GetBytecodeLength(pc))) {
+    count++;
   }
   return count;
 }
@@ -271,9 +278,9 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
   }
   ICScript* icScript = script->jitScript()->icScript();
   jsbytecode* end = script->codeEnd();
-  for (jsbytecode* pc = script->code(); pc < end;) {
-    if (!CanStartSuperStubRegion(script, pc) ||
-        !SingleStub(icScript, script, pc, GetSuperStubForm(script, pc)) ||
+  for (jsbytecode* pc = NextSuperStubRegionStart(script, script->code()); pc;
+       pc = NextSuperStubRegionStart(script, pc)) {
+    if (!SingleStub(icScript, script, pc, GetSuperStubForm(script, pc)) ||
         icScript
                 ->fallbackStub(
                     icScript->superStubEntryIndex(script->pcToOffset(pc)))
