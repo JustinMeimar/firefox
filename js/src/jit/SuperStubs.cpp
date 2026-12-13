@@ -1480,9 +1480,9 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
                             written.codeStart() + written.codeLength(),
                             stubInfo->code(),
                             stubInfo->code() + stubInfo->codeLength()));
-      MOZ_ASSERT(std::equal(written.stubFields().begin(),
-                            written.stubFields().end(), fields.begin(),
-                            fields.end(),
+      auto writtenFields = written.stubFields();
+      MOZ_ASSERT(std::equal(writtenFields.begin(), writtenFields.end(),
+                            fields.begin(), fields.end(),
                             [](const StubField& a, const StubField& b) {
                               return a.type() == b.type() &&
                                      a.rawData() == b.rawData();
