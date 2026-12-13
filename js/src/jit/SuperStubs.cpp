@@ -1232,8 +1232,8 @@ SuperStubTemplate::Lookup::Lookup(JSScript* script,
       parts(parts) {
   jsbytecode* start = script->offsetToPC(region.startOffset);
   jsbytecode* last = script->offsetToPC(region.lastOffset);
-  bytecode = mozilla::Span<const jsbytecode>(start,
-                                             last + GetBytecodeLength(last));
+  bytecode = mozilla::Span<const jsbytecode>(
+      start, last + GetBytecodeLength(last) - start);
   hash = mozilla::HashBytes(bytecode.data(), bytecode.size());
   hash = mozilla::AddToHash(hash, entryDepth, peakDepth, firstIC);
   for (ICCacheIRStub* part : parts) {
