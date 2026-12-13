@@ -474,43 +474,24 @@ bool BaselineCacheIRCompiler::emitSuperStubStackValue(uint32_t belowPeak,
   return failureOperands_.append(valId) && superStubValues_.append(belowPeak);
 }
 
-bool BaselineCacheIRCompiler::emitLoadBaselineLocal(ValOperandId resultId,
-                                                    uint32_t index) {
+bool BaselineCacheIRCompiler::emitLoadBaselineFrameSlot(ValOperandId resultId,
+                                                        uint32_t offsetOffset) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
   ValueOperand result = allocator.defineValueRegister(masm, resultId);
-  masm.loadValue(
-      Address(baselineFrameReg(), BaselineFrame::reverseOffsetOfLocal(index)),
-      result);
+  masm.load32SignExtendToPtr(stubAddress(offsetOffset), result.scratchReg());
+  masm.loadValue(BaseIndex(baselineFrameReg(), result.scratchReg(), TimesOne),
+                 result);
   return true;
 }
 
-bool BaselineCacheIRCompiler::emitStoreBaselineLocal(uint32_t index,
-                                                     ValOperandId valId) {
+bool BaselineCacheIRCompiler::emitStoreBaselineFrameSlot(uint32_t offsetOffset,
+                                                         ValOperandId valId) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
   ConstantOrRegister val = allocator.useConstantOrRegister(masm, valId);
+  AutoScratchRegister scratch(allocator, masm);
+  masm.load32SignExtendToPtr(stubAddress(offsetOffset), scratch);
   masm.storeConstantOrRegister(
-      val,
-      Address(baselineFrameReg(), BaselineFrame::reverseOffsetOfLocal(index)));
-  return true;
-}
-
-bool BaselineCacheIRCompiler::emitLoadBaselineArg(ValOperandId resultId,
-                                                  uint32_t index) {
-  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
-  ValueOperand result = allocator.defineValueRegister(masm, resultId);
-  masm.loadValue(
-      Address(baselineFrameReg(), JitFrameLayout::offsetOfActualArg(index)),
-      result);
-  return true;
-}
-
-bool BaselineCacheIRCompiler::emitStoreBaselineArg(uint32_t index,
-                                                   ValOperandId valId) {
-  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
-  ConstantOrRegister val = allocator.useConstantOrRegister(masm, valId);
-  masm.storeConstantOrRegister(
-      val,
-      Address(baselineFrameReg(), JitFrameLayout::offsetOfActualArg(index)));
+      val, BaseIndex(baselineFrameReg(), scratch, TimesOne));
   return true;
 }
 

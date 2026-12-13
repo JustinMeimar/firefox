@@ -335,15 +335,18 @@ class MOZ_RAII SuperStubBuilder {
     ok_ &= stack_.append(StackEntry{None, operand});
   }
 
+  int32_t slotOffset(uint32_t slot) const {
+    return slot < nfixed_ ? BaselineFrame::reverseOffsetOfLocal(slot)
+                          : JitFrameLayout::offsetOfActualArg(slot - nfixed_);
+  }
+
   uint32_t loadSlot(uint32_t slot) {
     for (const SlotOperand& s : slots_) {
       if (s.slot == slot) {
         return s.operand;
       }
     }
-    uint32_t operand =
-        slot < nfixed_ ? writer_.loadBaselineLocal(slot).id()
-                       : writer_.loadBaselineArg(slot - nfixed_).id();
+    uint32_t operand = writer_.loadBaselineFrameSlot(slotOffset(slot)).id();
     ok_ &= slots_.append(SlotOperand{slot, operand});
     return operand;
   }
@@ -351,11 +354,7 @@ class MOZ_RAII SuperStubBuilder {
   void storeSlot(uint32_t slot) {
     uint32_t operand = operandAt(stack_.length() - 1);
     auto val = ValOperandId(uint16_t(operand));
-    if (slot < nfixed_) {
-      writer_.storeBaselineLocal(slot, val);
-    } else {
-      writer_.storeBaselineArg(slot - nfixed_, val);
-    }
+    writer_.storeBaselineFrameSlot(slotOffset(slot), val);
     wrote_ = true;
     for (SlotOperand& s : slots_) {
       if (s.slot == slot) {
