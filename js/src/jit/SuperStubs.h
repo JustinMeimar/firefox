@@ -52,22 +52,21 @@ class OperandLocation;
 //
 // A SuperStub failing a guard of an IC before it wrote the frame or the heap
 // goes to the next stub of the chain, like any stub. One failing after a write
-// calls a trampoline, with the state of the failure written in its code after
-// the call: which IC, and which operands hold the stack values the region
-// changed. Failures leaving the same state share the call. The trampoline
-// writes those values to the frame and jumps to the tail the IC has, if any: a
-// SuperStub of the region from that IC, taking the stack from the frame. Tails
-// have tails of their own, so the SuperStubs of a region's chain grow trees,
-// and the tails never join.
+// jumps to the tail its IC has, if any: a SuperStub of the region from that
+// IC, taking the stack from the frame, which the failure first writes the
+// stack values the region changed to. Tails have tails of their own, so the
+// SuperStubs of a region's chain grow trees, and the tails never join.
 //
-// From an IC with no tail, the trampoline enters the SuperFallback, which runs
-// the rest of the region in the VM, each IC op through its own fallback in
-// replay mode: a stub with the same CacheIR in the IC's chain is the stub the
-// IC would have run, and the fallback leaves the IC as it is; otherwise it
-// attaches and counts as it would have. The SuperFallback then attaches a
-// SuperStub of the stubs the replay ran: to the chain if the region started
-// there, or else as the tail of the IC that failed, until the region has the
-// most tails it can.
+// An IC with no tail calls a trampoline instead, with the state of the
+// failure written in its code after the call: which IC, and which operands
+// hold the stack values the region changed. The trampoline writes those to
+// the frame and enters the SuperFallback, which runs the rest of the region
+// in the VM, each IC op through its own fallback in replay mode: a stub with
+// the same CacheIR in the IC's chain is the stub the IC would have run, and
+// the fallback leaves the IC as it is; otherwise it attaches and counts as it
+// would have. The SuperFallback then attaches a SuperStub of the stubs the
+// replay ran: to the chain if the region started there, or else as the tail
+// of the IC that failed, until the region has the most tails it can.
 //
 // A full chain evicts the SuperStub that ran the fewest times since the last
 // eviction, as the stubs a region runs tend to change in phases. A region
@@ -91,7 +90,7 @@ static constexpr size_t SuperStubMaxTails = 8;
 static constexpr size_t SuperStubMaxEvictions = 32;
 
 // What follows the stub data of a SuperStub: the region's IC it starts at,
-// how many ICs it does, the tail each of its ICs' failures continue in if it has
+// how many ICs it does, the tail each of its ICs' failures jump to if it has
 // one, and the parts of the region's ICs up to its last.
 struct SuperStubTrailer {
   uint32_t firstIC;
