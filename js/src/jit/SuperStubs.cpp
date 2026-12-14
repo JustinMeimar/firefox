@@ -9,7 +9,6 @@
 #include <algorithm>
 
 #include "gc/Tracer.h"
-#include "jit/AutoWritableJitCode.h"
 #include "jit/BaselineCacheIRCompiler.h"
 #include "jit/BaselineFrame.h"
 #include "jit/BaselineIC.h"
@@ -107,17 +106,11 @@ bool jit::HasGenericSuperStubRegion(JSScript* script) {
   return false;
 }
 
-bool jit::RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
-                              uint32_t toggleOffset) {
+bool jit::RecordSuperStubHint(JSContext* cx, BaselineFrame* frame) {
   JitRuntime* jitRuntime = cx->runtime()->jitRuntime();
   if (jitRuntime->hasJitHintsMap()) {
     jitRuntime->getJitHintsMap()->setSuperStubHint(frame->script());
   }
-
-  JitCode* code = frame->script()->baselineScript()->method();
-  MOZ_ASSERT(!code->isImageCode());
-  AutoWritableJitCode awjc(code);
-  Assembler::ToggleToCmp(CodeLocationLabel(code, CodeOffset(toggleOffset)));
   return true;
 }
 
