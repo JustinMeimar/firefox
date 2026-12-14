@@ -289,8 +289,8 @@ JitCode* BaselineCacheIRCompiler::compile() {
   if (JitOptions.enableICFramePointers) {
     PopICFrameRegs(masm);
   }
-  // A tail past the region's side exits returns to the same site, which
-  // reads the exit taken.
+  // A SuperStub starting past the region's side exits returns to the same
+  // site, which reads the exit taken.
   if (!superStubFailures_.empty()) {
     masm.move32(Imm32(0), R0.scratchReg());
   }
