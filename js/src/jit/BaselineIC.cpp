@@ -429,25 +429,19 @@ void ICScript::initICEntries(JSContext* cx, JSScript* script) {
   MOZ_ASSERT(icEntryIndex == numICEntries());
 }
 
-UniquePtr<SuperStubEntries> SuperStubEntries::New(JSContext* cx,
-                                                  JSScript* script) {
-  Vector<uint32_t, 16, SystemAllocPolicy> offsets;
-  if (!CollectSuperStubEntryOffsets(script, offsets)) {
-    ReportOutOfMemory(cx);
-    return nullptr;
-  }
+UniquePtr<SuperStubEntries> SuperStubEntries::New(
+    JSContext* cx, mozilla::Span<const uint32_t> offsets) {
   MOZ_ASSERT(!offsets.empty());
 
-  void* raw = cx->pod_malloc<uint8_t>(sizeFor(offsets.length()));
+  void* raw = cx->pod_malloc<uint8_t>(sizeFor(offsets.size()));
   if (!raw) {
     return nullptr;
   }
-  UniquePtr<SuperStubEntries> entries(
-      new (raw) SuperStubEntries(offsets.length()));
+  UniquePtr<SuperStubEntries> entries(new (raw) SuperStubEntries(offsets.size()));
   TrampolinePtr stubCode =
       cx->runtime()->jitRuntime()->baselineICFallbackCode().addr(
           BaselineICFallbackKind::SuperStub);
-  for (uint32_t i = 0; i < offsets.length(); i++) {
+  for (uint32_t i = 0; i < offsets.size(); i++) {
     ICFallbackStub* stub = entries->fallbackStubs() + i;
     new (&entries->icEntries()[i]) ICEntry(stub);
     new (stub) ICFallbackStub(offsets[i], stubCode);
@@ -456,11 +450,21 @@ UniquePtr<SuperStubEntries> SuperStubEntries::New(JSContext* cx,
 }
 
 bool ICScript::ensureSuperStubEntries(JSContext* cx, JSScript* script) {
-  if (superStubEntries_ || !SuperStubsEnabled() ||
-      !NextSuperStubRegionStart(script, script->code())) {
+  if (superStubEntries_ || !SuperStubsEnabled()) {
     return true;
   }
-  UniquePtr<SuperStubEntries> entries = SuperStubEntries::New(cx, script);
+  SuperStubEntryOffsets offsets;
+  if (!CollectSuperStubEntryOffsets(script, offsets)) {
+    ReportOutOfMemory(cx);
+    return false;
+  }
+  return offsets.empty() || initSuperStubEntries(cx, offsets);
+}
+
+bool ICScript::initSuperStubEntries(JSContext* cx,
+                                    mozilla::Span<const uint32_t> offsets) {
+  MOZ_ASSERT(!superStubEntries_);
+  UniquePtr<SuperStubEntries> entries = SuperStubEntries::New(cx, offsets);
   if (!entries) {
     return false;
   }

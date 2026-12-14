@@ -8,6 +8,7 @@
 
 #include <algorithm>
 
+#include "ds/Bitmap.h"
 #include "gc/Tracer.h"
 #include "jit/AutoWritableJitCode.h"
 #include "jit/BaselineCacheIRCompiler.h"
@@ -85,8 +86,8 @@ bool jit::InitSuperStubRegions(JSContext* cx, JSScript* script,
   for (const SuperStubRegion& region : regions) {
     LogSuperStubEvent(script, "region", region.startOffset, region.lastOffset,
                       region.numICs);
-    // An earlier compile may have made generic the regions starting at the
-    // ICs past a region's first, whose chains now run this region.
+    // The entries past a region's first keep the state the SuperFallbacks of
+    // an earlier compile left them in.
     uint32_t first = icScript->superStubEntryIndex(region.startOffset);
     for (uint32_t i = first + 1; i < first + region.numICs; i++) {
       icScript->fallbackStub(i)->state().reset();
@@ -243,42 +244,11 @@ bool jit::SuperStubOpPushesBoolean(JSOp op) {
   }
 }
 
-using JumpTargetVector = Vector<uint32_t, 0, SystemAllocPolicy>;
-
-// The offsets of the ops that jumps, switches and exception handlers enter
-// the script at, sorted.
-static bool CollectJumpTargets(JSScript* script, JumpTargetVector& targets) {
-  for (const BytecodeLocation& loc : AllBytecodesIterable(script)) {
-    if (loc.isJump()) {
-      if (!targets.append(loc.getJumpTargetOffset(script))) {
-        return false;
-      }
-    } else if (loc.is(JSOp::TableSwitch)) {
-      if (!targets.append(loc.getTableSwitchDefaultOffset(script))) {
-        return false;
-      }
-      int32_t numCases = loc.getTableSwitchHigh() - loc.getTableSwitchLow() + 1;
-      for (int32_t i = 0; i < numCases; i++) {
-        if (!targets.append(loc.tableSwitchCaseOffset(script, i))) {
-          return false;
-        }
-      }
-    }
-  }
-  for (const TryNote& tn : script->trynotes()) {
-    if (!targets.append(tn.start + tn.length)) {
-      return false;
-    }
-  }
-  std::sort(targets.begin(), targets.end());
-  return true;
-}
-
 // A region takes in a conditional jump only as a side exit, which jumps
 // forward on the boolean the op before it pushed, and takes in a jump target
 // only as the jump's fall through, which the frontend may have made the
 // target of other jumps too.
-static bool ContinuesRegion(JSScript* script, const JumpTargetVector& targets,
+static bool ContinuesRegion(JSScript* script, const DenseBitmap& targets,
                             jsbytecode* prev, jsbytecode* pc) {
   switch (JSOp(*pc)) {
     case JSOp::JumpIfFalse:
@@ -287,8 +257,7 @@ static bool ContinuesRegion(JSScript* script, const JumpTargetVector& targets,
     case JSOp::JumpTarget:
       return (JSOp(*prev) == JSOp::JumpIfFalse ||
               JSOp(*prev) == JSOp::JumpIfTrue) &&
-             !std::binary_search(targets.begin(), targets.end(),
-                                 uint32_t(script->pcToOffset(pc)));
+             !targets.getBit(script->pcToOffset(pc));
     default:
       return true;
   }
@@ -303,52 +272,92 @@ static uint32_t NumOtherInputs(SuperStubForm form) {
   return form == SuperStubForm::GlobalResult ? 1 : 0;
 }
 
-jsbytecode* jit::NextSuperStubRegionStart(JSScript* script, jsbytecode* pc) {
-  jsbytecode* end = script->codeEnd();
-  jsbytecode* start = nullptr;
-  for (; pc < end; pc += GetBytecodeLength(pc)) {
-    SuperStubForm form = GetSuperStubForm(script, pc);
-    if (form == SuperStubForm::Cheap) {
-      continue;
-    }
-    if (!IsICForm(form)) {
-      start = nullptr;
-      continue;
-    }
-    if (start) {
-      return start;
-    }
-    start = pc;
+// Calls visit with the first and last ops and the ICs of each region of the
+// script, in one forward pass. Only jumps to loop heads go backward, and no
+// region takes in a loop head, so the pass has seen every jump to an op by the
+// time it reaches it.
+template <typename F>
+[[nodiscard]] static bool ForEachSuperStubRegion(JSScript* script, F visit) {
+  DenseBitmap targets;
+  if (!targets.ensureSpace(script->length() / JS_BITS_PER_WORD + 1)) {
+    return false;
   }
-  return nullptr;
-}
+  auto markTarget = [&](uint32_t offset) {
+    targets.word(offset / JS_BITS_PER_WORD) |= uintptr_t(1)
+                                               << (offset % JS_BITS_PER_WORD);
+  };
+  for (const TryNote& tn : script->trynotes()) {
+    markTarget(tn.start + tn.length);
+  }
 
-bool jit::CollectSuperStubEntryOffsets(
-    JSScript* script, Vector<uint32_t, 16, SystemAllocPolicy>& offsets) {
-  jsbytecode* prevIC = nullptr;
+  jsbytecode* start = nullptr;
+  jsbytecode* last = nullptr;
+  jsbytecode* prev = nullptr;
+  uint32_t numICs = 0;
+  uint32_t numOps = 0;
+  auto endRegion = [&]() {
+    bool ok = numICs < 2 || visit(start, last, numICs);
+    start = nullptr;
+    return ok;
+  };
   for (jsbytecode* pc = script->code(); pc < script->codeEnd();
        pc += GetBytecodeLength(pc)) {
+    BytecodeLocation loc(script, pc);
+    if (loc.isJump()) {
+      MOZ_ASSERT_IF(loc.getJumpTarget() < loc,
+                    loc.getJumpTarget().is(JSOp::LoopHead));
+      markTarget(loc.getJumpTargetOffset(script));
+    } else if (loc.is(JSOp::TableSwitch)) {
+      markTarget(loc.getTableSwitchDefaultOffset(script));
+      int32_t numCases = loc.getTableSwitchHigh() - loc.getTableSwitchLow() + 1;
+      for (int32_t i = 0; i < numCases; i++) {
+        markTarget(loc.tableSwitchCaseOffset(script, i));
+      }
+    }
+
     SuperStubForm form = GetSuperStubForm(script, pc);
-    if (form == SuperStubForm::Cheap) {
-      continue;
-    }
-    if (!IsICForm(form)) {
-      prevIC = nullptr;
-      continue;
-    }
-    if (prevIC) {
-      uint32_t prevOffset = script->pcToOffset(prevIC);
-      if ((offsets.empty() || offsets.back() != prevOffset) &&
-          !offsets.append(prevOffset)) {
+    if (start) {
+      if (numICs < SuperStubMaxICs && numOps < SuperStubMaxOps &&
+          form != SuperStubForm::None &&
+          ContinuesRegion(script, targets, prev, pc)) {
+        prev = pc;
+        numOps++;
+        if (IsICForm(form)) {
+          last = pc;
+          numICs++;
+        }
+        continue;
+      }
+      if (!endRegion()) {
         return false;
       }
-      if (!offsets.append(script->pcToOffset(pc))) {
-        return false;
-      }
     }
-    prevIC = pc;
+    if (IsICForm(form)) {
+      start = last = prev = pc;
+      numICs = 1;
+      numOps = 1;
+    }
+  }
+  return !start || endRegion();
+}
+
+static bool AppendICOffsets(JSScript* script, jsbytecode* start,
+                            jsbytecode* last, SuperStubEntryOffsets& offsets) {
+  for (jsbytecode* pc = start; pc <= last; pc += GetBytecodeLength(pc)) {
+    if (IsICForm(GetSuperStubForm(script, pc)) &&
+        !offsets.append(script->pcToOffset(pc))) {
+      return false;
+    }
   }
   return true;
+}
+
+bool jit::CollectSuperStubEntryOffsets(JSScript* script,
+                                       SuperStubEntryOffsets& offsets) {
+  return ForEachSuperStubRegion(
+      script, [&](jsbytecode* start, jsbytecode* last, uint32_t numICs) {
+        return AppendICOffsets(script, start, last, offsets);
+      });
 }
 
 bool jit::SuperStubsEnabled() {
@@ -455,65 +464,40 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
     return true;
   }
   ICScript* icScript = script->jitScript()->icScript();
-  auto isGeneric = [&](jsbytecode* pc) {
+  auto isGeneric = [&](uint32_t offset) {
     return icScript->superStubEntries() &&
-           icScript
-                   ->fallbackStub(
-                       icScript->superStubEntryIndex(script->pcToOffset(pc)))
+           icScript->fallbackStub(icScript->superStubEntryIndex(offset))
                    ->state()
                    .mode() == ICState::Mode::Generic;
   };
-  JumpTargetVector jumpTargets;
-  if (!CollectJumpTargets(script, jumpTargets)) {
+  bool makesEntries = !icScript->superStubEntries();
+  SuperStubEntryOffsets entryOffsets;
+  bool ok = ForEachSuperStubRegion(
+      script, [&](jsbytecode* start, jsbytecode* last, uint32_t numICs) {
+        if (makesEntries &&
+            !AppendICOffsets(script, start, last, entryOffsets)) {
+          return false;
+        }
+        uint32_t startOffset = script->pcToOffset(start);
+        if (isGeneric(startOffset) ||
+            (eager &&
+             !jitHints->mightHaveHotSuperStubRegion(script, startOffset)) ||
+            (jitHints && jitHints->mightHaveUnprofitableSuperStubRegion(
+                             script, startOffset))) {
+          return true;
+        }
+        return regions.append(SuperStubRegion{
+            startOffset, uint32_t(script->pcToOffset(last)), 0, 0, numICs});
+      });
+  if (!ok) {
     ReportOutOfMemory(cx);
     return false;
-  }
-  jsbytecode* end = script->codeEnd();
-  for (jsbytecode* pc = NextSuperStubRegionStart(script, script->code()); pc;
-       pc = NextSuperStubRegionStart(script, pc)) {
-    if (isGeneric(pc)) {
-      pc += GetBytecodeLength(pc);
-      continue;
-    }
-    jsbytecode* start = pc;
-    jsbytecode* last = pc;
-    jsbytecode* prev = pc;
-    uint32_t numICs = 0;
-    uint32_t numOps = 0;
-    for (; pc < end && numICs < SuperStubMaxICs && numOps < SuperStubMaxOps;
-         prev = pc, pc += GetBytecodeLength(pc), numOps++) {
-      SuperStubForm form = GetSuperStubForm(script, pc);
-      if (form == SuperStubForm::None ||
-          !ContinuesRegion(script, jumpTargets, prev, pc)) {
-        break;
-      }
-      if (form == SuperStubForm::Cheap) {
-        continue;
-      }
-      numICs++;
-      last = pc;
-    }
-    pc = last + GetBytecodeLength(last);
-    uint32_t startOffset = script->pcToOffset(start);
-    if (numICs < 2 ||
-        (eager &&
-         !jitHints->mightHaveHotSuperStubRegion(script, startOffset)) ||
-        (jitHints && jitHints->mightHaveUnprofitableSuperStubRegion(
-                         script, startOffset))) {
-      continue;
-    }
-    if (!regions.append(SuperStubRegion{startOffset,
-                                        uint32_t(script->pcToOffset(last)), 0,
-                                        0, numICs})) {
-      ReportOutOfMemory(cx);
-      return false;
-    }
   }
   if (regions.empty()) {
     return true;
   }
   *recordsHint = jitHints && !hasHint;
-  return icScript->ensureSuperStubEntries(cx, script);
+  return !makesEntries || icScript->initSuperStubEntries(cx, entryOffsets);
 }
 
 namespace {

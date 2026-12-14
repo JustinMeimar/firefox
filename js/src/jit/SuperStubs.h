@@ -128,6 +128,7 @@ struct SuperStubRegion {
 };
 
 using SuperStubRegionVector = Vector<SuperStubRegion, 0, SystemAllocPolicy>;
+using SuperStubEntryOffsets = Vector<uint32_t, 16, SystemAllocPolicy>;
 
 // A region can continue past its conditional jumps, each of which exits the
 // region to the jump's target when taken. A SuperStub and its fallback return
@@ -138,14 +139,10 @@ inline uint32_t SuperStubSideExit(uint32_t regionStart, uint32_t jumpOffset) {
 
 bool SuperStubsEnabled();
 
-// The first op from pc on that can start a region, if any: it has an IC a
-// region takes in, and cheap ops lead from it to another.
-jsbytecode* NextSuperStubRegionStart(JSScript* script, jsbytecode* pc);
-
-// The offsets of the ops with an IC a region takes in that cheap ops lead to
-// or from another, which the script's SuperStub entries are for.
+// The offsets of the ICs of the script's regions, which its SuperStub entries
+// are for.
 [[nodiscard]] bool CollectSuperStubEntryOffsets(
-    JSScript* script, Vector<uint32_t, 16, SystemAllocPolicy>& offsets);
+    JSScript* script, SuperStubEntryOffsets& offsets);
 
 // Gives the script's new Baseline code its regions, discarding the SuperStubs
 // of an earlier compile's, which may have other extents.

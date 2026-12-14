@@ -132,8 +132,8 @@ class alignas(uintptr_t) SuperStubEntries final
  public:
   explicit SuperStubEntries(uint32_t numEntries) : numEntries_(numEntries) {}
 
-  static js::UniquePtr<SuperStubEntries> New(JSContext* cx,
-                                             JSScript* script);
+  static js::UniquePtr<SuperStubEntries> New(
+      JSContext* cx, mozilla::Span<const uint32_t> offsets);
 
   uint32_t numEntries() const { return numEntries_; }
 
@@ -181,9 +181,11 @@ class alignas(uintptr_t) ICScript final : public TrailingArray<ICScript> {
 
   void initICEntries(JSContext* cx, JSScript* script);
 
-  // Makes the entries of the ops that can start a region, if the script has
-  // such ops and doesn't have them yet.
+  // Makes the entries of the ICs of the script's regions, if it has regions
+  // and doesn't have them yet.
   [[nodiscard]] bool ensureSuperStubEntries(JSContext* cx, JSScript* script);
+  [[nodiscard]] bool initSuperStubEntries(
+      JSContext* cx, mozilla::Span<const uint32_t> offsets);
 
   ICEntry& icEntry(size_t index) {
     MOZ_ASSERT(index < numAllICEntries());
