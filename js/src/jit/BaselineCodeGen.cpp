@@ -88,7 +88,8 @@ BaselineCompilerHandler::BaselineCompilerHandler(MacroAssembler& masm,
       icEntryIndex_(0),
       baseWarmUpThreshold_(snapshot->baseWarmUpThreshold()),
       compileDebugInstrumentation_(snapshot->compileDebugInstrumentation()),
-      ionCompileable_(snapshot->isIonCompileable()) {}
+      ionCompileable_(snapshot->isIonCompileable()),
+      recordsSuperStubHint_(snapshot->recordsSuperStubHint()) {}
 
 BaselineInterpreterHandler::BaselineInterpreterHandler(MacroAssembler& masm)
     : frame_(masm) {}
@@ -1882,8 +1883,9 @@ bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
   }
 
   // Emit no warm-up counter increments if Ion is not enabled or if the script
-  // will never be Ion-compileable.
-  if (!handler.maybeIonCompileable()) {
+  // will never be Ion-compileable, unless the code gives the script a SuperStub
+  // hint.
+  if (!handler.maybeIonCompileable() && !handler.recordsSuperStubHint()) {
     return true;
   }
 
@@ -1898,6 +1900,28 @@ bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
   masm.load32(warmUpCounterAddr, countReg);
   masm.add32(Imm32(1), countReg);
   masm.store32(countReg, warmUpCounterAddr);
+
+  if (handler.recordsSuperStubHint()) {
+    Label noSuperStubHint;
+    masm.branch32(Assembler::NotEqual, countReg,
+                  Imm32(SuperStubHintWarmUpCount()), &noSuperStubHint);
+    prepareVMCall();
+
+    masm.PushBaselineFramePtr(FramePointer, R1.scratchReg());
+
+    using Fn = bool (*)(JSContext*, BaselineFrame*);
+    if (!callVMNonOp<Fn, RecordSuperStubHint>()) {
+      return false;
+    }
+    // Reload registers potentially clobbered by the call.
+    masm.loadPtr(frame.addressOfICScript(), scriptReg);
+    masm.load32(warmUpCounterAddr, countReg);
+    masm.bind(&noSuperStubHint);
+  }
+
+  if (!handler.maybeIonCompileable()) {
+    return true;
+  }
 
   if (!JitOptions.disableInlining) {
     // Consider trial inlining.

@@ -28,6 +28,7 @@ class BaselineSnapshot {
   bool compileDebugInstrumentation_;
   JitCodeSharing sharing_;
   SuperStubRegionVector superStubRegions_;
+  bool recordsSuperStubHint_ = false;
 
  public:
   BaselineSnapshot(JSScript* script,
@@ -75,6 +76,7 @@ class BaselineSnapshot {
   // thread.
   [[nodiscard]] bool planSuperStubRegions(JSContext* cx);
   SuperStubRegionVector& superStubRegions() { return superStubRegions_; }
+  bool recordsSuperStubHint() const { return recordsSuperStubHint_; }
 };
 
 class OffThreadBaselineSnapshot

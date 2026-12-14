@@ -173,6 +173,11 @@ class JitHintsMap {
   static constexpr uint32_t EagerBaselineCacheSize_ = 16;
   mozilla::BitBloomFilter<EagerBaselineCacheSize_, ScriptKey> baselineHintMap_;
 
+  // The scripts with a Baseline hint whose Baseline code also ran
+  // SuperStubHintWarmUpCount warm-ups, whose eager compiles plan SuperStub
+  // regions. It is cleared with the Baseline hints, of which it is a subset.
+  mozilla::BitBloomFilter<EagerBaselineCacheSize_, ScriptKey> superStubHintMap_;
+
   /*
    * MaxEntries_ is the approximate entry count for which the
    * false positivity rate will exceed p=0.015 using k=2 and m=2**CacheSize.
@@ -194,6 +199,9 @@ class JitHintsMap {
 
   void setEagerBaselineHint(JSScript* script);
   bool mightHaveEagerBaselineHint(JSScript* script) const;
+
+  void setSuperStubHint(JSScript* script);
+  bool mightHaveSuperStubHint(JSScript* script) const;
 
   bool recordIonCompilation(JSScript* script);
   bool getIonThresholdHint(JSScript* script, uint32_t& thresholdOut);

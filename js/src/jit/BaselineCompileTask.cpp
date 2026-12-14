@@ -150,7 +150,8 @@ bool BaselineSnapshot::planSuperStubRegions(JSContext* cx) {
   if (compileDebugInstrumentation_ || script->isDebuggee()) {
     return true;
   }
-  return PlanSuperStubRegions(cx, script, superStubRegions_);
+  return PlanSuperStubRegions(cx, script, superStubRegions_,
+                              &recordsSuperStubHint_);
 }
 
 void BaselineSnapshot::trace(JSTracer* trc) {

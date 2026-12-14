@@ -28,6 +28,7 @@ inline void JitHintsMap::incrementBaselineEntryCount() {
   // calculated by MaxEntries.
   if (++baselineEntryCount_ > MaxEntries_) {
     baselineHintMap_.clear();
+    superStubHintMap_.clear();
     baselineEntryCount_ = 0;
   }
 }
@@ -56,6 +57,17 @@ inline bool JitHintsMap::mightHaveEagerBaselineHint(JSScript* script) const {
   }
   script->setNoEagerBaselineHint(true);
   return false;
+}
+
+inline void JitHintsMap::setSuperStubHint(JSScript* script) {
+  if (ScriptKey key = getScriptKey(script)) {
+    superStubHintMap_.add(key);
+  }
+}
+
+inline bool JitHintsMap::mightHaveSuperStubHint(JSScript* script) const {
+  ScriptKey key = getScriptKey(script);
+  return key && superStubHintMap_.mightContain(key);
 }
 
 }  // namespace js::jit

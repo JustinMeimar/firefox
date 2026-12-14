@@ -357,6 +357,7 @@ class BaselineCompilerHandler {
 
   bool compileDebugInstrumentation_;
   bool ionCompileable_;
+  bool recordsSuperStubHint_;
 
   bool compilingOffThread_ = false;
 
@@ -421,6 +422,7 @@ class BaselineCompilerHandler {
 
   bool maybeIonCompileable() const { return ionCompileable_; }
   void setIonCompileable(bool value) { ionCompileable_ = value; }
+  bool recordsSuperStubHint() const { return recordsSuperStubHint_; }
 
   uint32_t icEntryIndex() const { return icEntryIndex_; }
   void moveToNextICEntry() { icEntryIndex_++; }

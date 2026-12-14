@@ -16,6 +16,7 @@
 #include "jit/CacheIRCloner.h"
 #include "jit/CacheIRReader.h"
 #include "jit/CacheIRWriter.h"
+#include "jit/JitHints.h"
 #include "jit/JitRuntime.h"
 #include "jit/JitScript.h"
 #include "jit/JitSpewer.h"
@@ -31,6 +32,7 @@
 #include "vm/JSScript.h"
 
 #include "jit/BaselineFrame-inl.h"
+#include "jit/JitHints-inl.h"
 #include "jit/JitScript-inl.h"
 #include "jit/JSJitFrameIter-inl.h"
 #include "vm/BytecodeIterator-inl.h"
@@ -408,9 +410,35 @@ static ICCacheIRStub* FirstTakeableStub(ICScript* icScript, JSScript* script,
   return nullptr;
 }
 
+uint32_t jit::SuperStubHintWarmUpCount() {
+  return JitOptions.baselineJitWarmUpThreshold + 100;
+}
+
+bool jit::RecordSuperStubHint(JSContext* cx, BaselineFrame* frame) {
+  cx->runtime()->jitRuntime()->getJitHintsMap()->setSuperStubHint(
+      frame->script());
+  return true;
+}
+
 bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
-                               SuperStubRegionVector& regions) {
+                               SuperStubRegionVector& regions,
+                               bool* recordsHint) {
+  *recordsHint = false;
   if (!SuperStubsEnabled()) {
+    return true;
+  }
+  uint32_t warmUpCount = script->getWarmUpCount();
+  bool hasHint = false;
+  JitRuntime* jrt = cx->runtime()->jitRuntime();
+  if (!JitOptions.disableJitHints && jrt->hasJitHintsMap()) {
+    JitHintsMap* jitHints = jrt->getJitHintsMap();
+    if (warmUpCount >= SuperStubHintWarmUpCount()) {
+      jitHints->setSuperStubHint(script);
+    }
+    hasHint = jitHints->mightHaveSuperStubHint(script);
+    *recordsHint = !hasHint;
+  }
+  if (warmUpCount <= JitOptions.baselineJitWarmUpThreshold && !hasHint) {
     return true;
   }
   ICScript* icScript = script->jitScript()->icScript();

@@ -47,7 +47,11 @@ class JitCode;
 // The Baseline compiler plans regions from the bytecode alone, so a script has
 // the same regions however warm its ICs are when it compiles: a region starts
 // at an op with an IC and ends at the last IC that cheap ops lead to from it.
-// The SuperFallback fills the region's chain as the region runs. The ops of a
+// Eager compiles of scripts with a Baseline hint plan regions only for those
+// whose Baseline code ran long enough to repay its SuperStubs before, as most
+// scripts compiled eagerly run little and their regions would cost more than
+// their ops' own code. The SuperFallback fills the region's chain as the
+// region runs. The ops of a
 // region get no code of their own. The region is one IC site: the code
 // syncs the stack, lowers it to the region's peak depth, and calls the
 // region's IC chain, whose fallback is the SuperFallback. The ICs of the
@@ -153,10 +157,18 @@ jsbytecode* NextSuperStubRegionStart(JSScript* script, jsbytecode* pc);
 // region out, so it is the script's own.
 bool HasGenericSuperStubRegion(JSScript* script);
 
+// The warm-up count at which the Baseline code of a script gives it a SuperStub
+// hint, a hundred warm-ups past those of a compile that wasn't eager.
+uint32_t SuperStubHintWarmUpCount();
+
 // Plans the regions of a Baseline compile of the script from its bytecode,
-// leaving out those that became generic.
+// leaving out those that became generic. Sets recordsHint if the code should
+// give the script a SuperStub hint once it reaches SuperStubHintWarmUpCount.
 [[nodiscard]] bool PlanSuperStubRegions(JSContext* cx, JSScript* script,
-                                        SuperStubRegionVector& regions);
+                                        SuperStubRegionVector& regions,
+                                        bool* recordsHint);
+
+bool RecordSuperStubHint(JSContext* cx, BaselineFrame* frame);
 
 bool DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
                          ICFallbackStub* stub, JS::MutableHandleValue res);
