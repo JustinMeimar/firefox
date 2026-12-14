@@ -80,7 +80,6 @@ BaselineCompilerHandler::BaselineCompilerHandler(MacroAssembler& masm,
       script_(snapshot->script()),
       pc_(snapshot->script()->code()),
       superStubRegions_(snapshot->superStubRegions()),
-      superStubRegionsDeferred_(snapshot->superStubRegionsDeferred()),
       nargs_(snapshot->nargs()),
       globalLexicalEnvironment_(snapshot->globalLexical()),
       globalThis_(snapshot->globalThis()),
@@ -488,7 +487,6 @@ BaselineScriptMetadata BaselineCompiler::extractMetadata() {
   md.debugTrapEntries = debugTrapEntries_;
   md.resumeOffsetEntries = resumeOffsetEntries_;
   md.superStubRegions = handler.compiledSuperStubRegions();
-  md.superStubRegionsDeferred = handler.superStubRegionsDeferred();
   return md;
 }
 
@@ -1907,37 +1905,6 @@ bool BaselineCompilerCodeGen::emitSuperStubHintWarmUpCheck() {
   return true;
 }
 
-// Code compiled before its script warmed up fails once the script warms up,
-// so the next entry recompiles it with regions planned from its ICs. Frames
-// that stay in the code count on past the threshold without calling again.
-template <>
-bool BaselineCompilerCodeGen::emitDeferredSuperStubRegionsWarmUpCheck() {
-  Label done;
-  Register scriptReg = R2.scratchReg();
-  Register countReg = R0.scratchReg();
-  masm.loadPtr(frame.addressOfICScript(), scriptReg);
-  Address warmUpCounterAddr(scriptReg, ICScript::offsetOfWarmUpCount());
-  masm.load32(warmUpCounterAddr, countReg);
-
-  // Ion-compileable code bumps the count after this.
-  if (!handler.maybeIonCompileable()) {
-    masm.add32(Imm32(1), countReg);
-    masm.store32(countReg, warmUpCounterAddr);
-  }
-  masm.branch32(Assembler::NotEqual, countReg,
-                Imm32(JitOptions.baselineJitWarmUpThreshold + 1), &done);
-
-  prepareVMCall();
-  masm.PushBaselineFramePtr(FramePointer, R1.scratchReg());
-
-  using Fn = bool (*)(JSContext*, BaselineFrame*);
-  if (!callVMNonOp<Fn, FailDeferredSuperStubRegions>()) {
-    return false;
-  }
-  masm.bind(&done);
-  return true;
-}
-
 template <>
 bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
   frame.assertSyncedStack();
@@ -1957,10 +1924,6 @@ bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
   }
 
   if (handler.hasSuperStubRegions() && !emitSuperStubHintWarmUpCheck()) {
-    return false;
-  }
-  if (handler.superStubRegionsDeferred() &&
-      !emitDeferredSuperStubRegionsWarmUpCheck()) {
     return false;
   }
 

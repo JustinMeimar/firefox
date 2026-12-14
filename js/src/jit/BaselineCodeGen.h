@@ -210,7 +210,6 @@ class BaselineCodeGen {
   [[nodiscard]] bool emitInterruptCheck();
   [[nodiscard]] bool emitWarmUpCounterIncrement();
   [[nodiscard]] bool emitSuperStubHintWarmUpCheck();
-  [[nodiscard]] bool emitDeferredSuperStubRegionsWarmUpCheck();
 
 #define EMIT_OP(op, ...) bool emit_##op();
   FOR_EACH_OPCODE(EMIT_OP)
@@ -341,7 +340,6 @@ class BaselineCompilerHandler {
   // Those regions with their stack depths, each followed by its
   // continuations, the regions from each of its later ICs.
   SuperStubRegionVector compiledSuperStubRegions_;
-  bool superStubRegionsDeferred_;
 
   size_t nargs_;
 
@@ -430,7 +428,6 @@ class BaselineCompilerHandler {
   void moveToNextICEntry() { icEntryIndex_++; }
 
   bool hasSuperStubRegions() const { return !superStubRegions_.empty(); }
-  bool superStubRegionsDeferred() const { return superStubRegionsDeferred_; }
 
   // The next region of a SuperStub at or after the pc, if any.
   SuperStubRegion* superStubRegionAt(uint32_t pcOffset) {

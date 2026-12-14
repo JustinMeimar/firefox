@@ -28,7 +28,6 @@ class BaselineSnapshot {
   bool compileDebugInstrumentation_;
   JitCodeSharing sharing_;
   SuperStubRegionVector superStubRegions_;
-  bool superStubRegionsDeferred_ = false;
 
  public:
   BaselineSnapshot(JSScript* script,
@@ -76,14 +75,6 @@ class BaselineSnapshot {
   // thread.
   [[nodiscard]] bool planSuperStubRegions(JSContext* cx);
   SuperStubRegionVector& superStubRegions() { return superStubRegions_; }
-
-  // Leaves the regions to a recompile once the script warms up, as its ICs
-  // have no stubs to plan them from yet.
-  void deferSuperStubRegions() {
-    MOZ_ASSERT(superStubRegions_.empty());
-    superStubRegionsDeferred_ = true;
-  }
-  bool superStubRegionsDeferred() const { return superStubRegionsDeferred_; }
 };
 
 class OffThreadBaselineSnapshot

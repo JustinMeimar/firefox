@@ -203,10 +203,6 @@ bool DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
 bool RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
                          uint32_t toggleOffset);
 
-// Called by a warm-up check of Baseline code that deferred its regions once the
-// script warms up. Fails the code, so the next entry recompiles it.
-bool FailDeferredSuperStubRegions(JSContext* cx, BaselineFrame* frame);
-
 // Whether code with regions likely paid off for the script in an earlier
 // realm, so a compile before it warms up should install such code.
 bool HasSuperStubHint(JSContext* cx, JSScript* script);
