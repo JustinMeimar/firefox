@@ -1627,8 +1627,9 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
       if (!part || !CanTakeStub(part, pc, form)) {
         JitSpew(JitSpew_SuperStubs, "  IC %u at %u has no part to take",
                 ic - 1, uint32_t(script->pcToOffset(pc)));
+        ICEntry& entry = EntryForOp(icScript, script, pc);
+        ICFallbackStub* opStub = icScript->fallbackStubForICEntry(&entry);
         if (FILE* log = SuperStubLog()) {
-          ICEntry& entry = EntryForOp(icScript, script, pc);
           uint32_t chainLength = 0;
           for (ICStub* iter = entry.firstStub(); !iter->isFallback();
                iter = iter->toCacheIRStub()->next()) {
@@ -1636,14 +1637,14 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
           }
           fprintf(log, "no-part-op %s %s %u %u %u %u\n", CodeName(JSOp(*pc)),
                   part ? "untakeable" : "none-or-evicted",
-                  chainLength,
-                  uint32_t(
-                      icScript->fallbackStubForICEntry(&entry)->state().mode()),
+                  chainLength, uint32_t(opStub->state().mode()),
                   region.startOffset, ic - 1);
         }
         LogSuperStubEvent(script, "no-part", region.startOffset, ic - 1,
                           part ? 1 : 0);
-        if (part) {
+        // The region can't have SuperStubs once an IC has a stub they can't
+        // take in, or stopped attaching stubs without one they can.
+        if (part || opStub->state().mode() == ICState::Mode::Generic) {
           MakeSuperStubRegionGeneric(cx, frame, fallback, region, 1);
         }
         return;
