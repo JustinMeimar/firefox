@@ -2486,6 +2486,12 @@ bool IonCacheIRCompiler::emitSuperStubIC(bool failsToNextStub) {
   MOZ_CRASH("SuperStubs are Baseline only");
 }
 
+bool IonCacheIRCompiler::emitSuperStubSideExit(BooleanOperandId condId,
+                                               bool exitIfTrue,
+                                               uint32_t exit) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
 bool IonCacheIRCompiler::emitSuperStubStackValue(uint32_t belowPeak,
                                                  ValOperandId valId) {
   MOZ_CRASH("SuperStubs are Baseline only");

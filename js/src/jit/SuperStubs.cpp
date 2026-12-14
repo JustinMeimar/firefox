@@ -169,6 +169,9 @@ class MOZ_STATIC_CLASS SuperStubFormTable {
     set(JSOp::SetArg, SuperStubForm::Cheap);
     set(JSOp::GetAliasedVar, SuperStubForm::Cheap);
     set(JSOp::SetAliasedVar, SuperStubForm::Cheap);
+    set(JSOp::JumpIfFalse, SuperStubForm::Cheap);
+    set(JSOp::JumpIfTrue, SuperStubForm::Cheap);
+    set(JSOp::JumpTarget, SuperStubForm::Cheap);
     set(JSOp::Add, SuperStubForm::Result);
     set(JSOp::Sub, SuperStubForm::Result);
     set(JSOp::Mul, SuperStubForm::Result);
@@ -228,7 +231,81 @@ SuperStubForm jit::GetSuperStubForm(JSScript* script, jsbytecode* pc) {
   if (form == SuperStubForm::GlobalResult && script->hasNonSyntacticScope()) {
     return SuperStubForm::None;
   }
+  // Baseline code counts the runs of jump targets for code coverage.
+  if (op == JSOp::JumpTarget && script->hasScriptCounts()) {
+    return SuperStubForm::None;
+  }
   return form;
+}
+
+bool jit::SuperStubOpPushesBoolean(JSOp op) {
+  switch (op) {
+    case JSOp::Eq:
+    case JSOp::Ne:
+    case JSOp::StrictEq:
+    case JSOp::StrictNe:
+    case JSOp::Lt:
+    case JSOp::Le:
+    case JSOp::Gt:
+    case JSOp::Ge:
+    case JSOp::In:
+    case JSOp::HasOwn:
+    case JSOp::Instanceof:
+      return true;
+    default:
+      return false;
+  }
+}
+
+using JumpTargetVector = Vector<uint32_t, 0, SystemAllocPolicy>;
+
+// The offsets of the ops that jumps, switches and exception handlers enter
+// the script at, sorted.
+static bool CollectJumpTargets(JSScript* script, JumpTargetVector& targets) {
+  for (const BytecodeLocation& loc : AllBytecodesIterable(script)) {
+    if (loc.isJump()) {
+      if (!targets.append(loc.getJumpTargetOffset(script))) {
+        return false;
+      }
+    } else if (loc.is(JSOp::TableSwitch)) {
+      if (!targets.append(loc.getTableSwitchDefaultOffset(script))) {
+        return false;
+      }
+      int32_t numCases = loc.getTableSwitchHigh() - loc.getTableSwitchLow() + 1;
+      for (int32_t i = 0; i < numCases; i++) {
+        if (!targets.append(loc.tableSwitchCaseOffset(script, i))) {
+          return false;
+        }
+      }
+    }
+  }
+  for (const TryNote& tn : script->trynotes()) {
+    if (!targets.append(tn.start + tn.length)) {
+      return false;
+    }
+  }
+  std::sort(targets.begin(), targets.end());
+  return true;
+}
+
+// A region takes in a conditional jump only as a side exit, which jumps
+// forward on the boolean the op before it pushed, and takes in a jump target
+// only as the jump's fall through, which the frontend may have made the
+// target of other jumps too.
+static bool ContinuesRegion(JSScript* script, const JumpTargetVector& targets,
+                            jsbytecode* prev, jsbytecode* pc) {
+  switch (JSOp(*pc)) {
+    case JSOp::JumpIfFalse:
+    case JSOp::JumpIfTrue:
+      return SuperStubOpPushesBoolean(JSOp(*prev)) && GET_JUMP_OFFSET(pc) > 0;
+    case JSOp::JumpTarget:
+      return (JSOp(*prev) == JSOp::JumpIfFalse ||
+              JSOp(*prev) == JSOp::JumpIfTrue) &&
+             !std::binary_search(targets.begin(), targets.end(),
+                                 uint32_t(script->pcToOffset(pc)));
+    default:
+      return true;
+  }
 }
 
 static bool IsICForm(SuperStubForm form) {
@@ -317,6 +394,18 @@ static ICCacheIRStub* SingleStub(ICScript* icScript, JSScript* script,
   return CanTakeStub(stub, pc, form) ? stub : nullptr;
 }
 
+// The first stub of the IC of the op a SuperStub can take in, if any.
+static ICCacheIRStub* FirstTakeableStub(ICScript* icScript, JSScript* script,
+                                        jsbytecode* pc, SuperStubForm form) {
+  for (ICStub* iter = EntryForOp(icScript, script, pc).firstStub();
+       !iter->isFallback(); iter = iter->toCacheIRStub()->next()) {
+    if (CanTakeStub(iter->toCacheIRStub(), pc, form)) {
+      return iter->toCacheIRStub();
+    }
+  }
+  return nullptr;
+}
+
 bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
                                SuperStubRegionVector& regions) {
   if (!SuperStubsEnabled()) {
@@ -331,6 +420,11 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
                    ->state()
                    .mode() == ICState::Mode::Generic;
   };
+  JumpTargetVector jumpTargets;
+  if (!CollectJumpTargets(script, jumpTargets)) {
+    ReportOutOfMemory(cx);
+    return false;
+  }
   jsbytecode* end = script->codeEnd();
   for (jsbytecode* pc = NextSuperStubRegionStart(script, script->code()); pc;
        pc = NextSuperStubRegionStart(script, pc)) {
@@ -341,12 +435,14 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
     }
     jsbytecode* start = pc;
     jsbytecode* last = pc;
+    jsbytecode* prev = pc;
     uint32_t numICs = 0;
     uint32_t numOps = 0;
     for (; pc < end && numICs < SuperStubMaxICs && numOps < SuperStubMaxOps;
-         pc += GetBytecodeLength(pc), numOps++) {
+         prev = pc, pc += GetBytecodeLength(pc), numOps++) {
       SuperStubForm form = GetSuperStubForm(script, pc);
-      if (form == SuperStubForm::None) {
+      if (form == SuperStubForm::None ||
+          !ContinuesRegion(script, jumpTargets, prev, pc)) {
         break;
       }
       if (form == SuperStubForm::Cheap) {
@@ -396,6 +492,7 @@ class MOZ_RAII SuperStubBuilder {
   CacheIRWriter& writer_;
   uint32_t regionStart_;
   uint32_t nfixed_;
+  uint32_t entryDepth_;
   uint32_t peakDepth_;
   Vector<StackEntry, 16, SystemAllocPolicy> stack_;
   // The operands holding locals and arguments, counting arguments after the
@@ -466,6 +563,25 @@ class MOZ_RAII SuperStubBuilder {
     ok_ &= slots_.append(SlotOperand{slot, operand});
   }
 
+  // Writes the stack values the region changed to the frame, loading those
+  // it moved before storing any.
+  void storeStack() {
+    for (uint32_t depth = 0; depth < stack_.length(); depth++) {
+      if (stack_[depth].frameDepth != depth) {
+        operandAt(depth);
+      }
+    }
+    for (uint32_t depth = 0; depth < stack_.length(); depth++) {
+      StackEntry& entry = stack_[depth];
+      if (entry.frameDepth != depth) {
+        writer_.storeBaselineStackValue(
+            belowPeak(depth), ValOperandId(uint16_t(entry.operand)));
+        wrote_ |= depth < entryDepth_;
+        entry.frameDepth = depth;
+      }
+    }
+  }
+
   void addIC(BytecodeLocation loc, SuperStubForm form, ICCacheIRStub* stub);
 
  public:
@@ -476,6 +592,7 @@ class MOZ_RAII SuperStubBuilder {
         writer_(writer),
         regionStart_(regionStart),
         nfixed_(script->nfixed()),
+        entryDepth_(entryDepth),
         peakDepth_(peakDepth),
         wrote_(wrote) {
     for (uint32_t depth = 0; depth < entryDepth; depth++) {
@@ -641,10 +758,22 @@ void SuperStubBuilder::add(BytecodeLocation loc, ICCacheIRStub* stub) {
     case JSOp::Swap:
       std::swap(stack_[stack_.length() - 2], stack_.back());
       break;
+    case JSOp::JumpIfFalse:
+    case JSOp::JumpIfTrue: {
+      uint32_t cond = operandAt(stack_.length() - 1);
+      stack_.popBack();
+      storeStack();
+      writer_.superStubSideExit(
+          BooleanOperandId(uint16_t(cond)), op == JSOp::JumpIfTrue,
+          SuperStubSideExit(regionStart_,
+                            script_->pcToOffset(loc.toRawBytecode())));
+      break;
+    }
     case JSOp::Nop:
     case JSOp::NopDestructuring:
     case JSOp::NopIsAssignOp:
     case JSOp::Lineno:
+    case JSOp::JumpTarget:
       break;
     case JSOp::Undefined:
       push(writer_.loadUndefined().id());
@@ -685,18 +814,7 @@ void SuperStubBuilder::add(BytecodeLocation loc, ICCacheIRStub* stub) {
 }
 
 bool SuperStubBuilder::finish() {
-  // Values moved on the stack are loaded before any is stored.
-  for (uint32_t depth = 0; depth < stack_.length(); depth++) {
-    if (stack_[depth].frameDepth != depth) {
-      operandAt(depth);
-    }
-  }
-  for (uint32_t depth = 0; depth < stack_.length(); depth++) {
-    if (stack_[depth].frameDepth != depth) {
-      writer_.storeBaselineStackValue(
-          belowPeak(depth), ValOperandId(uint16_t(stack_[depth].operand)));
-    }
-  }
+  storeStack();
   MOZ_ASSERT_IF(ok_ && !writer_.failed(),
                 sources_.length() == writer_.numStubFields());
   return ok_ && !writer_.oom();
@@ -935,10 +1053,12 @@ static EnvironmentObject& AliasedEnvironment(BaselineFrame* frame,
 }
 
 // Runs the op on the stack of the frame, whose depth *depth is, through the
-// fallback of its IC if it has one, which then gives the IC's part.
+// fallback of its IC if it has one, which then gives the IC's part. A
+// conditional jump sets *exits when taken.
 static bool RunSuperStubOp(JSContext* cx, BaselineFrame* frame,
                            BytecodeLocation loc, ICFallbackStub* stub,
-                           uint32_t* depth, ICCacheIRStub** part) {
+                           uint32_t* depth, ICCacheIRStub** part,
+                           bool* exits) {
   JSScript* script = frame->script();
   uint32_t nfixed = script->nfixed();
   auto slot = [&](int32_t index) -> Value& {
@@ -1001,10 +1121,16 @@ static bool RunSuperStubOp(JSContext* cx, BaselineFrame* frame,
     case JSOp::Swap:
       std::swap(slot(-2), slot(-1));
       return true;
+    case JSOp::JumpIfFalse:
+    case JSOp::JumpIfTrue:
+      *exits = slot(-1).toBoolean() == (op == JSOp::JumpIfTrue);
+      popn(1);
+      return true;
     case JSOp::Nop:
     case JSOp::NopDestructuring:
     case JSOp::NopIsAssignOp:
     case JSOp::Lineno:
+    case JSOp::JumpTarget:
       return true;
     case JSOp::Undefined:
       push(UndefinedValue());
@@ -1644,7 +1770,7 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
 bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
                               ICFallbackStub* stub, MutableHandleValue res) {
   stub->incrementEnteredCount();
-  res.setUndefined();
+  res.setInt32(0);
 
   JSScript* script = frame->script();
   const SuperStubRegion& region =
@@ -1678,11 +1804,20 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
   BytecodeLocation last(script, script->offsetToPC(region.lastOffset));
   uint32_t depth = region.entryDepth;
   uint32_t ic = 0;
+  bool exited = false;
   for (;; loc = loc.next()) {
     jsbytecode* pc = loc.toRawBytecode();
-    bool hasIC = IsICForm(GetSuperStubForm(script, pc));
+    SuperStubForm form = GetSuperStubForm(script, pc);
+    bool hasIC = IsICForm(form);
     bool ran = failedIC > 0 && (hasIC ? ic < failedIC : ic <= failedIC);
-    if (ran) {
+    if (exited) {
+      // The ICs past a side exit taken didn't run, so any part they have
+      // will do: if the exit isn't taken, the SuperStub fails where it
+      // guessed wrong.
+      if (hasIC) {
+        parts[ic] = FirstTakeableStub(icScript, script, pc, form);
+      }
+    } else if (ran) {
       // The SuperStub ran the op.
       depth = depth - StackUses(loc.getOp(), pc) + StackDefs(loc.getOp());
     } else {
@@ -1692,11 +1827,15 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
             &EntryForOp(icScript, script, pc));
       }
       ICCacheIRStub* part = nullptr;
-      if (!RunSuperStubOp(cx, frame, loc, opStub, &depth, &part)) {
+      if (!RunSuperStubOp(cx, frame, loc, opStub, &depth, &part, &exited)) {
         return false;
       }
       if (hasIC) {
         parts[ic] = part;
+      }
+      if (exited) {
+        res.setInt32(int32_t(SuperStubSideExit(
+            region.startOffset, script->pcToOffset(pc))));
       }
     }
     ic += hasIC;

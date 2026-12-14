@@ -23,6 +23,7 @@
 
 class JS_PUBLIC_API JSTracer;
 class JSScript;
+enum class JSOp : uint8_t;
 struct JSContext;
 
 namespace js {
@@ -144,6 +145,13 @@ struct SuperStubRegion {
 
 using SuperStubRegionVector = Vector<SuperStubRegion, 0, SystemAllocPolicy>;
 
+// A region can continue past its conditional jumps, each of which exits the
+// region to the jump's target when taken. A SuperStub and its fallback return
+// in the payload of R0 the exit they took, or zero at the region's end.
+inline uint32_t SuperStubSideExit(uint32_t regionStart, uint32_t jumpOffset) {
+  return jumpOffset - regionStart + 1;
+}
+
 bool SuperStubsEnabled();
 
 // The first op from pc on that can start a region, if any: it has an IC a
@@ -231,6 +239,9 @@ enum class SuperStubForm : uint8_t {
 };
 
 SuperStubForm GetSuperStubForm(JSScript* script, jsbytecode* pc);
+
+// Whether the op of an IC a region takes in always pushes a boolean.
+bool SuperStubOpPushesBoolean(JSOp op);
 
 // Where a field of a SuperStub comes from.
 struct SuperStubPartField {

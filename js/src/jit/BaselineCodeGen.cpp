@@ -7459,10 +7459,19 @@ bool BaselineCompiler::emitBody() {
 }
 
 // Calls the region's IC chain with the stack synced and lowered to the
-// region's peak, then continues after its last op with the stack it left.
+// region's peak, then continues after its last op with the stack it left, or
+// at the target of the side exit it took with the stack lowered to the
+// exit's.
 bool BaselineCompiler::emitSuperStubSite(SuperStubRegion& region) {
   JSScript* script = handler.script();
   frame.syncStack(0);
+
+  struct SideExit {
+    uint32_t exit;
+    jsbytecode* target;
+    uint32_t depth;
+  };
+  Vector<SideExit, 2, SystemAllocPolicy> sideExits;
 
   uint32_t entryDepth = frame.stackDepth();
   uint32_t depth = entryDepth;
@@ -7475,6 +7484,16 @@ bool BaselineCompiler::emitSuperStubSite(SuperStubRegion& region) {
     minDepth = std::min(minDepth, depth);
     depth += StackDefs(op);
     peakDepth = std::max(peakDepth, depth);
+    if (op == JSOp::JumpIfFalse || op == JSOp::JumpIfTrue) {
+      MOZ_ASSERT(handler.analysis().info(pc + GET_JUMP_OFFSET(pc)).stackDepth ==
+                 depth);
+      uint32_t exit =
+          SuperStubSideExit(region.startOffset, script->pcToOffset(pc));
+      if (!sideExits.emplaceBack(SideExit{exit, pc + GET_JUMP_OFFSET(pc),
+                                          depth})) {
+        return false;
+      }
+    }
     if (pc == last) {
       break;
     }
@@ -7519,6 +7538,18 @@ bool BaselineCompiler::emitSuperStubSite(SuperStubRegion& region) {
     return false;
   }
 
+  for (const SideExit& sideExit : sideExits) {
+    Label notTaken;
+    masm.branch32(Assembler::NotEqual, R0.scratchReg(), Imm32(sideExit.exit),
+                  &notTaken);
+    if (peakDepth > sideExit.depth) {
+      masm.addToStackPtr(
+          Imm32((peakDepth - sideExit.depth) * sizeof(Value)));
+    }
+    masm.jump(handler.labelOf(sideExit.target));
+    masm.bind(&notTaken);
+  }
+
   if (peakDepth > depth) {
     masm.addToStackPtr(Imm32((peakDepth - depth) * sizeof(Value)));
   }
@@ -7526,23 +7557,9 @@ bool BaselineCompiler::emitSuperStubSite(SuperStubRegion& region) {
   frame.setStackDepth(depth);
 
   // The ops that push booleans tell a test after the region it needs no IC.
-  switch (JSOp(*last)) {
-    case JSOp::Eq:
-    case JSOp::Ne:
-    case JSOp::StrictEq:
-    case JSOp::StrictNe:
-    case JSOp::Lt:
-    case JSOp::Le:
-    case JSOp::Gt:
-    case JSOp::Ge:
-    case JSOp::In:
-    case JSOp::HasOwn:
-    case JSOp::Instanceof:
-      frame.popValue(R0);
-      frame.push(R0, JSVAL_TYPE_BOOLEAN);
-      break;
-    default:
-      break;
+  if (SuperStubOpPushesBoolean(JSOp(*last))) {
+    frame.popValue(R0);
+    frame.push(R0, JSVAL_TYPE_BOOLEAN);
   }
   return true;
 }

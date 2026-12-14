@@ -129,6 +129,17 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   Vector<uint32_t, 16, SystemAllocPolicy> superStubValues_;
   Vector<size_t, 8, SystemAllocPolicy> superStubValuesStarts_;
 
+  // The side exits of a SuperStub, which leave the stack as it was entered.
+  struct SideExitPath {
+    NonAssertingLabel label;
+    uint32_t stackPushed;
+    uint32_t exit;
+
+    SideExitPath(uint32_t stackPushed, uint32_t exit)
+        : stackPushed(stackPushed), exit(exit) {}
+  };
+  Vector<SideExitPath, 2, SystemAllocPolicy> superStubSideExits_;
+
   Address superStubStackValueAddress(uint32_t belowPeak) const;
   Address aliasedVarAddress(uint32_t hops, uint32_t slot, Register env,
                             Register scratch);

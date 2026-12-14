@@ -289,7 +289,19 @@ JitCode* BaselineCacheIRCompiler::compile() {
   if (JitOptions.enableICFramePointers) {
     PopICFrameRegs(masm);
   }
+  if (!superStubSideExits_.empty()) {
+    masm.move32(Imm32(0), R0.scratchReg());
+  }
   EmitReturnFromIC(masm);
+
+  for (SideExitPath& exit : superStubSideExits_) {
+    masm.bind(&exit.label);
+    if (exit.stackPushed) {
+      masm.addToStackPtr(Imm32(exit.stackPushed));
+    }
+    masm.move32(Imm32(exit.exit), R0.scratchReg());
+    EmitReturnFromIC(masm);
+  }
 
   // Done emitting the main IC code. Now emit the failure paths.
   perfSpewer_.recordOffset(masm, "FailurePath");
@@ -467,6 +479,19 @@ bool BaselineCacheIRCompiler::emitSuperStubIC(bool failsToNextStub) {
   return superStubFailures_.append(failurePaths.length()) &&
          superStubFailsToNextStub_.append(failsToNextStub) &&
          superStubValuesStarts_.append(superStubValues_.length());
+}
+
+bool BaselineCacheIRCompiler::emitSuperStubSideExit(BooleanOperandId condId,
+                                                    bool exitIfTrue,
+                                                    uint32_t exit) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  Register cond = allocator.useRegister(masm, condId);
+  if (!superStubSideExits_.emplaceBack(allocator.stackPushed(), exit)) {
+    return false;
+  }
+  masm.branchTest32(exitIfTrue ? Assembler::NonZero : Assembler::Zero, cond,
+                    cond, &superStubSideExits_.back().label);
+  return true;
 }
 
 bool BaselineCacheIRCompiler::emitSuperStubStackValue(uint32_t belowPeak,

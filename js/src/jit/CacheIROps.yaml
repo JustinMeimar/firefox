@@ -4093,6 +4093,17 @@
   args:
     failsToNextStub: BoolImm
 
+# Exits the region to the target of its conditional jump when cond is
+# exitIfTrue.
+- name: SuperStubSideExit
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    cond: BooleanId
+    exitIfTrue: BoolImm
+    exit: UInt32Imm
+
 # The stack value at belowPeak is in val when the current IC fails.
 - name: SuperStubStackValue
   shared: false
