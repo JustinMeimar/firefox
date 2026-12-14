@@ -162,7 +162,7 @@ bool HasGenericSuperStubRegion(JSScript* script);
 uint32_t SuperStubHintWarmUpCount();
 
 // Plans the regions of a Baseline compile of the script from its bytecode,
-// leaving out those that became generic. Sets recordsHint if the code should
+// leaving out those that became generic before. Sets recordsHint if the code should
 // give the script a SuperStub hint once it reaches SuperStubHintWarmUpCount.
 [[nodiscard]] bool PlanSuperStubRegions(JSContext* cx, JSScript* script,
                                         SuperStubRegionVector& regions,

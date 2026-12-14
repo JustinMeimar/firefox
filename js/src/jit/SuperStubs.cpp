@@ -436,8 +436,9 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
   uint32_t warmUpCount = script->getWarmUpCount();
   bool hasHint = false;
   JitRuntime* jrt = cx->runtime()->jitRuntime();
+  JitHintsMap* jitHints = nullptr;
   if (!JitOptions.disableJitHints && jrt->hasJitHintsMap()) {
-    JitHintsMap* jitHints = jrt->getJitHintsMap();
+    jitHints = jrt->getJitHintsMap();
     if (warmUpCount >= SuperStubHintWarmUpCount()) {
       jitHints->setSuperStubHint(script);
     }
@@ -487,10 +488,13 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
       last = pc;
     }
     pc = last + GetBytecodeLength(last);
-    if (numICs < 2) {
+    uint32_t startOffset = script->pcToOffset(start);
+    if (numICs < 2 ||
+        (jitHints && jitHints->mightHaveUnprofitableSuperStubRegion(
+                         script, startOffset))) {
       continue;
     }
-    if (!regions.append(SuperStubRegion{uint32_t(script->pcToOffset(start)),
+    if (!regions.append(SuperStubRegion{startOffset,
                                         uint32_t(script->pcToOffset(last)), 0,
                                         0, numICs})) {
       ReportOutOfMemory(cx);
@@ -1334,12 +1338,24 @@ static void ObserveTuple(JSScript* script, const SuperStubRegion& region,
   }
 }
 
+// Later compiles of the script leave out a region that became generic, as it
+// would again.
+static void HintUnprofitableSuperStubRegion(JSContext* cx, JSScript* script,
+                                            const SuperStubRegion& region) {
+  JitRuntime* jrt = cx->runtime()->jitRuntime();
+  if (!JitOptions.disableJitHints && jrt->hasJitHintsMap()) {
+    jrt->getJitHintsMap()->setUnprofitableSuperStubRegion(script,
+                                                          region.startOffset);
+  }
+}
+
 // Makes the region generic and fails the Baseline code of the script.
 static void MakeSuperStubRegionGeneric(JSContext* cx, BaselineFrame* frame,
                                        const SuperStubRegion& region,
                                        uint32_t reason) {
   JSScript* script = frame->script();
   LogSuperStubEvent(script, "generic", region.startOffset, reason, 0);
+  HintUnprofitableSuperStubRegion(cx, script, region);
   ICScript* icScript = frame->icScript();
   DiscardSuperStubs(cx, icScript,
                     icScript->superStubEntryIndex(region.startOffset),

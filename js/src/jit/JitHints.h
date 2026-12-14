@@ -178,6 +178,11 @@ class JitHintsMap {
   // regions. It is cleared with the Baseline hints, of which it is a subset.
   mozilla::BitBloomFilter<EagerBaselineCacheSize_, ScriptKey> superStubHintMap_;
 
+  // The SuperStub regions, by script and start, that became generic, which
+  // compiles leave out. It is cleared with the Baseline hints.
+  mozilla::BitBloomFilter<EagerBaselineCacheSize_, ScriptKey>
+      unprofitableSuperStubRegionMap_;
+
   /*
    * MaxEntries_ is the approximate entry count for which the
    * false positivity rate will exceed p=0.015 using k=2 and m=2**CacheSize.
@@ -202,6 +207,10 @@ class JitHintsMap {
 
   void setSuperStubHint(JSScript* script);
   bool mightHaveSuperStubHint(JSScript* script) const;
+
+  void setUnprofitableSuperStubRegion(JSScript* script, uint32_t startOffset);
+  bool mightHaveUnprofitableSuperStubRegion(JSScript* script,
+                                            uint32_t startOffset) const;
 
   bool recordIonCompilation(JSScript* script);
   bool getIonThresholdHint(JSScript* script, uint32_t& thresholdOut);
