@@ -336,8 +336,7 @@ class BaselineCompilerHandler {
   // completes with their stack depths.
   SuperStubRegionVector& superStubRegions_;
   size_t nextSuperStubRegion_ = 0;
-  // Those regions with their stack depths, each followed by its
-  // continuations, the regions from each of its later ICs.
+  // Those regions with their stack depths.
   SuperStubRegionVector compiledSuperStubRegions_;
 
   size_t nargs_;
