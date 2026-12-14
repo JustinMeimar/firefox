@@ -10194,6 +10194,14 @@ bool CacheIRCompiler::emitLoadUndefined(ValOperandId resultId) {
   return true;
 }
 
+bool CacheIRCompiler::emitLoadNull(ValOperandId resultId) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+
+  ValueOperand reg = allocator.defineValueRegister(masm, resultId);
+  masm.moveValue(NullValue(), reg);
+  return true;
+}
+
 bool CacheIRCompiler::emitLoadConstantString(uint32_t strOffset,
                                              StringOperandId resultId) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);

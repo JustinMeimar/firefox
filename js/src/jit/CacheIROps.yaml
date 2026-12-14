@@ -2881,6 +2881,13 @@
   args:
     result: ValId
 
+- name: LoadNull
+  shared: true
+  transpile: false
+  cost_estimate: 1
+  args:
+    result: ValId
+
 - name: LoadConstantString
   shared: true
   transpile: true

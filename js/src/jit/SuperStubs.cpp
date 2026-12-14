@@ -154,6 +154,7 @@ class MOZ_STATIC_CLASS SuperStubFormTable {
     set(JSOp::NopIsAssignOp, SuperStubForm::Cheap);
     set(JSOp::Lineno, SuperStubForm::Cheap);
     set(JSOp::Undefined, SuperStubForm::Cheap);
+    set(JSOp::Null, SuperStubForm::Cheap);
     set(JSOp::True, SuperStubForm::Cheap);
     set(JSOp::False, SuperStubForm::Cheap);
     set(JSOp::Zero, SuperStubForm::Cheap);
@@ -632,6 +633,9 @@ void SuperStubBuilder::add(BytecodeLocation loc, ICCacheIRStub* stub) {
     case JSOp::Undefined:
       push(writer_.loadUndefined().id());
       break;
+    case JSOp::Null:
+      push(writer_.loadNull().id());
+      break;
     case JSOp::True:
     case JSOp::False:
       push(writer_.loadBooleanConstant(op == JSOp::True).id());
@@ -969,6 +973,9 @@ static bool RunSuperStubOp(JSContext* cx, BaselineFrame* frame,
       return true;
     case JSOp::Undefined:
       push(UndefinedValue());
+      return true;
+    case JSOp::Null:
+      push(NullValue());
       return true;
     case JSOp::True:
     case JSOp::False:
