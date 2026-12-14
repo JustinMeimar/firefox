@@ -2460,6 +2460,18 @@ bool IonCacheIRCompiler::emitStoreBaselineArg(uint32_t index,
   MOZ_CRASH("SuperStubs are Baseline only");
 }
 
+bool IonCacheIRCompiler::emitLoadBaselineAliasedVar(ValOperandId resultId,
+                                                    uint32_t hops,
+                                                    uint32_t slot) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitStoreBaselineAliasedVar(uint32_t hops,
+                                                     uint32_t slot,
+                                                     ValOperandId valId) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
 bool IonCacheIRCompiler::emitLoadBaselineStackValue(ValOperandId resultId,
                                                     uint32_t belowPeak) {
   MOZ_CRASH("SuperStubs are Baseline only");

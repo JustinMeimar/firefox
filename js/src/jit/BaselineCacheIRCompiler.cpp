@@ -30,6 +30,7 @@
 #include "proxy/DeadObjectProxy.h"
 #include "proxy/Proxy.h"
 #include "util/Unicode.h"
+#include "vm/EnvironmentObject.h"
 #include "vm/PortableBaselineInterpret.h"
 #include "vm/StaticStrings.h"
 
@@ -511,6 +512,54 @@ bool BaselineCacheIRCompiler::emitStoreBaselineArg(uint32_t index,
   masm.storeConstantOrRegister(
       val,
       Address(baselineFrameReg(), JitFrameLayout::offsetOfActualArg(index)));
+  return true;
+}
+
+// The address of an aliased var, which also loads its environment for the
+// post barrier of a store.
+Address BaselineCacheIRCompiler::aliasedVarAddress(uint32_t hops,
+                                                   uint32_t slot, Register env,
+                                                   Register scratch) {
+  masm.loadPtr(Address(baselineFrameReg(),
+                       BaselineFrame::reverseOffsetOfEnvironmentChain()),
+               env);
+  for (; hops; hops--) {
+    masm.unboxObject(
+        Address(env, EnvironmentObject::offsetOfEnclosingEnvironment()), env);
+  }
+
+  EnvironmentCoordinate ec;
+  ec.setSlot(slot);
+  if (EnvironmentObject::nonExtensibleIsFixedSlot(ec)) {
+    return Address(env, NativeObject::getFixedSlotOffset(slot));
+  }
+  masm.loadPtr(Address(env, NativeObject::offsetOfSlots()), scratch);
+  return Address(scratch, EnvironmentObject::nonExtensibleDynamicSlotIndex(ec) *
+                              sizeof(Value));
+}
+
+bool BaselineCacheIRCompiler::emitLoadBaselineAliasedVar(ValOperandId resultId,
+                                                         uint32_t hops,
+                                                         uint32_t slot) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  ValueOperand result = allocator.defineValueRegister(masm, resultId);
+  Register scratch = result.scratchReg();
+  masm.loadValue(aliasedVarAddress(hops, slot, scratch, scratch), result);
+  return true;
+}
+
+bool BaselineCacheIRCompiler::emitStoreBaselineAliasedVar(uint32_t hops,
+                                                          uint32_t slot,
+                                                          ValOperandId valId) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  ValueOperand val = allocator.useValueRegister(masm, valId);
+  AutoScratchRegister env(allocator, masm);
+  AutoScratchRegister scratch(allocator, masm);
+
+  Address binding = aliasedVarAddress(hops, slot, env, scratch);
+  EmitPreBarrier(masm, binding, MIRType::Value);
+  masm.storeValue(val, binding);
+  emitPostBarrierSlot(env, val, scratch);
   return true;
 }
 

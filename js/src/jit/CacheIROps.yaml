@@ -4046,6 +4046,26 @@
     index: UInt32Imm
     val: ValId
 
+# The binding of an aliased var, in a slot of the environment hops up the
+# frame's environment chain.
+- name: LoadBaselineAliasedVar
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    result: ValId
+    hops: UInt32Imm
+    slot: UInt32Imm
+
+- name: StoreBaselineAliasedVar
+  shared: false
+  transpile: false
+  cost_estimate: 4
+  args:
+    hops: UInt32Imm
+    slot: UInt32Imm
+    val: ValId
+
 # Stack values count their depth down from the region's peak, which the
 # region's site lowers the stack to before calling the SuperStub.
 - name: LoadBaselineStackValue

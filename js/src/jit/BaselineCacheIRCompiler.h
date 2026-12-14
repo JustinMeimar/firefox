@@ -130,6 +130,8 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   Vector<size_t, 8, SystemAllocPolicy> superStubValuesStarts_;
 
   Address superStubStackValueAddress(uint32_t belowPeak) const;
+  Address aliasedVarAddress(uint32_t hops, uint32_t slot, Register env,
+                            Register scratch);
   size_t superStubICOfFailure(size_t index) const;
   [[nodiscard]] bool emitSuperStubFailure(size_t index);
 #ifdef JS_CODEGEN_X64

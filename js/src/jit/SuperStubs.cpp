@@ -38,6 +38,7 @@
 #include "jit/JSJitFrameIter-inl.h"
 #include "vm/BytecodeIterator-inl.h"
 #include "vm/BytecodeLocation-inl.h"
+#include "vm/EnvironmentObject-inl.h"
 #include "vm/GeckoProfiler-inl.h"
 #include "vm/JSScript-inl.h"
 
@@ -166,6 +167,8 @@ class MOZ_STATIC_CLASS SuperStubFormTable {
     set(JSOp::String, SuperStubForm::Cheap);
     set(JSOp::GetArg, SuperStubForm::Cheap);
     set(JSOp::SetArg, SuperStubForm::Cheap);
+    set(JSOp::GetAliasedVar, SuperStubForm::Cheap);
+    set(JSOp::SetAliasedVar, SuperStubForm::Cheap);
     set(JSOp::Add, SuperStubForm::Result);
     set(JSOp::Sub, SuperStubForm::Result);
     set(JSOp::Mul, SuperStubForm::Result);
@@ -607,6 +610,19 @@ void SuperStubBuilder::add(BytecodeLocation loc, ICCacheIRStub* stub) {
     case JSOp::SetArg:
       storeSlot(nfixed_ + loc.arg());
       break;
+    case JSOp::GetAliasedVar: {
+      EnvironmentCoordinate ec(loc.toRawBytecode());
+      push(writer_.loadBaselineAliasedVar(ec.hops(), ec.slot()).id());
+      break;
+    }
+    case JSOp::SetAliasedVar: {
+      EnvironmentCoordinate ec(loc.toRawBytecode());
+      writer_.storeBaselineAliasedVar(
+          ec.hops(), ec.slot(),
+          ValOperandId(uint16_t(operandAt(stack_.length() - 1))));
+      wrote_ = true;
+      break;
+    }
     case JSOp::Pop:
       stack_.popBack();
       break;
@@ -909,6 +925,15 @@ class MOZ_RAII AutoSuperStubReplay {
 
 }  // namespace
 
+static EnvironmentObject& AliasedEnvironment(BaselineFrame* frame,
+                                             EnvironmentCoordinate ec) {
+  JSObject* env = frame->environmentChain();
+  for (unsigned i = ec.hops(); i; i--) {
+    env = &env->as<EnvironmentObject>().enclosingEnvironment();
+  }
+  return env->as<EnvironmentObject>();
+}
+
 // Runs the op on the stack of the frame, whose depth *depth is, through the
 // fallback of its IC if it has one, which then gives the IC's part.
 static bool RunSuperStubOp(JSContext* cx, BaselineFrame* frame,
@@ -947,6 +972,16 @@ static bool RunSuperStubOp(JSContext* cx, BaselineFrame* frame,
     case JSOp::SetArg:
       frame->argv()[loc.arg()] = slot(-1);
       return true;
+    case JSOp::GetAliasedVar: {
+      EnvironmentCoordinate ec(loc.toRawBytecode());
+      push(AliasedEnvironment(frame, ec).aliasedBinding(ec));
+      return true;
+    }
+    case JSOp::SetAliasedVar: {
+      EnvironmentCoordinate ec(loc.toRawBytecode());
+      AliasedEnvironment(frame, ec).setAliasedBinding(ec, slot(-1));
+      return true;
+    }
     case JSOp::Pop:
       popn(1);
       return true;
