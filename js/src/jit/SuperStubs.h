@@ -90,8 +90,10 @@ class OperandLocation;
 // A full chain evicts the SuperStub that ran the fewest times since the last
 // eviction, as the stubs a region runs tend to change in phases. A region
 // evicting too often, whose IC has a stub a SuperStub can't take in or stopped
-// attaching stubs without one it can, or whose replay builds a SuperStub its
-// chain has, discards its chain and its fallback becomes generic. The code of the script is then failed: calls of the script start in the Baseline
+// attaching stubs without one it can, whose replay builds a SuperStub its chain
+// has, or whose fallback keeps running without attaching, as an IC's fallback
+// gives up, discards its chain and its fallback becomes generic. The code of
+// the script is then failed: calls of the script start in the Baseline
 // Interpreter, and frames reaching a generic region continue there at its
 // start, the region's site having stored the stack. Once no frame runs the
 // failed code, the Baseline Interpreter discards it and compiles the script

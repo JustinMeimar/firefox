@@ -83,6 +83,7 @@ class ICState {
   Mode mode() const { return Mode(mode_); }
   size_t numOptimizedStubs() const { return numOptimizedStubs_; }
   bool hasFailures() const { return (numFailures_ != 0); }
+  bool hasMaxFailures() const { return numFailures_ >= maxFailures(); }
   bool newStubIsFirstStub() const {
     return (mode() == Mode::Specialized && numOptimizedStubs() == 0);
   }

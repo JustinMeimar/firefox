@@ -1635,8 +1635,8 @@ static bool WriteSuperStub(JSScript* script, const SuperStubRegion& region,
 
 // Attaches a SuperStub of the parts of the region's ICs from firstIC: to the
 // region's chain, or as the tail the slot holds. The ICs from reachedIC on are
-// past the side exit the region took.
-static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
+// past the side exit the region took. Returns whether it attached one.
+static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
                                      ICFallbackStub* fallback,
                                      const SuperStubRegion& region,
                                      mozilla::Span<ICCacheIRStub*> parts,
@@ -1699,7 +1699,7 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
         if (part || opStub->state().mode() == ICState::Mode::Generic) {
           MakeSuperStubRegionGeneric(cx, frame, fallback, region, 1);
         }
-        return;
+        return false;
       }
     }
     if (iter == last) {
@@ -1726,7 +1726,7 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
     code = (*tmpl)->code();
     if (!LayOutSuperStubFields(script, region, **tmpl, taken,
                                templateFields)) {
-      return;
+      return false;
     }
     fields = templateFields;
     LogSuperStubEvent(script, "template", region.startOffset, firstIC, 0);
@@ -1754,7 +1754,7 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
     if (!WriteSuperStub(script, region, loc, depth, parts, firstIC, endIC,
                         writer, sources)) {
       cx->recoverFromOutOfMemory();
-      return;
+      return false;
     }
     prepared = CompileSuperStub(cx, writer, &stubInfo, &code);
     if (prepared == ICAttachResult::Attached) {
@@ -1782,7 +1782,7 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
         script->baselineScript()->superStubEvictions(region.startOffset);
     if (numEvictions == SuperStubMaxEvictions) {
       MakeSuperStubRegionGeneric(cx, frame, fallback, region, 0);
-      return;
+      return false;
     }
     numEvictions++;
     LogSuperStubEvent(script, "evict", region.startOffset, numEvictions, 0);
@@ -1813,11 +1813,52 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
     // every run of the SuperStub. This is a stopgap that gives up on the
     // region instead of having the replay see what the parts produce.
     MakeSuperStubRegionGeneric(cx, frame, fallback, region, 2);
-    return;
+    return false;
   }
   if (result == ICAttachResult::OOM) {
     cx->recoverFromOutOfMemory();
   }
+  return result == ICAttachResult::Attached;
+}
+
+// Attaches a SuperStub for the run the fallback replayed: to the region's
+// chain, or as a tail of the SuperStub that failed at failedIC. Returns
+// whether it attached one.
+static bool AttachSuperStubOrTail(JSContext* cx, BaselineFrame* frame,
+                                  ICFallbackStub* stub,
+                                  const SuperStubRegion& region,
+                                  mozilla::Span<ICCacheIRStub*> parts,
+                                  ICCacheIRStub* failed, uint32_t failedIC,
+                                  uint32_t reachedIC) {
+  if (!failed) {
+    return AttachSuperStubForRegion(cx, frame, stub, region, parts, 0,
+                                    reachedIC, nullptr);
+  }
+
+  // The failed SuperStub gets a tail for the IC, unless the replay dropped it
+  // or the region has its tails.
+  JSScript* script = frame->script();
+  ICScript* icScript = frame->icScript();
+  ICEntry* entry = icScript->icEntryForStub(stub);
+  bool found = false;
+  uint32_t numTails = 0;
+  for (ICStub* iter = entry->firstStub(); iter != stub;
+       iter = iter->toCacheIRStub()->next()) {
+    ICCacheIRStub* chainStub = iter->toCacheIRStub();
+    found |= chainStub == failed || HasTail(chainStub, failed);
+    numTails += CountTails(chainStub);
+  }
+  if (!found || numTails >= SuperStubMaxTails) {
+    LogSuperStubEvent(script, "no-tail", region.startOffset, failedIC, found);
+    return false;
+  }
+  SuperStubTrailer* trailer = GetSuperStubTrailer(failed);
+  ICCacheIRStub** tailSlot = &trailer->tails()[failedIC - trailer->firstIC];
+  if (*tailSlot) {
+    return false;
+  }
+  return AttachSuperStubForRegion(cx, frame, stub, region, parts, failedIC,
+                                  reachedIC, tailSlot);
 }
 
 bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
@@ -1907,36 +1948,18 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
   if (stub->state().mode() == ICState::Mode::Generic) {
     return true;
   }
-  if (!failed) {
-    AttachSuperStubForRegion(cx, frame, stub, region,
-                             mozilla::Span(parts.begin(), parts.length()), 0,
-                             reachedIC, nullptr);
-    return true;
+  if (!AttachSuperStubOrTail(cx, frame, stub, region,
+                             mozilla::Span(parts.begin(), parts.length()),
+                             failed, failedIC, reachedIC) &&
+      stub->state().mode() != ICState::Mode::Generic) {
+    // Like that of any IC, a fallback that keeps running without attaching
+    // gives up, as running the region in the VM costs more than Baseline
+    // code without the region.
+    stub->trackNotAttached();
+    if (stub->state().hasMaxFailures()) {
+      MakeSuperStubRegionGeneric(cx, frame, stub, region, 3);
+    }
   }
-
-  // The failed SuperStub gets a tail for the IC, unless the replay dropped it
-  // or the region has its tails.
-  ICEntry* entry = icScript->icEntryForStub(stub);
-  bool found = false;
-  uint32_t numTails = 0;
-  for (ICStub* iter = entry->firstStub(); iter != stub;
-       iter = iter->toCacheIRStub()->next()) {
-    ICCacheIRStub* chainStub = iter->toCacheIRStub();
-    found |= chainStub == failed || HasTail(chainStub, failed);
-    numTails += CountTails(chainStub);
-  }
-  if (!found || numTails >= SuperStubMaxTails) {
-    LogSuperStubEvent(script, "no-tail", region.startOffset, failedIC, found);
-    return true;
-  }
-  SuperStubTrailer* trailer = GetSuperStubTrailer(failed);
-  ICCacheIRStub** tailSlot = &trailer->tails()[failedIC - trailer->firstIC];
-  if (*tailSlot) {
-    return true;
-  }
-  AttachSuperStubForRegion(cx, frame, stub, region,
-                           mozilla::Span(parts.begin(), parts.length()),
-                           failedIC, reachedIC, tailSlot);
   return true;
 }
 
