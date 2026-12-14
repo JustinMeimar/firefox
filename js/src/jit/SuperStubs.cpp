@@ -121,6 +121,17 @@ bool jit::RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
   return true;
 }
 
+bool jit::FailDeferredSuperStubRegions(JSContext* cx, BaselineFrame* frame) {
+  JSScript* script = frame->script();
+  BaselineScript* baselineScript = script->baselineScript();
+  if (!baselineScript->superStubsFailed()) {
+    LogSuperStubEvent(script, "replan", 0, 0, 0);
+    baselineScript->setSuperStubsFailed();
+    script->updateJitCodeRaw(cx->runtime());
+  }
+  return true;
+}
+
 bool jit::HasSuperStubHint(JSContext* cx, JSScript* script) {
   JitRuntime* jitRuntime = cx->runtime()->jitRuntime();
   return jitRuntime->hasJitHintsMap() &&
