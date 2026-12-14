@@ -64,8 +64,8 @@
 #
 # result_type (optional)
 # ======================
-# The type of the value the op always stores to the output register, for types
-# with a payload register.
+# The type of the value the op always stores to the output register, for doubles
+# and types with a payload register.
 #
 # args
 # ====
@@ -1670,6 +1670,7 @@
   shared: true
   transpile: true
   cost_estimate: 1
+  result_type: Double
   args:
     input: NumberId
 
@@ -1693,6 +1694,7 @@
   shared: true
   transpile: true
   cost_estimate: 2
+  result_type: Double
   args:
     input: NumberId
 
@@ -1717,6 +1719,7 @@
   shared: true
   transpile: true
   cost_estimate: 1
+  result_type: Double
   args:
     input: NumberId
 
@@ -1724,6 +1727,7 @@
   shared: true
   transpile: true
   cost_estimate: 1
+  result_type: Double
   args:
     input: NumberId
 
@@ -1740,6 +1744,7 @@
   shared: true
   transpile: true
   cost_estimate: 3
+  result_type: Double
   args:
     rng: RawPointerField
 
@@ -1747,6 +1752,7 @@
   shared: true
   transpile: true
   cost_estimate: 4
+  result_type: Double
   args:
     first: NumberId
     second: NumberId
@@ -1755,6 +1761,7 @@
   shared: true
   transpile: true
   cost_estimate: 4
+  result_type: Double
   args:
     first: NumberId
     second: NumberId
@@ -1764,6 +1771,7 @@
   shared: true
   transpile: true
   cost_estimate: 4
+  result_type: Double
   args:
     first: NumberId
     second: NumberId
@@ -1774,6 +1782,7 @@
   shared: true
   transpile: true
   cost_estimate: 4
+  result_type: Double
   args:
     lhs: NumberId
     rhs: NumberId
@@ -1782,6 +1791,7 @@
   shared: true
   transpile: true
   cost_estimate: 4
+  result_type: Double
   args:
     input: NumberId
 
@@ -1789,6 +1799,7 @@
   shared: true
   transpile: true
   cost_estimate: 4
+  result_type: Double
   args:
     input: NumberId
 
@@ -1796,6 +1807,7 @@
   shared: true
   transpile: true
   cost_estimate: 4
+  result_type: Double
   args:
     input: NumberId
 
@@ -1803,6 +1815,7 @@
   shared: true
   transpile: true
   cost_estimate: 4
+  result_type: Double
   args:
     input: NumberId
 
@@ -1877,6 +1890,7 @@
   shared: true
   transpile: true
   cost_estimate: 4
+  result_type: Double
   args:
     input: NumberId
     fun: UnaryMathFunctionImm
@@ -2715,6 +2729,7 @@
   shared: true
   transpile: true
   cost_estimate: 2
+  result_type: Double
   args:
     val: NumberId
 
@@ -2934,6 +2949,7 @@
   shared: true
   transpile: true
   cost_estimate: 2
+  result_type: Double
   args:
     lhs: NumberId
     rhs: NumberId
@@ -2942,6 +2958,7 @@
   shared: true
   transpile: true
   cost_estimate: 2
+  result_type: Double
   args:
     lhs: NumberId
     rhs: NumberId
@@ -2950,6 +2967,7 @@
   shared: true
   transpile: true
   cost_estimate: 2
+  result_type: Double
   args:
     lhs: NumberId
     rhs: NumberId
@@ -2958,6 +2976,7 @@
   shared: true
   transpile: true
   cost_estimate: 2
+  result_type: Double
   args:
     lhs: NumberId
     rhs: NumberId
@@ -2966,6 +2985,7 @@
   shared: true
   transpile: true
   cost_estimate: 4
+  result_type: Double
   args:
     lhs: NumberId
     rhs: NumberId
@@ -2974,6 +2994,7 @@
   shared: true
   transpile: true
   cost_estimate: 4
+  result_type: Double
   args:
     lhs: NumberId
     rhs: NumberId
@@ -3323,6 +3344,7 @@
   shared: true
   transpile: true
   cost_estimate: 1
+  result_type: Double
   args:
     input: NumberId
 
@@ -3361,6 +3383,7 @@
   shared: true
   transpile: true
   cost_estimate: 1
+  result_type: Double
   args:
     input: NumberId
 
@@ -3368,6 +3391,7 @@
   shared: true
   transpile: true
   cost_estimate: 1
+  result_type: Double
   args:
     input: NumberId
 

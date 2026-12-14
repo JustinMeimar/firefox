@@ -310,6 +310,10 @@ class MOZ_RAII CacheRegisterAllocator {
   // The current location of each operand.
   Vector<OperandLocation, 8, SystemAllocPolicy> operandLocations_;
 
+  // The type of each operand when known, which stays true as the operand moves
+  // to locations that don't show it.
+  Vector<JSValueType, 8, SystemAllocPolicy> knownTypes_;
+
   // Free lists for value- and payload-slots on stack
   Vector<uint32_t, 2, SystemAllocPolicy> freeValueSlots_;
   Vector<uint32_t, 2, SystemAllocPolicy> freePayloadSlots_;
@@ -528,6 +532,9 @@ class MOZ_RAII CacheRegisterAllocator {
 
   // Returns |val|'s JSValueType or JSVAL_TYPE_UNKNOWN.
   JSValueType knownType(ValOperandId val) const;
+  void setKnownType(ValOperandId val, JSValueType type) {
+    knownTypes_[val.id()] = type;
+  }
 
   // Emits code to restore registers and stack to the state at the start of
   // the stub.

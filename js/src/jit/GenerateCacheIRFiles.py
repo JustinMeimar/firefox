@@ -570,6 +570,7 @@ def generate_cacheirops_header(c_out, yaml_path):
         if result_type:
             assert name.endswith("Result")
             assert result_type in (
+                "Double",
                 "Int32",
                 "Boolean",
                 "String",

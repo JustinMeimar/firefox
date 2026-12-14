@@ -637,6 +637,11 @@ bool BaselineCacheIRCompiler::emitLoadTypedResultValue(ValOperandId resultId,
   masm.assumeUnreachable("SuperStub result of an unexpected type");
   masm.bind(&ok);
 #endif
+  if (type == ValueType::Double) {
+    allocator.defineFixedValueRegister(masm, resultId, output);
+    allocator.setKnownType(resultId, JSVAL_TYPE_DOUBLE);
+    return true;
+  }
   Register payload =
       allocator.defineRegister(masm, TypedOperandId(resultId, JSValueType(type)));
   masm.unboxNonDouble(output, payload, JSValueType(type));
@@ -646,9 +651,27 @@ bool BaselineCacheIRCompiler::emitLoadTypedResultValue(ValOperandId resultId,
 bool BaselineCacheIRCompiler::emitCopyOperand(ValOperandId resultId,
                                               ValOperandId inputId) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  JSValueType type = allocator.knownType(inputId);
+  switch (type) {
+    case JSVAL_TYPE_INT32:
+    case JSVAL_TYPE_BOOLEAN:
+    case JSVAL_TYPE_STRING:
+    case JSVAL_TYPE_SYMBOL:
+    case JSVAL_TYPE_BIGINT:
+    case JSVAL_TYPE_OBJECT: {
+      Register input = allocator.useRegister(masm, TypedOperandId(inputId, type));
+      Register result =
+          allocator.defineRegister(masm, TypedOperandId(resultId, type));
+      masm.movePtr(input, result);
+      return true;
+    }
+    default:
+      break;
+  }
   ValueOperand input = allocator.useValueRegister(masm, inputId);
   ValueOperand result = allocator.defineValueRegister(masm, resultId);
   masm.moveValue(input, result);
+  allocator.setKnownType(resultId, type);
   return true;
 }
 

@@ -63,6 +63,7 @@ using JS::ExpandoAndGeneration;
 ValueOperand CacheRegisterAllocator::useValueRegister(MacroAssembler& masm,
                                                       ValOperandId op) {
   OperandLocation& loc = operandLocations_[op.id()];
+  knownTypes_[op.id()] = knownType(op);
 
   switch (loc.kind()) {
     case OperandLocation::ValueReg:
@@ -141,6 +142,10 @@ void CacheRegisterAllocator::ensureDoubleRegister(MacroAssembler& masm,
   Label failure, done;
   switch (loc.kind()) {
     case OperandLocation::ValueReg: {
+      if (knownType(op) == JSVAL_TYPE_DOUBLE) {
+        masm.unboxDouble(loc.valueReg(), dest);
+        return;
+      }
       masm.ensureDouble(loc.valueReg(), dest, &failure);
       break;
     }
@@ -148,6 +153,10 @@ void CacheRegisterAllocator::ensureDoubleRegister(MacroAssembler& masm,
     case OperandLocation::ValueStack: {
       Address addr = valueAddress(masm, &loc);
       addr.offset += stackOffset;
+      if (knownType(op) == JSVAL_TYPE_DOUBLE) {
+        masm.unboxDouble(addr, dest);
+        return;
+      }
       masm.ensureDouble(addr, dest, &failure);
       break;
     }
@@ -650,6 +659,9 @@ bool CacheRegisterAllocator::init() {
   if (!operandLocations_.resize(writer_.numOperandIds())) {
     return false;
   }
+  if (!knownTypes_.appendN(JSVAL_TYPE_UNKNOWN, writer_.numOperandIds())) {
+    return false;
+  }
   return true;
 }
 
@@ -740,7 +752,7 @@ JSValueType CacheRegisterAllocator::knownType(ValOperandId val) const {
     case OperandLocation::ValueReg:
     case OperandLocation::ValueStack:
     case OperandLocation::BaselineFrame:
-      return JSVAL_TYPE_UNKNOWN;
+      return knownTypes_[val.id()];
 
     case OperandLocation::PayloadStack:
     case OperandLocation::PayloadReg:
