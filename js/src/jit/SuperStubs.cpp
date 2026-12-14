@@ -403,15 +403,10 @@ static mozilla::Maybe<ValueType> ResultType(CacheOp op) {
   }
 }
 
-static ICEntry& EntryForOp(ICScript* icScript, JSScript* script,
-                           jsbytecode* pc) {
-  return icScript->icEntryFromPCOffset(script->pcToOffset(pc));
-}
-
 // The first stub of the IC of the op a SuperStub can take in, if any.
-static ICCacheIRStub* FirstTakeableStub(ICScript* icScript, JSScript* script,
-                                        jsbytecode* pc, SuperStubForm form) {
-  for (ICStub* iter = EntryForOp(icScript, script, pc).firstStub();
+static ICCacheIRStub* FirstTakeableStub(ICEntry& entry, jsbytecode* pc,
+                                        SuperStubForm form) {
+  for (ICStub* iter = entry.firstStub();
        !iter->isFallback(); iter = iter->toCacheIRStub()->next()) {
     if (CanTakeStub(iter->toCacheIRStub(), pc, form)) {
       return iter->toCacheIRStub();
@@ -1518,28 +1513,21 @@ static bool WriteSuperStub(JSScript* script, const SuperStubRegion& region,
 }
 
 // Attaches to the chain of the region's IC firstIC, whose fallback that is, a
-// SuperStub of the parts of the region's ICs from it. The ICs from reachedIC
-// on are past the side exit the region took. Returns whether it attached one.
+// SuperStub of the parts of the region's ICs from it, the IC being the op at
+// loc with the stack at the depth. The ICs from reachedIC on are past the side
+// exit the region took. Returns whether it attached one.
 static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
                                      ICFallbackStub* fallback,
                                      const SuperStubRegion& region,
                                      mozilla::Span<ICCacheIRStub*> parts,
-                                     uint32_t firstIC, uint32_t reachedIC) {
+                                     mozilla::Span<ICEntry* const> opEntries,
+                                     uint32_t firstIC, uint32_t reachedIC,
+                                     BytecodeLocation loc, uint32_t depth) {
   JSScript* script = frame->script();
   ICScript* icScript = frame->icScript();
   ICEntry* entries = icScript->icEntryForStub(fallback);
 
-  BytecodeLocation loc(script, script->offsetToPC(region.startOffset));
   BytecodeLocation last(script, script->offsetToPC(region.lastOffset));
-  uint32_t depth = region.entryDepth;
-  for (uint32_t ic = 0;; loc = loc.next()) {
-    jsbytecode* pc = loc.toRawBytecode();
-    if (IsICForm(GetSuperStubForm(script, pc)) && ic++ == firstIC) {
-      break;
-    }
-    depth = depth - StackUses(loc.getOp(), pc) + StackDefs(loc.getOp());
-  }
-
   MOZ_ASSERT(firstIC < reachedIC);
   uint32_t ic = firstIC;
   uint32_t endIC = region.numICs;
@@ -1549,10 +1537,11 @@ static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
     if (IsICForm(form)) {
       MOZ_ASSERT(&icScript->icEntry(icScript->superStubEntryIndex(
                      script->pcToOffset(pc))) == entries + (ic - firstIC));
+      ICEntry& entry = *opEntries[ic];
       ICCacheIRStub* part = parts[ic++];
       // A part the replay didn't run may have left its IC's chain since,
       // and been freed.
-      if (part && !IsInChain(EntryForOp(icScript, script, pc), part)) {
+      if (part && !IsInChain(entry, part)) {
         part = nullptr;
       }
       // The SuperStub ends at an IC past the side exit without a stub,
@@ -1565,7 +1554,6 @@ static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
       if (!part || !CanTakeStub(part, pc, form)) {
         JitSpew(JitSpew_SuperStubs, "  IC %u at %u has no part to take",
                 ic - 1, uint32_t(script->pcToOffset(pc)));
-        ICEntry& entry = EntryForOp(icScript, script, pc);
         ICFallbackStub* opStub = icScript->fallbackStubForICEntry(&entry);
         if (FILE* log = SuperStubLog()) {
           uint32_t chainLength = 0;
@@ -1713,20 +1701,25 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
   const SuperStubRegion& region =
       script->baselineScript()->superStubRegion(stub->pcOffset());
   ICScript* icScript = frame->icScript();
-  ICFallbackStub* regionStub = icScript->fallbackStub(
-      icScript->superStubEntryIndex(region.startOffset));
 
   // The chain of an IC past the region's first was entered with the stack
-  // written to the frame at that IC.
+  // written to the frame at that IC. The entries of the ops' own ICs are in
+  // the order of the ops.
   uint32_t firstIC = 0;
   BytecodeLocation loc(script, script->offsetToPC(region.startOffset));
   BytecodeLocation last(script, script->offsetToPC(region.lastOffset));
+  ICEntry* opEntry = &icScript->icEntryFromPCOffset(region.startOffset);
   uint32_t depth = region.entryDepth;
   for (; loc.bytecodeToOffset(script) < stub->pcOffset(); loc = loc.next()) {
     firstIC += IsICForm(GetSuperStubForm(script, loc.toRawBytecode()));
+    opEntry += BytecodeOpHasIC(loc.getOp());
     depth = depth - StackUses(loc.getOp(), loc.toRawBytecode()) +
             StackDefs(loc.getOp());
   }
+  ICFallbackStub* regionStub =
+      icScript->fallbackStub(icScript->icEntryIndex(stub) - firstIC);
+  BytecodeLocation firstLoc = loc;
+  uint32_t firstDepth = depth;
   if (!SuperStubObserving()) {
     LogSuperStubEvent(script, "fallback", region.startOffset, firstIC, 0);
   }
@@ -1736,7 +1729,9 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
           region.lastOffset, firstIC);
 
   Vector<ICCacheIRStub*, 8, SystemAllocPolicy> parts;
-  if (!parts.appendN(nullptr, region.numICs)) {
+  Vector<ICEntry*, 8, SystemAllocPolicy> opEntries;
+  if (!parts.appendN(nullptr, region.numICs) ||
+      !opEntries.appendN(nullptr, region.numICs)) {
     ReportOutOfMemory(cx);
     return false;
   }
@@ -1748,18 +1743,22 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
     jsbytecode* pc = loc.toRawBytecode();
     SuperStubForm form = GetSuperStubForm(script, pc);
     bool hasIC = IsICForm(form);
+    if (hasIC) {
+      MOZ_ASSERT(opEntry ==
+                 &icScript->icEntryFromPCOffset(script->pcToOffset(pc)));
+      opEntries[ic] = opEntry;
+    }
     if (exited) {
       // The ICs past a side exit taken didn't run, so any part they have
       // will do: if the exit isn't taken, the SuperStub fails where it
       // guessed wrong.
       if (hasIC) {
-        parts[ic] = FirstTakeableStub(icScript, script, pc, form);
+        parts[ic] = FirstTakeableStub(*opEntry, pc, form);
       }
     } else {
       ICFallbackStub* opStub = nullptr;
       if (hasIC) {
-        opStub = icScript->fallbackStubForICEntry(
-            &EntryForOp(icScript, script, pc));
+        opStub = icScript->fallbackStubForICEntry(opEntry);
       }
       ICCacheIRStub* part = nullptr;
       if (!RunSuperStubOp(cx, frame, loc, opStub, &depth, &part, &exited)) {
@@ -1775,6 +1774,7 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
       }
     }
     ic += hasIC;
+    opEntry += BytecodeOpHasIC(loc.getOp());
     if (loc == last) {
       break;
     }
@@ -1790,7 +1790,8 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
   }
   if (!AttachSuperStubForRegion(cx, frame, stub, region,
                                 mozilla::Span(parts.begin(), parts.length()),
-                                firstIC, reachedIC) &&
+                                opEntries, firstIC, reachedIC, firstLoc,
+                                firstDepth) &&
       regionStub->state().mode() != ICState::Mode::Generic) {
     // Like that of any IC, a fallback that keeps running without attaching
     // gives up, as running the region in the VM costs more than Baseline
