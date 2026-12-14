@@ -173,10 +173,16 @@ class JitHintsMap {
   static constexpr uint32_t EagerBaselineCacheSize_ = 16;
   mozilla::BitBloomFilter<EagerBaselineCacheSize_, ScriptKey> baselineHintMap_;
 
-  // The scripts with a Baseline hint whose Baseline code also ran
-  // SuperStubHintWarmUpCount warm-ups, whose eager compiles plan SuperStub
-  // regions. It is cleared with the Baseline hints, of which it is a subset.
+  // The scripts with a Baseline hint whose Baseline code with regions also
+  // warmed up, whose eager compiles plan the regions that ran hot. It is
+  // cleared with the Baseline hints, of which it is a subset.
   mozilla::BitBloomFilter<EagerBaselineCacheSize_, ScriptKey> superStubHintMap_;
+
+  // The SuperStub regions, by script and start, that ran hot in code giving
+  // the script its SuperStub hint, which eager compiles take. It is cleared
+  // with the Baseline hints.
+  mozilla::BitBloomFilter<EagerBaselineCacheSize_, ScriptKey>
+      hotSuperStubRegionMap_;
 
   // The SuperStub regions, by script and start, that became generic, which
   // compiles leave out. It is cleared with the Baseline hints.
@@ -208,6 +214,9 @@ class JitHintsMap {
   void setSuperStubHint(JSScript* script);
   bool mightHaveSuperStubHint(JSScript* script) const;
 
+  void setHotSuperStubRegion(JSScript* script, uint32_t startOffset);
+  bool mightHaveHotSuperStubRegion(JSScript* script,
+                                   uint32_t startOffset) const;
   void setUnprofitableSuperStubRegion(JSScript* script, uint32_t startOffset);
   bool mightHaveUnprofitableSuperStubRegion(JSScript* script,
                                             uint32_t startOffset) const;

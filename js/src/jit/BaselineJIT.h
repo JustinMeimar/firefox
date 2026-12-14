@@ -313,6 +313,12 @@ class alignas(uintptr_t) BaselineScript final
   [[nodiscard]] bool initSuperStubRegions(
       mozilla::Span<const SuperStubRegion> regions);
   const SuperStubRegion& superStubRegion(uint32_t pcOffset) const;
+  template <typename F>
+  void forEachSuperStubRegion(F f) const {
+    for (const SuperStubSite& site : superStubSites_) {
+      f(site.region);
+    }
+  }
   uint32_t& superStubEvictions(uint32_t startOffset);
 
   void trace(JSTracer* trc);

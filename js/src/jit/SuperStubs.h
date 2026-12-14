@@ -47,16 +47,16 @@ class JitCode;
 // The Baseline compiler plans regions from the bytecode alone, so a script has
 // the same regions however warm its ICs are when it compiles: a region starts
 // at an op with an IC and ends at the last IC that cheap ops lead to from it.
-// Eager compiles of scripts with a Baseline hint plan regions only for those
-// whose Baseline code ran long enough to repay its SuperStubs before, as most
-// scripts compiled eagerly run little and their regions would cost more than
-// their ops' own code. The SuperFallback fills the region's chain as the
-// region runs. The ops of a
-// region get no code of their own. The region is one IC site: the code
-// syncs the stack, lowers it to the region's peak depth, and calls the
-// region's IC chain, whose fallback is the SuperFallback. The ICs of the
-// region keep their own entries and chains, which only the SuperFallback
-// runs.
+// Code with regions gives the script a SuperStub hint once it warms up,
+// recording which of its regions ran hot. Eager compiles for a Baseline hint
+// plan only those regions, as a script runs much the same way each time it is
+// loaded again, and its other regions would cost more than their ops' own code.
+// Compiles leave out the regions that became generic before. The SuperFallback
+// fills the region's chain as the region runs. The ops of a region get no code
+// of their own. The region is one IC site: the code syncs the stack, lowers it
+// to the region's peak depth, and calls the region's IC chain, whose fallback
+// is the SuperFallback. The ICs of the region keep their own entries and
+// chains, which only the SuperFallback runs.
 //
 // A script's IC data has an entry for each op with an IC that a region can
 // take in, after those of its ops with ICs, so regions get their chains
@@ -161,8 +161,11 @@ bool HasGenericSuperStubRegion(JSScript* script);
 // hint, a hundred warm-ups past those of a compile that wasn't eager.
 uint32_t SuperStubHintWarmUpCount();
 
+// The runs by which a region is hot when its script gets a SuperStub hint.
+static constexpr uint32_t SuperStubHotRegionRuns = 50;
+
 // Plans the regions of a Baseline compile of the script from its bytecode,
-// leaving out those that became generic before. Sets recordsHint if the code should
+// leaving out those its hints rule out. Sets recordsHint if the code should
 // give the script a SuperStub hint once it reaches SuperStubHintWarmUpCount.
 [[nodiscard]] bool PlanSuperStubRegions(JSContext* cx, JSScript* script,
                                         SuperStubRegionVector& regions,

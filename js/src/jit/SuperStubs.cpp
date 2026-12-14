@@ -417,9 +417,20 @@ uint32_t jit::SuperStubHintWarmUpCount() {
 
 bool jit::RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
                               uint32_t toggleOffset) {
-  cx->runtime()->jitRuntime()->getJitHintsMap()->setSuperStubHint(
-      frame->script());
-  JitCode* code = frame->script()->baselineScript()->method();
+  JSScript* script = frame->script();
+  ICScript* icScript = frame->icScript();
+  JitHintsMap* jitHints = cx->runtime()->jitRuntime()->getJitHintsMap();
+  jitHints->setSuperStubHint(script);
+  script->baselineScript()->forEachSuperStubRegion(
+      [&](const SuperStubRegion& region) {
+        uint32_t entryIndex = icScript->superStubEntryIndex(region.startOffset);
+        ICEntry& entry = icScript->icEntry(entryIndex);
+        if (entry.firstStub()->enteredCount() >= SuperStubHotRegionRuns) {
+          jitHints->setHotSuperStubRegion(script, region.startOffset);
+        }
+      });
+
+  JitCode* code = script->baselineScript()->method();
   MOZ_ASSERT(!code->isImageCode());
   AutoWritableJitCode awjc(code);
   Assembler::ToggleToCmp(CodeLocationLabel(code, CodeOffset(toggleOffset)));
@@ -433,19 +444,14 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
   if (!SuperStubsEnabled()) {
     return true;
   }
-  uint32_t warmUpCount = script->getWarmUpCount();
-  bool hasHint = false;
   JitRuntime* jrt = cx->runtime()->jitRuntime();
-  JitHintsMap* jitHints = nullptr;
-  if (!JitOptions.disableJitHints && jrt->hasJitHintsMap()) {
-    jitHints = jrt->getJitHintsMap();
-    if (warmUpCount >= SuperStubHintWarmUpCount()) {
-      jitHints->setSuperStubHint(script);
-    }
-    hasHint = jitHints->mightHaveSuperStubHint(script);
-    *recordsHint = !hasHint;
-  }
-  if (warmUpCount <= JitOptions.baselineJitWarmUpThreshold && !hasHint) {
+  JitHintsMap* jitHints = !JitOptions.disableJitHints && jrt->hasJitHintsMap()
+                              ? jrt->getJitHintsMap()
+                              : nullptr;
+  bool hasHint = jitHints && jitHints->mightHaveSuperStubHint(script);
+  bool eager =
+      script->getWarmUpCount() <= JitOptions.baselineJitWarmUpThreshold;
+  if (eager && !hasHint) {
     return true;
   }
   ICScript* icScript = script->jitScript()->icScript();
@@ -490,6 +496,8 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
     pc = last + GetBytecodeLength(last);
     uint32_t startOffset = script->pcToOffset(start);
     if (numICs < 2 ||
+        (eager &&
+         !jitHints->mightHaveHotSuperStubRegion(script, startOffset)) ||
         (jitHints && jitHints->mightHaveUnprofitableSuperStubRegion(
                          script, startOffset))) {
       continue;
@@ -501,7 +509,11 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
       return false;
     }
   }
-  return regions.empty() || icScript->ensureSuperStubEntries(cx, script);
+  if (regions.empty()) {
+    return true;
+  }
+  *recordsHint = jitHints && !hasHint;
+  return icScript->ensureSuperStubEntries(cx, script);
 }
 
 namespace {

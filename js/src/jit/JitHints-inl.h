@@ -29,6 +29,7 @@ inline void JitHintsMap::incrementBaselineEntryCount() {
   if (++baselineEntryCount_ > MaxEntries_) {
     baselineHintMap_.clear();
     superStubHintMap_.clear();
+    hotSuperStubRegionMap_.clear();
     unprofitableSuperStubRegionMap_.clear();
     baselineEntryCount_ = 0;
   }
@@ -69,6 +70,20 @@ inline void JitHintsMap::setSuperStubHint(JSScript* script) {
 inline bool JitHintsMap::mightHaveSuperStubHint(JSScript* script) const {
   ScriptKey key = getScriptKey(script);
   return key && superStubHintMap_.mightContain(key);
+}
+
+inline void JitHintsMap::setHotSuperStubRegion(JSScript* script,
+                                               uint32_t startOffset) {
+  if (ScriptKey key = getScriptKey(script)) {
+    hotSuperStubRegionMap_.add(mozilla::AddToHash(key, startOffset));
+  }
+}
+
+inline bool JitHintsMap::mightHaveHotSuperStubRegion(
+    JSScript* script, uint32_t startOffset) const {
+  ScriptKey key = getScriptKey(script);
+  return key && hotSuperStubRegionMap_.mightContain(
+                    mozilla::AddToHash(key, startOffset));
 }
 
 inline void JitHintsMap::setUnprofitableSuperStubRegion(JSScript* script,
