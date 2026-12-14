@@ -26,6 +26,7 @@
 #include "jit/MonoStats.h"
 #include "js/HashTable.h"
 #include "js/Printf.h"
+#include "util/GetPidProvider.h"
 #include "vm/BytecodeIterator.h"
 #include "vm/BytecodeLocation.h"
 #include "vm/BytecodeUtil.h"
@@ -46,12 +47,18 @@
 using namespace js;
 using namespace js::jit;
 
-// The file JS_SUPERSTUB_LOG names, which gets a line for each region a
-// compile plans, each SuperFallback entry and each attach.
+// The file JS_SUPERSTUB_LOG names, suffixed by the pid of each process writing
+// it, which gets a line for each region a compile plans, each SuperFallback
+// entry and each attach.
 static FILE* SuperStubLog() {
-  static FILE* log = [] {
+  static FILE* log = []() -> FILE* {
     const char* path = getenv("JS_SUPERSTUB_LOG");
-    return path ? fopen(path, "w") : nullptr;
+    if (!path) {
+      return nullptr;
+    }
+    char name[512];
+    snprintf(name, sizeof(name), "%s.%d", path, int(getpid()));
+    return fopen(name, "w");
   }();
   return log;
 }
