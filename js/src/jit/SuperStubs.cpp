@@ -363,17 +363,6 @@ static ICEntry& EntryForOp(ICScript* icScript, JSScript* script,
   return icScript->icEntryFromPCOffset(script->pcToOffset(pc));
 }
 
-// The one stub of the IC of the op, if a SuperStub can take it in.
-static ICCacheIRStub* SingleStub(ICScript* icScript, JSScript* script,
-                                 jsbytecode* pc, SuperStubForm form) {
-  ICStub* first = EntryForOp(icScript, script, pc).firstStub();
-  if (first->isFallback() || !first->toCacheIRStub()->next()->isFallback()) {
-    return nullptr;
-  }
-  ICCacheIRStub* stub = first->toCacheIRStub();
-  return CanTakeStub(stub, pc, form) ? stub : nullptr;
-}
-
 // The first stub of the IC of the op a SuperStub can take in, if any.
 static ICCacheIRStub* FirstTakeableStub(ICScript* icScript, JSScript* script,
                                         jsbytecode* pc, SuperStubForm form) {
@@ -408,8 +397,7 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
   jsbytecode* end = script->codeEnd();
   for (jsbytecode* pc = NextSuperStubRegionStart(script, script->code()); pc;
        pc = NextSuperStubRegionStart(script, pc)) {
-    if (!SingleStub(icScript, script, pc, GetSuperStubForm(script, pc)) ||
-        isGeneric(pc)) {
+    if (isGeneric(pc)) {
       pc += GetBytecodeLength(pc);
       continue;
     }
@@ -427,9 +415,6 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
       }
       if (form == SuperStubForm::Cheap) {
         continue;
-      }
-      if (!SingleStub(icScript, script, pc, form)) {
-        break;
       }
       numICs++;
       last = pc;

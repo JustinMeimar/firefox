@@ -46,10 +46,11 @@ class OperandLocation;
 // stack shuffles). Its CacheIR is the stubs of the region's ICs cloned one
 // after another, their inputs and results being operands of the SuperStub.
 //
-// The Baseline compiler plans regions from the bytecode and the stubs the
-// Baseline Interpreter attached: only ICs with one stub a SuperStub can take
-// in go in, and a region starts at its first IC and ends at its last. The ops
-// of a region get no code of their own. The region is one IC site: the code
+// The Baseline compiler plans regions from the bytecode alone, so a script has
+// the same regions however warm its ICs are when it compiles: a region starts
+// at an op with an IC and ends at the last IC that cheap ops lead to from it.
+// The SuperFallback fills the region's chain as the region runs. The ops of a
+// region get no code of their own. The region is one IC site: the code
 // syncs the stack, lowers it to the region's peak depth, and calls the
 // region's IC chain, whose fallback is the SuperFallback. The ICs of the
 // region keep their own entries and chains, which only the SuperFallback
@@ -178,7 +179,8 @@ jsbytecode* NextSuperStubRegionStart(JSScript* script, jsbytecode* pc);
 // region out, so it is the script's own.
 bool HasGenericSuperStubRegion(JSScript* script);
 
-// Plans the regions of a Baseline compile of the script from its ICs.
+// Plans the regions of a Baseline compile of the script from its bytecode,
+// leaving out those that became generic.
 [[nodiscard]] bool PlanSuperStubRegions(JSContext* cx, JSScript* script,
                                         SuperStubRegionVector& regions);
 

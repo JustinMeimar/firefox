@@ -71,7 +71,7 @@ class BaselineSnapshot {
   JitCodeSharing sharing() const { return sharing_; }
   void trace(JSTracer* trc);
 
-  // Plans the regions of SuperStubs from the script's ICs, on the main
+  // Plans the regions of SuperStubs from the script's bytecode, on the main
   // thread.
   [[nodiscard]] bool planSuperStubRegions(JSContext* cx);
   SuperStubRegionVector& superStubRegions() { return superStubRegions_; }
