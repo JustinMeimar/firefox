@@ -32,7 +32,6 @@
 #include "vm/JSScript.h"
 
 #include "jit/BaselineFrame-inl.h"
-#include "jit/JitHints-inl.h"
 #include "jit/JitScript-inl.h"
 #include "jit/JSJitFrameIter-inl.h"
 #include "vm/BytecodeIterator-inl.h"
@@ -104,20 +103,6 @@ bool jit::HasGenericSuperStubRegion(JSScript* script) {
     }
   }
   return false;
-}
-
-bool jit::RecordSuperStubHint(JSContext* cx, BaselineFrame* frame) {
-  JitRuntime* jitRuntime = cx->runtime()->jitRuntime();
-  if (jitRuntime->hasJitHintsMap()) {
-    jitRuntime->getJitHintsMap()->setSuperStubHint(frame->script());
-  }
-  return true;
-}
-
-bool jit::HasSuperStubHint(JSContext* cx, JSScript* script) {
-  JitRuntime* jitRuntime = cx->runtime()->jitRuntime();
-  return jitRuntime->hasJitHintsMap() &&
-         jitRuntime->getJitHintsMap()->mightHaveSuperStubHint(script);
 }
 
 // The most ICs and ops of a region, so that its SuperStub likely fits in the

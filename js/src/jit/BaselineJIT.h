@@ -634,12 +634,9 @@ class BaselineCache {
     SuperStubRegionVector superStubRegions;
   };
 
-  // Code with and without SuperStub regions has entries of its own, so
-  // scripts compiled before they warm up can take the code that suits them.
   struct Lookup {
     const BaselineFunctionKey& key;
     mozilla::HashNumber hash;
-    bool hasSuperStubRegions;
   };
 
   struct Hasher {
@@ -658,7 +655,7 @@ class BaselineCache {
 
   // Installs the entry with the script's key, if any.
   [[nodiscard]] bool install(JSContext* cx, JS::HandleScript script,
-                             bool hasSuperStubRegions, bool* installed);
+                             bool* installed);
 
   // Adds code compiled for the script unless an entry has its key. Failure
   // leaves the cache unchanged.

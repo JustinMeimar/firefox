@@ -303,7 +303,6 @@ namespace jit {
   _(PushClassBodyEnv, js::jit::PushClassBodyEnv)                               \
   _(PushLexicalEnv, js::jit::PushLexicalEnv)                                   \
   _(PushVarEnv, js::jit::PushVarEnv)                                           \
-  _(RecordSuperStubHint, js::jit::RecordSuperStubHint)                         \
   _(RecreateLexicalEnv, js::jit::RecreateLexicalEnv)                           \
   _(RegExpBuiltinExecMatchFromJit, js::RegExpBuiltinExecMatchFromJit)          \
   _(RegExpBuiltinExecTestFromJit, js::RegExpBuiltinExecTestFromJit)            \

@@ -198,14 +198,6 @@ void SuperStubFailure(BaselineFrame* frame, uintptr_t* regs);
 bool DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
                          ICFallbackStub* stub, JS::MutableHandleValue res);
 
-// Called once by Baseline code with regions when its warm-up count shows the
-// regions likely paid for their SuperFallbacks.
-bool RecordSuperStubHint(JSContext* cx, BaselineFrame* frame);
-
-// Whether code with regions likely paid off for the script in an earlier
-// realm, so a compile before it warms up should install such code.
-bool HasSuperStubHint(JSContext* cx, JSScript* script);
-
 // Whether the SuperFallback's region is generic, so frames reaching it
 // continue in the Baseline Interpreter.
 bool SuperStubRegionIsGeneric(ICFallbackStub* stub);

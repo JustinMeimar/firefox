@@ -50,23 +50,6 @@ inline void JitHintsMap::setEagerBaselineHint(JSScript* script) {
   baselineHintMap_.add(key);
 }
 
-inline void JitHintsMap::setSuperStubHint(JSScript* script) {
-  ScriptKey key = getScriptKey(script);
-  if (!key || superStubHintMap_.mightContain(key)) {
-    return;
-  }
-  if (++superStubEntryCount_ > MaxEntries_) {
-    superStubHintMap_.clear();
-    superStubEntryCount_ = 0;
-  }
-  superStubHintMap_.add(key);
-}
-
-inline bool JitHintsMap::mightHaveSuperStubHint(JSScript* script) const {
-  ScriptKey key = getScriptKey(script);
-  return key && superStubHintMap_.mightContain(key);
-}
-
 inline bool JitHintsMap::mightHaveEagerBaselineHint(JSScript* script) const {
   if (ScriptKey key = getScriptKey(script)) {
     return baselineHintMap_.mightContain(key);

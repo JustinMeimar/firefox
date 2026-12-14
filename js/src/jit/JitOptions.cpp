@@ -180,11 +180,6 @@ DefaultJitOptions::DefaultJitOptions() {
   // Whether Baseline code calls one stub for a region of ops with several ICs.
   SET_DEFAULT(superStubs, false);
 
-  // How many warm-ups past its Baseline compile code with regions takes to
-  // give its script a SuperStub hint, which later realms need to install the
-  // script's code with regions when they compile it before it warms up.
-  SET_DEFAULT(superStubHintWarmUp, 200);
-
   // Whether Warp should use ICs instead of transpiling Baseline CacheIR.
   SET_DEFAULT(forceInlineCaches, false);
 

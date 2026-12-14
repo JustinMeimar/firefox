@@ -427,23 +427,9 @@ static MethodStatus BaselineCompileImpl(JSContext* cx, JSScript* script,
   BaselineCache& cache = cx->runtime()->jitRuntime()->baselineCache();
   bool shareable =
       CanShareBaselineFunction(cx, script, compileDebugInstrumentation);
-
-  // Regions are planned from the stubs of a warm script's ICs. A script
-  // compiled before it warms up takes code with regions only if that paid
-  // off for it in an earlier realm, as each region costs a SuperFallback.
-  bool warm = script->getWarmUpCount() > JitOptions.baselineJitWarmUpThreshold;
-  bool superStubRegions =
-      SuperStubsEnabled() && (warm || HasSuperStubHint(cx, script));
   if (shareable) {
-    bool installed = false;
-    if (superStubRegions &&
-        !cache.install(cx, rooted, /* hasSuperStubRegions = */ true,
-                       &installed)) {
-      return Method_Error;
-    }
-    if (!installed &&
-        !cache.install(cx, rooted, /* hasSuperStubRegions = */ false,
-                       &installed)) {
+    bool installed;
+    if (!cache.install(cx, rooted, &installed)) {
       return Method_Error;
     }
     if (installed) {
@@ -474,7 +460,7 @@ static MethodStatus BaselineCompileImpl(JSContext* cx, JSScript* script,
   BaselineSnapshot snapshot(script, globalLexical, globalThis,
                             baseWarmUpThreshold, isIonCompileable,
                             compileDebugInstrumentation, sharing);
-  if (superStubRegions && !snapshot.planSuperStubRegions(cx)) {
+  if (!snapshot.planSuperStubRegions(cx)) {
     return Method_Error;
   }
 
@@ -1050,12 +1036,11 @@ bool BaselineCache::Hasher::match(const UniquePtr<Entry>& entry,
          a.callObjectSlotSpan == b.callObjectSlotSpan &&
          SameElements(a.warmUpThresholdDeltas, b.warmUpThresholdDeltas) &&
          SameElements(a.gcThingKinds, b.gcThingKinds) &&
-         a.immutableScriptData == b.immutableScriptData &&
-         !entry->superStubRegions.empty() == l.hasSuperStubRegions;
+         a.immutableScriptData == b.immutableScriptData;
 }
 
 bool BaselineCache::install(JSContext* cx, HandleScript script,
-                            bool hasSuperStubRegions, bool* installed) {
+                            bool* installed) {
   *installed = false;
   uint32_t warmUpThreshold =
       OptimizationInfo::baseWarmUpThresholdForScript(cx, script);
@@ -1065,8 +1050,7 @@ bool BaselineCache::install(JSContext* cx, HandleScript script,
     ReportOutOfMemory(cx);
     return false;
   }
-  auto p = entries_.lookup(
-      Lookup{key, script->sharedData()->hash(), hasSuperStubRegions});
+  auto p = entries_.lookup(Lookup{key, script->sharedData()->hash()});
   if (!p) {
     return true;
   }
@@ -1088,8 +1072,7 @@ void BaselineCache::add(JSScript* script, JitCode* code,
     return;
   }
   entry->hash = script->sharedData()->hash();
-  auto p = entries_.lookupForAdd(
-      Lookup{entry->key, entry->hash, !md.superStubRegions.empty()});
+  auto p = entries_.lookupForAdd(Lookup{entry->key, entry->hash});
   if (p) {
     return;
   }
