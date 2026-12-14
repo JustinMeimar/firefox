@@ -502,6 +502,16 @@ bool BaselineCacheIRCompiler::emitSuperStubStackValue(uint32_t belowPeak,
   return failureOperands_.append(valId) && superStubValues_.append(belowPeak);
 }
 
+bool BaselineCacheIRCompiler::emitSuperStubUnfilledIC() {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  FailurePath* failure;
+  if (!addFailurePath(&failure)) {
+    return false;
+  }
+  masm.jump(failure->label());
+  return true;
+}
+
 bool BaselineCacheIRCompiler::emitSuperStubAfterCalls() {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
   allocator.discardOperands(masm, BaselineICAvailableGeneralRegs(0));

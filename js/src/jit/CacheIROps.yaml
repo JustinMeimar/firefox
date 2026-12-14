@@ -4113,6 +4113,14 @@
     belowPeak: UInt32Imm
     val: ValId
 
+# Takes the place of the ops of an IC with no stub yet, failing it every time,
+# so that the fallback runs the IC from there.
+- name: SuperStubUnfilledIC
+  shared: false
+  transpile: false
+  cost_estimate: 0
+  args:
+
 # Follows the ops of an IC that may have made calls, which clobber every
 # register. No operand lives past it, so all the registers are free again.
 - name: SuperStubAfterCalls

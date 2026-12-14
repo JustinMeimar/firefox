@@ -82,7 +82,10 @@ class OperandLocation;
 // the fallback leaves the IC as it is; otherwise it attaches and counts as it
 // would have. The SuperFallback then attaches a SuperStub of the stubs the
 // replay ran: to the chain if the region started there, or else as the tail
-// of the IC that failed, until the region has the most tails it can.
+// of the IC that failed, until the region has the most tails it can. The ICs
+// past a side exit the replay took ran no stub: the SuperStub takes in the
+// first stub of the IC's chain it can, and ends at an IC without one, failing
+// there every time, so that the first run getting that far fills it.
 //
 // A full chain evicts the SuperStub that ran the fewest times since the last
 // eviction, as the stubs a region runs tend to change in phases. A region

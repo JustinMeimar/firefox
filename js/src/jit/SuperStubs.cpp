@@ -557,7 +557,17 @@ class MOZ_RAII SuperStubBuilder {
     slots_.clear();
   }
 
+  using StackOperands = Vector<uint32_t, 16, SystemAllocPolicy>;
+
+  // Starts the ops of the next IC, whose failures write the stack values the
+  // region changed. Those values are in the operands changed, which stay alive
+  // through the IC's ops.
+  void startIC(StackOperands& changed);
+  void keepAlive(const StackOperands& changed);
+
   void addIC(BytecodeLocation loc, SuperStubForm form, ICCacheIRStub* stub);
+
+  [[nodiscard]] bool succeeded() const;
 
  public:
   SuperStubBuilder(JSScript* script, CacheIRWriter& writer,
@@ -583,11 +593,34 @@ class MOZ_RAII SuperStubBuilder {
   // on OOM.
   [[nodiscard]] bool finish();
 
+  // Ends the SuperStub at the next IC, which fails every time instead of
+  // running a stub. Returns false on OOM.
+  [[nodiscard]] bool finishAtUnfilledIC();
+
   // Where each field written comes from.
   SuperStubFieldSources& fieldSources() { return sources_; }
 };
 
 }  // namespace
+
+void SuperStubBuilder::startIC(StackOperands& changed) {
+  writer_.superStubIC(!wrote_);
+  for (uint32_t depth = 0; depth < stack_.length(); depth++) {
+    if (stack_[depth].frameDepth == depth) {
+      continue;
+    }
+    uint32_t operand = operandAt(depth);
+    writer_.superStubStackValue(belowPeak(depth),
+                                ValOperandId(uint16_t(operand)));
+    ok_ &= changed.append(operand);
+  }
+}
+
+void SuperStubBuilder::keepAlive(const StackOperands& changed) {
+  for (uint32_t operand : changed) {
+    writer_.keepOperandAlive(ValOperandId(uint16_t(operand)));
+  }
+}
 
 void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
                              ICCacheIRStub* stub) {
@@ -603,18 +636,8 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
     forgetOperands();
   }
 
-  // Failures of the IC write the stack values the region changed.
-  writer_.superStubIC(!wrote_);
-  Vector<uint32_t, 16, SystemAllocPolicy> kept;
-  for (uint32_t depth = 0; depth < stack_.length(); depth++) {
-    if (stack_[depth].frameDepth == depth) {
-      continue;
-    }
-    uint32_t operand = operandAt(depth);
-    writer_.superStubStackValue(belowPeak(depth),
-                                ValOperandId(uint16_t(operand)));
-    ok_ &= kept.append(operand);
-  }
+  StackOperands changed;
+  startIC(changed);
 
   uint32_t otherInput = None;
   if (form == SuperStubForm::GlobalResult) {
@@ -657,9 +680,7 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
     recordField(mozilla::AsVariant(SuperStubPartField{numICs_, offset}));
   }
   numICs_++;
-  for (uint32_t operand : kept) {
-    writer_.keepOperandAlive(ValOperandId(uint16_t(operand)));
-  }
+  keepAlive(changed);
   if (makesCalls) {
     writer_.superStubAfterCalls();
     forgetOperands();
@@ -803,11 +824,23 @@ void SuperStubBuilder::add(BytecodeLocation loc, ICCacheIRStub* stub) {
   }
 }
 
-bool SuperStubBuilder::finish() {
-  storeStack();
+bool SuperStubBuilder::succeeded() const {
   MOZ_ASSERT_IF(ok_ && !writer_.failed(),
                 sources_.length() == writer_.numStubFields());
   return ok_ && !writer_.oom();
+}
+
+bool SuperStubBuilder::finish() {
+  storeStack();
+  return succeeded();
+}
+
+bool SuperStubBuilder::finishAtUnfilledIC() {
+  StackOperands changed;
+  startIC(changed);
+  writer_.superStubUnfilledIC();
+  keepAlive(changed);
+  return succeeded();
 }
 
 static void WriteOperandLocation(CompactBufferWriter& writer,
@@ -1561,30 +1594,39 @@ static bool LayOutSuperStubFields(JSScript* script,
   return true;
 }
 
-// Writes the CacheIR of the SuperStub of the parts from the region's IC firstIC
-// on, which is the op at loc with the stack at the depth.
+// Writes the CacheIR of the SuperStub of the parts of the region's ICs from
+// firstIC up to endIC, which is the op at loc with the stack at the depth. The
+// SuperStub fails at the IC endIC, if the region has it.
 static bool WriteSuperStub(JSScript* script, const SuperStubRegion& region,
                            BytecodeLocation loc, uint32_t depth,
                            mozilla::Span<ICCacheIRStub* const> parts,
-                           uint32_t firstIC, CacheIRWriter& writer,
+                           uint32_t firstIC, uint32_t endIC,
+                           CacheIRWriter& writer,
                            SuperStubFieldSources& sources) {
+  MOZ_ASSERT(firstIC < endIC && endIC <= region.numICs);
   writer.setSuperStubLayout();
   SuperStubBuilder builder(script, writer, region.startOffset, depth,
                            region.peakDepth, firstIC > 0);
   BytecodeLocation last(script, script->offsetToPC(region.lastOffset));
   uint32_t ic = firstIC;
+  bool ok;
   for (;; loc = loc.next()) {
     ICCacheIRStub* part = nullptr;
     if (IsICForm(GetSuperStubForm(script, loc.toRawBytecode()))) {
+      if (ic == endIC) {
+        ok = builder.finishAtUnfilledIC();
+        break;
+      }
       part = parts[ic++];
     }
     builder.add(loc, part);
     if (loc == last) {
+      MOZ_ASSERT(ic == region.numICs);
+      ok = builder.finish();
       break;
     }
   }
-  MOZ_ASSERT(ic == region.numICs);
-  if (!builder.finish()) {
+  if (!ok) {
     return false;
   }
   sources = std::move(builder.fieldSources());
@@ -1592,12 +1634,13 @@ static bool WriteSuperStub(JSScript* script, const SuperStubRegion& region,
 }
 
 // Attaches a SuperStub of the parts of the region's ICs from firstIC: to the
-// region's chain, or as the tail the slot holds.
+// region's chain, or as the tail the slot holds. The ICs from reachedIC on are
+// past the side exit the region took.
 static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
                                      ICFallbackStub* fallback,
                                      const SuperStubRegion& region,
                                      mozilla::Span<ICCacheIRStub*> parts,
-                                     uint32_t firstIC,
+                                     uint32_t firstIC, uint32_t reachedIC,
                                      ICCacheIRStub** tailSlot) {
   JSScript* script = frame->script();
   ICScript* icScript = frame->icScript();
@@ -1613,7 +1656,9 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
     depth = depth - StackUses(loc.getOp(), pc) + StackDefs(loc.getOp());
   }
 
+  MOZ_ASSERT(firstIC < reachedIC);
   uint32_t ic = firstIC;
+  uint32_t endIC = region.numICs;
   for (BytecodeLocation iter = loc;; iter = iter.next()) {
     jsbytecode* pc = iter.toRawBytecode();
     SuperStubForm form = GetSuperStubForm(script, pc);
@@ -1623,6 +1668,13 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
       // and been freed.
       if (part && !IsInChain(EntryForOp(icScript, script, pc), part)) {
         part = nullptr;
+      }
+      // The SuperStub ends at an IC past the side exit without a stub,
+      // failing there for the fallback to run the IC once a run gets that
+      // far.
+      if (!part && ic > reachedIC) {
+        endIC = ic - 1;
+        break;
       }
       if (!part || !CanTakeStub(part, pc, form)) {
         JitSpew(JitSpew_SuperStubs, "  IC %u at %u has no part to take",
@@ -1651,14 +1703,15 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
       }
     }
     if (iter == last) {
+      MOZ_ASSERT(ic == region.numICs);
       break;
     }
   }
-  MOZ_ASSERT(ic == region.numICs);
 
   // The SuperStub is that of a template for the same ops and parts of the
   // same CacheIR, or else is written and becomes a template.
-  mozilla::Span<ICCacheIRStub* const> taken = parts.From(firstIC);
+  mozilla::Span<ICCacheIRStub* const> taken =
+      parts.Subspan(firstIC, endIC - firstIC);
   SuperStubTemplate::Lookup lookup(script, region, firstIC, taken);
   SuperStubTemplateSet& templates = cx->zone()->jitZone()->superStubTemplates();
   SuperStubTemplateSet::AddPtr tmpl = templates.lookupForAdd(lookup);
@@ -1680,8 +1733,8 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
 #ifdef DEBUG
     CacheIRWriter written(cx);
     SuperStubFieldSources sources;
-    if (WriteSuperStub(script, region, loc, depth, parts, firstIC, written,
-                       sources) &&
+    if (WriteSuperStub(script, region, loc, depth, parts, firstIC, endIC,
+                       written, sources) &&
         !written.failed()) {
       MOZ_ASSERT(std::equal(written.codeStart(),
                             written.codeStart() + written.codeLength(),
@@ -1698,8 +1751,8 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
 #endif
   } else {
     SuperStubFieldSources sources;
-    if (!WriteSuperStub(script, region, loc, depth, parts, firstIC, writer,
-                        sources)) {
+    if (!WriteSuperStub(script, region, loc, depth, parts, firstIC, endIC,
+                        writer, sources)) {
       cx->recoverFromOutOfMemory();
       return;
     }
@@ -1805,6 +1858,7 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
   uint32_t depth = region.entryDepth;
   uint32_t ic = 0;
   bool exited = false;
+  uint32_t reachedIC = region.numICs;
   for (;; loc = loc.next()) {
     jsbytecode* pc = loc.toRawBytecode();
     SuperStubForm form = GetSuperStubForm(script, pc);
@@ -1834,6 +1888,7 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
         parts[ic] = part;
       }
       if (exited) {
+        reachedIC = ic;
         res.setInt32(int32_t(SuperStubSideExit(
             region.startOffset, script->pcToOffset(pc))));
       }
@@ -1855,7 +1910,7 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
   if (!failed) {
     AttachSuperStubForRegion(cx, frame, stub, region,
                              mozilla::Span(parts.begin(), parts.length()), 0,
-                             nullptr);
+                             reachedIC, nullptr);
     return true;
   }
 
@@ -1881,7 +1936,7 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
   }
   AttachSuperStubForRegion(cx, frame, stub, region,
                            mozilla::Span(parts.begin(), parts.length()),
-                           failedIC, tailSlot);
+                           failedIC, reachedIC, tailSlot);
   return true;
 }
 
