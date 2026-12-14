@@ -168,7 +168,10 @@ uint32_t SuperStubHintWarmUpCount();
                                         SuperStubRegionVector& regions,
                                         bool* recordsHint);
 
-bool RecordSuperStubHint(JSContext* cx, BaselineFrame* frame);
+// Gives the script of the frame a SuperStub hint and turns off the warm-up
+// check of its code that called this.
+bool RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
+                         uint32_t toggleOffset);
 
 bool DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
                          ICFallbackStub* stub, JS::MutableHandleValue res);

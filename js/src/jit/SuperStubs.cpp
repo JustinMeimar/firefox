@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include "gc/Tracer.h"
+#include "jit/AutoWritableJitCode.h"
 #include "jit/BaselineCacheIRCompiler.h"
 #include "jit/BaselineFrame.h"
 #include "jit/BaselineIC.h"
@@ -414,9 +415,14 @@ uint32_t jit::SuperStubHintWarmUpCount() {
   return JitOptions.baselineJitWarmUpThreshold + 100;
 }
 
-bool jit::RecordSuperStubHint(JSContext* cx, BaselineFrame* frame) {
+bool jit::RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
+                              uint32_t toggleOffset) {
   cx->runtime()->jitRuntime()->getJitHintsMap()->setSuperStubHint(
       frame->script());
+  JitCode* code = frame->script()->baselineScript()->method();
+  MOZ_ASSERT(!code->isImageCode());
+  AutoWritableJitCode awjc(code);
+  Assembler::ToggleToCmp(CodeLocationLabel(code, CodeOffset(toggleOffset)));
   return true;
 }
 

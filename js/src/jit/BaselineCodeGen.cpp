@@ -1864,6 +1864,45 @@ bool BaselineCodeGen<Handler>::emitInterruptCheck() {
   return true;
 }
 
+// Code that gives the script a SuperStub hint counts warm-ups until it does,
+// then turns the count off, so code that stays hot doesn't pay for it.
+template <>
+bool BaselineCompilerCodeGen::emitSuperStubHintWarmUpCheck() {
+  Label countWarmUp, done;
+  CodeOffset toggleOffset;
+  {
+    AutoForbidNopsForToggledJump afn(&masm);
+    toggleOffset = masm.toggledJump(&countWarmUp);
+  }
+  masm.jump(&done);
+
+  masm.bind(&countWarmUp);
+  Register scriptReg = R2.scratchReg();
+  Register countReg = R0.scratchReg();
+  masm.loadPtr(frame.addressOfICScript(), scriptReg);
+  Address warmUpCounterAddr(scriptReg, ICScript::offsetOfWarmUpCount());
+  masm.load32(warmUpCounterAddr, countReg);
+
+  // Ion-compileable code bumps the count after this.
+  if (!handler.maybeIonCompileable()) {
+    masm.add32(Imm32(1), countReg);
+    masm.store32(countReg, warmUpCounterAddr);
+  }
+  masm.branch32(Assembler::Below, countReg, Imm32(SuperStubHintWarmUpCount()),
+                &done);
+
+  prepareVMCall();
+  pushArg(Imm32(toggleOffset.offset()));
+  masm.PushBaselineFramePtr(FramePointer, R1.scratchReg());
+
+  using Fn = bool (*)(JSContext*, BaselineFrame*, uint32_t);
+  if (!callVMNonOp<Fn, RecordSuperStubHint>()) {
+    return false;
+  }
+  masm.bind(&done);
+  return true;
+}
+
 template <>
 bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
   frame.assertSyncedStack();
@@ -1882,10 +1921,13 @@ bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
     }
   }
 
+  if (handler.recordsSuperStubHint() && !emitSuperStubHintWarmUpCheck()) {
+    return false;
+  }
+
   // Emit no warm-up counter increments if Ion is not enabled or if the script
-  // will never be Ion-compileable, unless the code gives the script a SuperStub
-  // hint.
-  if (!handler.maybeIonCompileable() && !handler.recordsSuperStubHint()) {
+  // will never be Ion-compileable.
+  if (!handler.maybeIonCompileable()) {
     return true;
   }
 
@@ -1900,28 +1942,6 @@ bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
   masm.load32(warmUpCounterAddr, countReg);
   masm.add32(Imm32(1), countReg);
   masm.store32(countReg, warmUpCounterAddr);
-
-  if (handler.recordsSuperStubHint()) {
-    Label noSuperStubHint;
-    masm.branch32(Assembler::NotEqual, countReg,
-                  Imm32(SuperStubHintWarmUpCount()), &noSuperStubHint);
-    prepareVMCall();
-
-    masm.PushBaselineFramePtr(FramePointer, R1.scratchReg());
-
-    using Fn = bool (*)(JSContext*, BaselineFrame*);
-    if (!callVMNonOp<Fn, RecordSuperStubHint>()) {
-      return false;
-    }
-    // Reload registers potentially clobbered by the call.
-    masm.loadPtr(frame.addressOfICScript(), scriptReg);
-    masm.load32(warmUpCounterAddr, countReg);
-    masm.bind(&noSuperStubHint);
-  }
-
-  if (!handler.maybeIonCompileable()) {
-    return true;
-  }
 
   if (!JitOptions.disableInlining) {
     // Consider trial inlining.
