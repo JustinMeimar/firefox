@@ -535,6 +535,9 @@ def generate_cacheirops_header(c_out, yaml_path):
     # List of ops supported by WarpCacheIRTranspiler.
     transpiler_ops = []
 
+    # List of ops whose result always has the same type.
+    result_types = []
+
     # Generated methods for spewers.
     spewer_methods = []
 
@@ -562,6 +565,19 @@ def generate_cacheirops_header(c_out, yaml_path):
 
         inlining_candidate = op.get("inlining_candidate", False)
         assert isinstance(inlining_candidate, bool)
+
+        result_type = op.get("result_type")
+        if result_type:
+            assert name.endswith("Result")
+            assert result_type in (
+                "Int32",
+                "Boolean",
+                "String",
+                "Symbol",
+                "BigInt",
+                "Object",
+            )
+            result_types.append(f"_({name}, {result_type})")
 
         if args:
             args_length = " + ".join([str(arg_length[v]) for v in args.values()])
@@ -615,6 +631,10 @@ def generate_cacheirops_header(c_out, yaml_path):
 
     contents += "#define CACHE_IR_TRANSPILER_OPS(_)\\\n"
     contents += "\\\n".join(transpiler_ops)
+    contents += "\n\n"
+
+    contents += "#define CACHE_IR_RESULT_TYPES(_)\\\n"
+    contents += "\\\n".join(result_types)
     contents += "\n\n"
 
     contents += "#define CACHE_IR_SPEWER_GENERATED \\\n"
