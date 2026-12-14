@@ -232,7 +232,8 @@ class alignas(uintptr_t) BaselineScript final
   };
   Vector<SuperStubSite, 0, SystemAllocPolicy> superStubSites_;
 
-  SuperStubSite* maybeSuperStubSite(uint32_t startOffset) const;
+  // The site of the region with the op at the offset.
+  SuperStubSite* maybeSuperStubSite(uint32_t pcOffset) const;
 
   // End of fields.
 
@@ -311,7 +312,7 @@ class alignas(uintptr_t) BaselineScript final
 
   [[nodiscard]] bool initSuperStubRegions(
       mozilla::Span<const SuperStubRegion> regions);
-  const SuperStubRegion& superStubRegion(uint32_t startOffset) const;
+  const SuperStubRegion& superStubRegion(uint32_t pcOffset) const;
   uint32_t& superStubEvictions(uint32_t startOffset);
 
   void trace(JSTracer* trc);

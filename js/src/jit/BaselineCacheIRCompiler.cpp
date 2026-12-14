@@ -310,7 +310,7 @@ JitCode* BaselineCacheIRCompiler::compile() {
 
   for (size_t i = 0; i < failurePaths.length(); i++) {
     // Failures of a SuperStub after it wrote the frame or the heap can't go
-    // to the next stub, but continue in its fallback.
+    // to the next stub, but enter the chain of their IC.
     if (!superStubFailures_.empty() &&
         !superStubFailsToNextStub_[superStubICOfFailure(i)]) {
       if (!emitSuperStubFailure(i)) {
@@ -350,8 +350,8 @@ size_t BaselineCacheIRCompiler::superStubICOfFailure(size_t index) const {
   return ic;
 }
 
-// Calls the trampoline that continues in the fallback, with the state of the
-// failure written after the call.
+// Writes the stack values the region changed to the frame and jumps to the
+// chain of the IC, with the stack as the SuperStub was entered.
 bool BaselineCacheIRCompiler::emitSuperStubFailure(size_t index) {
   FailurePath& failure = failurePaths[index];
   size_t ic = superStubICOfFailure(index);
@@ -360,46 +360,25 @@ bool BaselineCacheIRCompiler::emitSuperStubFailure(size_t index) {
                          ? superStubValuesStarts_[ic + 1]
                          : superStubValues_.length();
 
-  CompactBufferWriter state;
-  if (!EncodeSuperStubFailure(
-          state, failure.stackPushed(), uint32_t(ic),
-          mozilla::Span(superStubValues_.begin() + valuesStart,
-                        superStubValues_.begin() + valuesEnd),
-          failure.inputs())) {
-    return false;
-  }
-
   masm.bind(failure.label());
 #ifdef JS_CODEGEN_X64
-  // Jump to the IC's tail if it has one, with the stack values written to the
-  // frame and the stack as the SuperStub was entered.
-  Label noTail;
-  Address tail(ICStubReg, stubDataOffset_ + writer_.stubDataSize() +
-                              SuperStubTrailer::offsetOfTail(ic));
-  {
-    ScratchRegisterScope scratch(masm);
-    masm.loadPtr(tail, scratch);
-    masm.branchTestPtr(Assembler::Zero, scratch, scratch, &noTail);
-  }
-  if (!emitSuperStubStackValues(failure, valuesStart, valuesEnd)) {
-    return false;
-  }
+  emitSuperStubStackValues(failure, valuesStart, valuesEnd);
   masm.addToStackPtr(Imm32(failure.stackPushed()));
-  masm.loadPtr(tail, ICStubReg);
+  masm.loadPtr(stubAddress(*superStubICEntriesOffset_), ICStubReg);
+  masm.loadPtr(Address(ICStubReg, ic * sizeof(ICEntry) +
+                                      ICEntry::offsetOfFirstStub()),
+               ICStubReg);
   masm.jump(Address(ICStubReg, ICStub::offsetOfStubCode()));
-  masm.bind(&noTail);
-#endif
-  masm.call(cx_->runtime()->jitRuntime()->superStubFailure());
-  uint32_t length = state.length();
-  masm.writeRawData(reinterpret_cast<const uint8_t*>(&length), sizeof(length));
-  masm.writeRawData(state.buffer(), length);
   return true;
+#else
+  MOZ_CRASH("SuperStubs are x64 only");
+#endif
 }
 
 #ifdef JS_CODEGEN_X64
 // Writes the stack values the region changed to the frame, those in registers
 // first so that the others can use any register.
-bool BaselineCacheIRCompiler::emitSuperStubStackValues(
+void BaselineCacheIRCompiler::emitSuperStubStackValues(
     const FailurePath& failure, size_t valuesStart, size_t valuesEnd) {
   uint32_t stackPushed = failure.stackPushed();
   auto frameAddress = [&](uint32_t belowPeak) {
@@ -470,9 +449,15 @@ bool BaselineCacheIRCompiler::emitSuperStubStackValues(
         break;
     }
   }
-  return true;
 }
 #endif
+
+bool BaselineCacheIRCompiler::emitSuperStubICEntries(
+    uint32_t entriesOffset) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  superStubICEntriesOffset_ = mozilla::Some(entriesOffset);
+  return true;
+}
 
 bool BaselineCacheIRCompiler::emitSuperStubIC(bool failsToNextStub) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
@@ -2439,10 +2424,14 @@ void js::jit::EvictSuperStub(JSContext* cx, ICScript* icScript,
 }
 
 void js::jit::DiscardSuperStubs(JSContext* cx, ICScript* icScript,
-                                ICFallbackStub* stub) {
+                                uint32_t firstEntry, uint32_t numEntries) {
   gc::AutoMarkingLock lock(cx->zone(), icScript->markingLock());
-  stub->discardStubs(cx->zone(), icScript->icEntryForStub(stub), lock);
+  for (uint32_t i = firstEntry; i < firstEntry + numEntries; i++) {
+    icScript->fallbackStub(i)->discardStubs(cx->zone(), &icScript->icEntry(i),
+                                            lock);
+  }
   // A stub at its most failures goes generic in one transition.
+  ICFallbackStub* stub = icScript->fallbackStub(firstEntry);
   while (stub->state().mode() != ICState::Mode::Generic) {
     stub->state().forceTransition();
   }
@@ -2767,18 +2756,19 @@ ICAttachResult js::jit::CompileSuperStub(JSContext* cx,
                                     "SuperStub", stubInfo, code);
 }
 
-ICAttachResult js::jit::AttachSuperStub(
-    JSContext* cx, CacheIRStubInfo* stubInfo, JitCode* code,
-    mozilla::Span<const StubField> fields, ICScript* icScript,
-    ICFallbackStub* stub, mozilla::Span<ICCacheIRStub* const> parts,
-    uint32_t firstIC, ICCacheIRStub** tailSlot) {
+ICAttachResult js::jit::AttachSuperStub(JSContext* cx,
+                                        CacheIRStubInfo* stubInfo,
+                                        JitCode* code,
+                                        mozilla::Span<const StubField> fields,
+                                        ICScript* icScript,
+                                        ICFallbackStub* stub) {
   AutoAssertNoPendingException aanpe(cx);
   JS::AutoCheckCannotGC nogc;
   gc::AutoMarkingLock lock(cx->zone(), icScript->markingLock());
   ICEntry* icEntry = icScript->icEntryForStub(stub);
 
   ICCacheIRStub* prev = nullptr;
-  for (ICStub* iter = tailSlot ? stub : icEntry->firstStub(); iter != stub;
+  for (ICStub* iter = icEntry->firstStub(); iter != stub;
        iter = iter->toCacheIRStub()->next()) {
     ICCacheIRStub* other = iter->toCacheIRStub();
     if (other->stubInfo() == stubInfo &&
@@ -2793,29 +2783,18 @@ ICAttachResult js::jit::AttachSuperStub(
     prev = other;
   }
 
-  if (!tailSlot && stub->numOptimizedStubs() >= SuperStubMaxChainLength) {
+  if (stub->numOptimizedStubs() >= SuperStubMaxChainLength) {
     return ICAttachResult::TooLarge;
   }
 
-  uint32_t numICs = parts.size() - firstIC;
-  size_t trailerOffset = stubInfo->stubDataOffset() + stubInfo->stubDataSize();
   void* newStubMem = cx->zone()->jitZone()->stubSpace()->alloc(
-      trailerOffset + SuperStubTrailer::sizeFor(firstIC, numICs));
+      stubInfo->stubDataOffset() + stubInfo->stubDataSize());
   if (!newStubMem) {
     return ICAttachResult::OOM;
   }
   auto* newStub = new (newStubMem) ICCacheIRStub(code, stubInfo);
   CacheIRWriter::copyStubData(fields, newStub->stubDataStart());
-  auto* trailer = new (static_cast<uint8_t*>(newStubMem) + trailerOffset)
-      SuperStubTrailer{firstIC, numICs};
-  std::fill_n(trailer->tails(), numICs, nullptr);
-  std::copy(parts.begin(), parts.end(), trailer->parts());
-  if (tailSlot) {
-    newStub->setNext(stub);
-    *tailSlot = newStub;
-  } else {
-    stub->addNewStub(icEntry, newStub);
-  }
+  stub->addNewStub(icEntry, newStub);
   return ICAttachResult::Attached;
 }
 

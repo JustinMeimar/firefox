@@ -32,12 +32,10 @@ namespace jit {
 class BaselineFrame;
 class BaselineScript;
 class CacheIRStubInfo;
-class CompactBufferWriter;
 class ICCacheIRStub;
 class ICFallbackStub;
 class ICScript;
 class JitCode;
-class OperandLocation;
 
 // [SMDOC] SuperStubs
 //
@@ -56,16 +54,17 @@ class OperandLocation;
 // region keep their own entries and chains, which only the SuperFallback
 // runs.
 //
-// A script's IC data has an entry for each op that can start a region, after
-// those of its ops with ICs, so regions get their chains wherever a compile
-// plans them.
+// A script's IC data has an entry for each op with an IC that a region can
+// take in, after those of its ops with ICs, so regions get their chains
+// wherever a compile plans them. The chain of a region's IC runs the region
+// from that IC, the region's site calling that of its first.
 //
 // A SuperStub failing a guard of an IC before it wrote the frame or the heap
-// goes to the next stub of the chain, like any stub. One failing after a write
-// jumps to the tail its IC has, if any: a SuperStub of the region from that
-// IC, taking the stack from the frame, which the failure first writes the
-// stack values the region changed to. Tails have tails of their own, so the
-// SuperStubs of a region's chain grow trees, and the tails never join.
+// goes to the next stub of its chain, like any stub. One failing after a write
+// writes the stack values the region changed to the frame and jumps to the
+// chain of the IC, which takes the stack from the frame. Every SuperStub of
+// the region failing at the IC shares that chain, so the rest of the region
+// runs in the SuperStubs of the stubs it ran before.
 //
 // The stub of an IC can make calls, which may collect garbage and clobber
 // every register. The SuperStub writes the stack values the region changed to
@@ -73,30 +72,26 @@ class OperandLocation;
 // from the frame after it, so no operand lives across the calls. As the calls
 // may write the heap, failures past the stub never go to the next stub.
 //
-// An IC with no tail calls a trampoline instead, with the state of the
-// failure written in its code after the call: which IC, and which operands
-// hold the stack values the region changed. The trampoline writes those to
-// the frame and enters the SuperFallback, which runs the rest of the region
-// in the VM, each IC op through its own fallback in replay mode: a stub with
-// the same CacheIR in the IC's chain is the stub the IC would have run, and
-// the fallback leaves the IC as it is; otherwise it attaches and counts as it
-// would have. The SuperFallback then attaches a SuperStub of the stubs the
-// replay ran: to the chain if the region started there, or else as the tail
-// of the IC that failed, until the region has the most tails it can. The ICs
-// past a side exit the replay took ran no stub: the SuperStub takes in the
-// first stub of the IC's chain it can, and ends at an IC without one, failing
-// there every time, so that the first run getting that far fills it.
+// The fallback of a chain runs the rest of the region from its IC in the VM,
+// each IC op through its own fallback in replay mode: a stub with the same
+// CacheIR in the IC's chain is the stub the IC would have run, and the
+// fallback leaves the IC as it is; otherwise it attaches and counts as it
+// would have. The fallback then attaches to its chain a SuperStub of the stubs
+// the replay ran. The ICs past a side exit the replay took ran no stub: the
+// SuperStub takes in the first stub of the IC's chain it can, and ends at an
+// IC without one, failing there every time, so that the first run getting that
+// far fills the IC's chain.
 //
 // A full chain evicts the SuperStub that ran the fewest times since the last
 // eviction, as the stubs a region runs tend to change in phases. A region
 // evicting too often, whose IC has a stub a SuperStub can't take in or stopped
-// attaching stubs without one it can, whose replay builds a SuperStub its chain
-// has, or whose fallback keeps running without attaching, as an IC's fallback
-// gives up, discards its chain and its fallback becomes generic. The code of
-// the script is then failed: calls of the script start in the Baseline
-// Interpreter, and frames reaching a generic region continue there at its
-// start, the region's site having stored the stack. Once no frame runs the
-// failed code, the Baseline Interpreter discards it and compiles the script
+// attaching stubs without one it can, whose replay builds a SuperStub a chain
+// has, or whose fallbacks keep running without attaching, as an IC's fallback
+// gives up, discards its chains and the fallback of its first IC becomes
+// generic. The code of the script is then failed: calls of the script start in
+// the Baseline Interpreter, and frames reaching a generic region continue there
+// at its start, the region's site having stored the stack. Once no frame runs
+// the failed code, the Baseline Interpreter discards it and compiles the script
 // again, leaving out the generic regions.
 //
 // The SuperStub of a region is the same for parts with the same CacheIR, but
@@ -106,48 +101,17 @@ class OperandLocation;
 // CacheIR, in any script of the zone, lays out the fields of the template from
 // its parts instead of writing the CacheIR again.
 
-// The most SuperStubs a region's chain holds.
+// The most SuperStubs the chain of a region's IC holds.
 static constexpr size_t SuperStubMaxChainLength = 6;
-
-// The most tails the SuperStubs of a region's chain hold together.
-static constexpr size_t SuperStubMaxTails = 8;
 
 // The most SuperStubs a region's chain evicts to make room for others before
 // the region gives up on SuperStubs.
 static constexpr size_t SuperStubMaxEvictions = 32;
 
-// What follows the stub data of a SuperStub: the region's IC it starts at,
-// how many ICs it does, the tail each of its ICs' failures jump to if it has
-// one, and the parts of the region's ICs up to its last.
-struct SuperStubTrailer {
-  uint32_t firstIC;
-  uint32_t numICs;
-
-  ICCacheIRStub** tails() {
-    return reinterpret_cast<ICCacheIRStub**>(this + 1);
-  }
-  ICCacheIRStub** parts() { return tails() + numICs; }
-
-  static constexpr size_t offsetOfTail(uint32_t ic) {
-    return sizeof(SuperStubTrailer) + ic * sizeof(ICCacheIRStub*);
-  }
-  static constexpr size_t sizeFor(uint32_t firstIC, uint32_t numICs) {
-    return offsetOfTail(firstIC + 2 * numICs);
-  }
-};
-
-SuperStubTrailer* GetSuperStubTrailer(ICCacheIRStub* stub);
-
-// Traces the tails of a SuperStub, and those of its tails.
-void TraceSuperStubTails(JSTracer* trc, ICCacheIRStub* stub);
-
-// Drops the tails of a SuperStub holding weak pointers to dead GC things.
-void TraceWeakSuperStubTails(JSTracer* trc, ICCacheIRStub* stub);
-
-// Gives the clone of a SuperStub that a stub frame runs a trailer without tails
-// or parts, as those go away with the stub space the clone leaves, and the
-// fallback as its next stub.
-void CloneSuperStubTrailer(ICCacheIRStub* stub, ICCacheIRStub* clone);
+// Gives the clone of a SuperStub that a stub frame runs the fallback as its
+// next stub, as the stubs after it go away with the stub space the clone
+// leaves.
+void CloneSuperStub(ICCacheIRStub* stub, ICCacheIRStub* clone);
 
 // A region of a Baseline compile, which its code keeps for the SuperFallback.
 struct SuperStubRegion {
@@ -174,6 +138,11 @@ bool SuperStubsEnabled();
 // region takes in, and cheap ops lead from it to another.
 jsbytecode* NextSuperStubRegionStart(JSScript* script, jsbytecode* pc);
 
+// The offsets of the ops with an IC a region takes in that cheap ops lead to
+// or from another, which the script's SuperStub entries are for.
+[[nodiscard]] bool CollectSuperStubEntryOffsets(
+    JSScript* script, Vector<uint32_t, 16, SystemAllocPolicy>& offsets);
+
 // Gives the script's new Baseline code its regions, discarding the SuperStubs
 // of an earlier compile's, which may have other extents.
 [[nodiscard]] bool InitSuperStubRegions(
@@ -188,19 +157,6 @@ bool HasGenericSuperStubRegion(JSScript* script);
 // leaving out those that became generic.
 [[nodiscard]] bool PlanSuperStubRegions(JSContext* cx, JSScript* script,
                                         SuperStubRegionVector& regions);
-
-// The state of a SuperStub's failure: the stub's stack pushed after its
-// entry, which IC failed, and the operand locations of the stack values the
-// region changed, with their depth below the region's peak.
-[[nodiscard]] bool EncodeSuperStubFailure(
-    CompactBufferWriter& writer, uint32_t stackPushed, uint32_t icIndex,
-    mozilla::Span<const uint32_t> belowPeak,
-    mozilla::Span<const OperandLocation> locations);
-
-// Called by the failures of SuperStubs with the registers they saved. Writes
-// the stack values to the frame, and sets the saved stack and stub registers
-// to enter the fallback with.
-void SuperStubFailure(BaselineFrame* frame, uintptr_t* regs);
 
 bool DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
                          ICFallbackStub* stub, JS::MutableHandleValue res);
@@ -265,9 +221,12 @@ struct SuperStubScriptString {
 struct SuperStubConstant {
   uint64_t value;
 };
+// The entry of the SuperStub's first IC, which those of its others follow.
+struct SuperStubICEntries {};
 using SuperStubFieldSource =
     mozilla::Variant<SuperStubPartField, SuperStubGlobalLexicalEnvironment,
-                     SuperStubScriptString, SuperStubConstant>;
+                     SuperStubScriptString, SuperStubConstant,
+                     SuperStubICEntries>;
 using SuperStubFieldSources =
     Vector<SuperStubFieldSource, 16, SystemAllocPolicy>;
 

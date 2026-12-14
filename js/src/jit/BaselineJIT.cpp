@@ -1138,22 +1138,22 @@ bool BaselineScript::initSuperStubRegions(
 }
 
 BaselineScript::SuperStubSite* BaselineScript::maybeSuperStubSite(
-    uint32_t startOffset) const {
+    uint32_t pcOffset) const {
   size_t loc;
   bool found = mozilla::BinarySearchIf(
       superStubSites_, 0, superStubSites_.length(),
-      [startOffset](const SuperStubSite& site) {
-        return startOffset < site.region.startOffset   ? -1
-               : startOffset > site.region.startOffset ? 1
-                                                        : 0;
+      [pcOffset](const SuperStubSite& site) {
+        return pcOffset < site.region.startOffset  ? -1
+               : pcOffset > site.region.lastOffset ? 1
+                                                   : 0;
       },
       &loc);
   return found ? const_cast<SuperStubSite*>(&superStubSites_[loc]) : nullptr;
 }
 
 const SuperStubRegion& BaselineScript::superStubRegion(
-    uint32_t startOffset) const {
-  SuperStubSite* site = maybeSuperStubSite(startOffset);
+    uint32_t pcOffset) const {
+  SuperStubSite* site = maybeSuperStubSite(pcOffset);
   MOZ_RELEASE_ASSERT(site);
   return site->region;
 }

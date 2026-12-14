@@ -4084,6 +4084,15 @@
     belowPeak: UInt32Imm
     val: ValId
 
+# The entry of the SuperStub's first IC, which those of its others follow. A
+# failure of an IC after the SuperStub wrote enters the chain of the IC.
+- name: SuperStubICEntries
+  shared: false
+  transpile: false
+  cost_estimate: 0
+  args:
+    entries: RawPointerField
+
 # Starts the ops of the next IC of the region. Its failures go to the next
 # stub when the ops before it changed nothing outside the stub.
 - name: SuperStubIC

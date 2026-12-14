@@ -144,17 +144,8 @@ class JitRuntime {
   // Shared profiler exit frame tail.
   WriteOnceData<uint32_t> profilerExitFrameTailOffset_{0};
 
-  // Trampoline the failures of SuperStubs call.
-  WriteOnceData<uint32_t> superStubFailureOffset_{0};
-
   // Trampoline the fallbacks of generic SuperStub regions jump to.
   WriteOnceData<uint32_t> superStubExitOffset_{0};
-
-  // The SuperStub whose failure the trampoline hands to the fallback it
-  // enters next, and which IC failed.
-  MainThreadData<ICFallbackStub*> superStubFailureFallback_{nullptr};
-  MainThreadData<ICCacheIRStub*> superStubFailureStub_{nullptr};
-  MainThreadData<uint32_t> superStubFailureIC_{0};
 
   MainThreadData<SuperStubReplay*> superStubReplay_{nullptr};
 
@@ -285,7 +276,6 @@ class JitRuntime {
   void generateExceptionTailStub(MacroAssembler& masm, Label* profilerExitTail,
                                  Label* bailoutTail);
   void generateBailoutTailStub(MacroAssembler& masm, Label* bailoutTail);
-  void generateSuperStubFailureStub(MacroAssembler& masm);
   void generateSuperStubExitStub(MacroAssembler& masm);
 
   enum class EnterJitMode { Normal, GeneratorResume };
@@ -453,28 +443,8 @@ class JitRuntime {
     return trampolineCode(profilerExitFrameTailOffset_);
   }
 
-  TrampolinePtr superStubFailure() const {
-    return trampolineCode(superStubFailureOffset_);
-  }
   TrampolinePtr superStubExit() const {
     return trampolineCode(superStubExitOffset_);
-  }
-  void setSuperStubFailure(ICFallbackStub* fallback, ICCacheIRStub* stub,
-                           uint32_t ic) {
-    superStubFailureFallback_ = fallback;
-    superStubFailureStub_ = stub;
-    superStubFailureIC_ = ic;
-  }
-  // Takes the failure the trampoline handed to the fallback, if any.
-  void takeSuperStubFailure(ICFallbackStub* fallback, ICCacheIRStub** stub,
-                            uint32_t* ic) {
-    if (superStubFailureFallback_ != fallback) {
-      MOZ_ASSERT(!superStubFailureFallback_);
-      return;
-    }
-    *stub = superStubFailureStub_;
-    *ic = superStubFailureIC_;
-    superStubFailureFallback_ = nullptr;
   }
   SuperStubReplay* superStubReplay() { return superStubReplay_; }
   void setSuperStubReplay(SuperStubReplay* replay) {

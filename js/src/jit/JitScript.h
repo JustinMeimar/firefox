@@ -117,9 +117,10 @@ static IonScript* const IonCompilingScriptPtr =
  * See ICScript::purgeStubs and ICScript::purgeInactiveICScripts.
  */
 
-// The entries of the ops of a script that can start a region for one
-// SuperStub, in bytecode order. An ICScript makes them only once its script
-// has Baseline code with regions, as most scripts never get that far.
+// The entries of the ops of a script with an IC a region of SuperStubs can take
+// in, in bytecode order, whose chains run a region from them. An ICScript makes
+// them only once its script has Baseline code with regions, as most scripts
+// never get that far.
 class alignas(uintptr_t) SuperStubEntries final
     : public TrailingArray<SuperStubEntries> {
   uint32_t numEntries_;

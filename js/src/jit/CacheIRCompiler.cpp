@@ -1245,10 +1245,6 @@ ICCacheIRStub* ICCacheIRStub::clone(JSRuntime* rt, ICStubSpace& newSpace,
   MOZ_ASSERT(info->makesGCCalls());
 
   size_t bytesNeeded = info->stubDataOffset() + info->stubDataSize();
-  if (info->kind() == CacheKind::SuperStub) {
-    SuperStubTrailer* trailer = GetSuperStubTrailer(this);
-    bytesNeeded += SuperStubTrailer::sizeFor(trailer->firstIC, trailer->numICs);
-  }
 
   AutoEnterOOMUnsafeRegion oomUnsafe;
   void* newStubMem = newSpace.alloc(bytesNeeded);
@@ -1297,7 +1293,7 @@ ICCacheIRStub* ICCacheIRStub::clone(JSRuntime* rt, ICStubSpace& newSpace,
   }
 
   if (info->kind() == CacheKind::SuperStub) {
-    CloneSuperStubTrailer(this, newStub);
+    CloneSuperStub(this, newStub);
   }
   return newStub;
 }

@@ -86,23 +86,22 @@ ICAttachResult AttachBaselineCacheIRStubLocked(
 ICAttachResult CompileSuperStub(JSContext* cx, const CacheIRWriter& writer,
                                 CacheIRStubInfo** stubInfo, JitCode** code);
 
-// Attaches a SuperStub of the code and fields, of the parts from the region's
-// IC firstIC on, as the tail the slot holds or else to the region's chain,
+// Attaches a SuperStub of the code and fields to the chain of the fallback,
 // where an identical one moves to the front instead and is reported as a
 // duplicate.
 ICAttachResult AttachSuperStub(JSContext* cx, CacheIRStubInfo* stubInfo,
                                JitCode* code,
                                mozilla::Span<const StubField> fields,
-                               ICScript* icScript, ICFallbackStub* stub,
-                               mozilla::Span<ICCacheIRStub* const> parts,
-                               uint32_t firstIC, ICCacheIRStub** tailSlot);
+                               ICScript* icScript, ICFallbackStub* stub);
 
 // Unlinks the SuperStub of the region's chain that ran the fewest times since
 // the last eviction, and clears the entered counts of the chain.
 void EvictSuperStub(JSContext* cx, ICScript* icScript, ICFallbackStub* stub);
 
-// Unlinks all the SuperStubs of the region's chain for good.
-void DiscardSuperStubs(JSContext* cx, ICScript* icScript, ICFallbackStub* stub);
+// Unlinks for good the SuperStubs of the chains of a region's ICs, whose
+// entries are those from firstEntry, and makes the first's fallback generic.
+void DiscardSuperStubs(JSContext* cx, ICScript* icScript, uint32_t firstEntry,
+                       uint32_t numEntries);
 
 // BaselineCacheIRCompiler compiles CacheIR to BaselineIC native code.
 
@@ -128,6 +127,8 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   Vector<bool, 8, SystemAllocPolicy> superStubFailsToNextStub_;
   Vector<uint32_t, 16, SystemAllocPolicy> superStubValues_;
   Vector<size_t, 8, SystemAllocPolicy> superStubValuesStarts_;
+  // The field holding the entry of the SuperStub's first IC.
+  mozilla::Maybe<uint32_t> superStubICEntriesOffset_;
 
   // The side exits of a SuperStub, which leave the stack as it was entered.
   struct SideExitPath {
@@ -146,9 +147,8 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   size_t superStubICOfFailure(size_t index) const;
   [[nodiscard]] bool emitSuperStubFailure(size_t index);
 #ifdef JS_CODEGEN_X64
-  [[nodiscard]] bool emitSuperStubStackValues(const FailurePath& failure,
-                                              size_t valuesStart,
-                                              size_t valuesEnd);
+  void emitSuperStubStackValues(const FailurePath& failure,
+                                size_t valuesStart, size_t valuesEnd);
 #endif
 
   // This register points to the baseline frame of the caller. It should only

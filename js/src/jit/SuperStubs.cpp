@@ -16,7 +16,6 @@
 #include "jit/CacheIRCloner.h"
 #include "jit/CacheIRReader.h"
 #include "jit/CacheIRWriter.h"
-#include "jit/CompactBuffer.h"
 #include "jit/JitRuntime.h"
 #include "jit/JitScript.h"
 #include "jit/JitSpewer.h"
@@ -83,6 +82,12 @@ bool jit::InitSuperStubRegions(JSContext* cx, JSScript* script,
   for (const SuperStubRegion& region : regions) {
     LogSuperStubEvent(script, "region", region.startOffset, region.lastOffset,
                       region.numICs);
+    // An earlier compile may have made generic the regions starting at the
+    // ICs past a region's first, whose chains now run this region.
+    uint32_t first = icScript->superStubEntryIndex(region.startOffset);
+    for (uint32_t i = first + 1; i < first + region.numICs; i++) {
+      icScript->fallbackStub(i)->state().reset();
+    }
   }
   if (!baselineScript->initSuperStubRegions(regions)) {
     ReportOutOfMemory(cx);
@@ -313,6 +318,34 @@ jsbytecode* jit::NextSuperStubRegionStart(JSScript* script, jsbytecode* pc) {
     start = pc;
   }
   return nullptr;
+}
+
+bool jit::CollectSuperStubEntryOffsets(
+    JSScript* script, Vector<uint32_t, 16, SystemAllocPolicy>& offsets) {
+  jsbytecode* prevIC = nullptr;
+  for (jsbytecode* pc = script->code(); pc < script->codeEnd();
+       pc += GetBytecodeLength(pc)) {
+    SuperStubForm form = GetSuperStubForm(script, pc);
+    if (form == SuperStubForm::Cheap) {
+      continue;
+    }
+    if (!IsICForm(form)) {
+      prevIC = nullptr;
+      continue;
+    }
+    if (prevIC) {
+      uint32_t prevOffset = script->pcToOffset(prevIC);
+      if ((offsets.empty() || offsets.back() != prevOffset) &&
+          !offsets.append(prevOffset)) {
+        return false;
+      }
+      if (!offsets.append(script->pcToOffset(pc))) {
+        return false;
+      }
+    }
+    prevIC = pc;
+  }
+  return true;
 }
 
 bool jit::SuperStubsEnabled() {
@@ -572,14 +605,15 @@ class MOZ_RAII SuperStubBuilder {
  public:
   SuperStubBuilder(JSScript* script, CacheIRWriter& writer,
                    uint32_t regionStart, uint32_t entryDepth,
-                   uint32_t peakDepth, bool wrote)
+                   uint32_t peakDepth, ICEntry* entries)
       : script_(script),
         writer_(writer),
         regionStart_(regionStart),
         nfixed_(script->nfixed()),
         entryDepth_(entryDepth),
-        peakDepth_(peakDepth),
-        wrote_(wrote) {
+        peakDepth_(peakDepth) {
+    writer_.superStubICEntries(entries);
+    recordField(mozilla::AsVariant(SuperStubICEntries{}));
     for (uint32_t depth = 0; depth < entryDepth; depth++) {
       push(None);
       stack_.back().frameDepth = depth;
@@ -843,214 +877,12 @@ bool SuperStubBuilder::finishAtUnfilledIC() {
   return succeeded();
 }
 
-static void WriteOperandLocation(CompactBufferWriter& writer,
-                                 const OperandLocation& loc) {
-  writer.writeByte(uint8_t(loc.kind()));
-  switch (loc.kind()) {
-    case OperandLocation::ValueReg:
-#ifdef JS_PUNBOX64
-      writer.writeByte(loc.valueReg().valueReg().code());
-      return;
-#else
-      break;
-#endif
-    case OperandLocation::PayloadReg:
-      writer.writeByte(loc.payloadReg().code());
-      writer.writeByte(uint8_t(loc.payloadType()));
-      return;
-    case OperandLocation::PayloadStack:
-      writer.writeUnsigned(loc.payloadStack());
-      writer.writeByte(uint8_t(loc.payloadType()));
-      return;
-    case OperandLocation::ValueStack:
-      writer.writeUnsigned(loc.valueStack());
-      return;
-    case OperandLocation::Constant: {
-      uint64_t bits = loc.constant().asRawBits();
-      writer.writeUnsigned(uint32_t(bits));
-      writer.writeUnsigned(uint32_t(bits >> 32));
-      return;
-    }
-    case OperandLocation::Uninitialized:
-    case OperandLocation::DoubleReg:
-    case OperandLocation::BaselineFrame:
-      break;
-  }
-  MOZ_CRASH("Unexpected location of a SuperStub stack value");
-}
-
-bool jit::EncodeSuperStubFailure(
-    CompactBufferWriter& writer, uint32_t stackPushed, uint32_t icIndex,
-    mozilla::Span<const uint32_t> belowPeak,
-    mozilla::Span<const OperandLocation> locations) {
-  MOZ_ASSERT(belowPeak.size() == locations.size());
-  writer.writeUnsigned(stackPushed);
-  writer.writeUnsigned(icIndex);
-  writer.writeUnsigned(belowPeak.size());
-  for (size_t i = 0; i < belowPeak.size(); i++) {
-    writer.writeUnsigned(belowPeak[i]);
-    WriteOperandLocation(writer, locations[i]);
-  }
-  return !writer.oom();
-}
-
-static Value BoxPayload(JSValueType type, uintptr_t payload) {
-  switch (type) {
-    case JSVAL_TYPE_INT32:
-      return Int32Value(int32_t(payload));
-    case JSVAL_TYPE_BOOLEAN:
-      return BooleanValue(payload & 1);
-    case JSVAL_TYPE_OBJECT:
-      return ObjectValue(*reinterpret_cast<JSObject*>(payload));
-    case JSVAL_TYPE_STRING:
-      return StringValue(reinterpret_cast<JSString*>(payload));
-    case JSVAL_TYPE_SYMBOL:
-      return SymbolValue(reinterpret_cast<JS::Symbol*>(payload));
-    case JSVAL_TYPE_BIGINT:
-      return BigIntValue(reinterpret_cast<JS::BigInt*>(payload));
-    default:
-      MOZ_CRASH("Unexpected type of an unboxed operand");
-  }
-}
-
-// The value of a location the failure state gives, with the registers the
-// trampoline saved and the stack as the SuperStub was entered.
-static Value ReadOperandLocation(CompactBufferReader& reader, uintptr_t* regs,
-                                 uint8_t* entryStack) {
-  auto kind = OperandLocation::Kind(reader.readByte());
-  switch (kind) {
-    case OperandLocation::ValueReg:
-      return Value::fromRawBits(regs[reader.readByte()]);
-    case OperandLocation::PayloadReg: {
-      uintptr_t payload = regs[reader.readByte()];
-      return BoxPayload(JSValueType(reader.readByte()), payload);
-    }
-    case OperandLocation::PayloadStack: {
-      uint32_t offset = reader.readUnsigned();
-      uintptr_t payload = *reinterpret_cast<uintptr_t*>(entryStack - offset);
-      return BoxPayload(JSValueType(reader.readByte()), payload);
-    }
-    case OperandLocation::ValueStack:
-      return *reinterpret_cast<Value*>(entryStack - reader.readUnsigned());
-    case OperandLocation::Constant: {
-      uint64_t low = reader.readUnsigned();
-      uint64_t high = reader.readUnsigned();
-      return Value::fromRawBits(low | (high << 32));
-    }
-    default:
-      MOZ_CRASH("Unexpected location of a SuperStub stack value");
-  }
-}
-
-SuperStubTrailer* jit::GetSuperStubTrailer(ICCacheIRStub* stub) {
-  MOZ_ASSERT(stub->stubInfo()->kind() == CacheKind::SuperStub);
-  return reinterpret_cast<SuperStubTrailer*>(stub->stubDataStart() +
-                                             stub->stubInfo()->stubDataSize());
-}
-
-void jit::TraceSuperStubTails(JSTracer* trc, ICCacheIRStub* stub) {
-  SuperStubTrailer* trailer = GetSuperStubTrailer(stub);
-  for (uint32_t i = 0; i < trailer->numICs; i++) {
-    if (ICCacheIRStub* tail = trailer->tails()[i]) {
-      tail->trace(trc);
-    }
-  }
-}
-
-void jit::TraceWeakSuperStubTails(JSTracer* trc, ICCacheIRStub* stub) {
-  SuperStubTrailer* trailer = GetSuperStubTrailer(stub);
-  for (uint32_t i = 0; i < trailer->numICs; i++) {
-    ICCacheIRStub* tail = trailer->tails()[i];
-    if (tail && !tail->traceWeak(trc)) {
-      trailer->tails()[i] = nullptr;
-    }
-  }
-}
-
-void jit::CloneSuperStubTrailer(ICCacheIRStub* stub, ICCacheIRStub* clone) {
-  SuperStubTrailer* trailer = GetSuperStubTrailer(stub);
-  auto* cloned = new (GetSuperStubTrailer(clone))
-      SuperStubTrailer{trailer->firstIC, trailer->numICs};
-  std::fill_n(cloned->tails(), 2 * cloned->numICs + cloned->firstIC, nullptr);
+void jit::CloneSuperStub(ICCacheIRStub* stub, ICCacheIRStub* clone) {
   ICStub* fallback = stub->next();
   while (!fallback->isFallback()) {
     fallback = fallback->toCacheIRStub()->next();
   }
   clone->setNext(fallback);
-}
-
-static uint32_t CountTails(ICCacheIRStub* stub) {
-  SuperStubTrailer* trailer = GetSuperStubTrailer(stub);
-  uint32_t count = 0;
-  for (uint32_t i = 0; i < trailer->numICs; i++) {
-    if (ICCacheIRStub* tail = trailer->tails()[i]) {
-      count += 1 + CountTails(tail);
-    }
-  }
-  return count;
-}
-
-static bool HasTail(ICCacheIRStub* stub, ICCacheIRStub* target) {
-  SuperStubTrailer* trailer = GetSuperStubTrailer(stub);
-  for (uint32_t i = 0; i < trailer->numICs; i++) {
-    ICCacheIRStub* tail = trailer->tails()[i];
-    if (tail && (tail == target || HasTail(tail, target))) {
-      return true;
-    }
-  }
-  return false;
-}
-
-void jit::SuperStubFailure(BaselineFrame* frame, uintptr_t* regs) {
-  AutoUnsafeCallWithABI unsafe;
-
-  // The state follows the call to the trampoline.
-  uint8_t* returnAddress = reinterpret_cast<uint8_t*>(regs[Registers::Total]);
-  uint32_t length;
-  memcpy(&length, returnAddress, sizeof(length));
-  const uint8_t* state = returnAddress + sizeof(length);
-  CompactBufferReader reader(state, state + length);
-  uint32_t stackPushed = reader.readUnsigned();
-  uint32_t icIndex = reader.readUnsigned();
-  uint32_t numValues = reader.readUnsigned();
-
-  // The stack as the SuperStub was entered, with the return address of the
-  // call to it on top and the region's peak below.
-  uint8_t* entryStack =
-      reinterpret_cast<uint8_t*>(regs + Registers::Total + 1) + stackPushed;
-  constexpr size_t MaxValues = CacheIRWriter::SuperStubMaxOperandIds;
-  MOZ_RELEASE_ASSERT(numValues <= MaxValues);
-  uint32_t belowPeak[MaxValues];
-  Value values[MaxValues];
-  for (uint32_t i = 0; i < numValues; i++) {
-    belowPeak[i] = reader.readUnsigned();
-    values[i] = ReadOperandLocation(reader, regs, entryStack);
-  }
-  for (uint32_t i = 0; i < numValues; i++) {
-    MOZ_RELEASE_ASSERT(belowPeak[i] > 0);
-    reinterpret_cast<Value*>(entryStack + sizeof(uintptr_t))[belowPeak[i] - 1] =
-        values[i];
-  }
-
-  ICCacheIRStub* failed =
-      reinterpret_cast<ICStub*>(regs[ICStubReg.code()])->toCacheIRStub();
-  ICStub* fallback = failed;
-  while (!fallback->isFallback()) {
-    fallback = fallback->toCacheIRStub()->next();
-  }
-  regs[StackPointer.code()] = uintptr_t(entryStack);
-
-  SuperStubTrailer* trailer = GetSuperStubTrailer(failed);
-  uint32_t ic = trailer->firstIC + icIndex;
-  JSScript* script = frame->script();
-  const SuperStubRegion& region = script->baselineScript()->superStubRegion(
-      fallback->toFallbackStub()->pcOffset());
-  LogSuperStubEvent(script, "failure", region.startOffset, ic,
-                    trailer->firstIC > 0);
-
-  JitRuntime* jitRuntime = script->runtimeFromMainThread()->jitRuntime();
-  jitRuntime->setSuperStubFailure(fallback->toFallbackStub(), failed, ic);
-  regs[ICStubReg.code()] = uintptr_t(fallback);
 }
 
 SuperStubReplay* jit::SuperStubReplayFor(JSContext* cx, ICFallbackStub* stub) {
@@ -1470,12 +1302,14 @@ static void ObserveTuple(JSScript* script, const SuperStubRegion& region,
 
 // Makes the region generic and fails the Baseline code of the script.
 static void MakeSuperStubRegionGeneric(JSContext* cx, BaselineFrame* frame,
-                                       ICFallbackStub* fallback,
                                        const SuperStubRegion& region,
                                        uint32_t reason) {
   JSScript* script = frame->script();
   LogSuperStubEvent(script, "generic", region.startOffset, reason, 0);
-  DiscardSuperStubs(cx, frame->icScript(), fallback);
+  ICScript* icScript = frame->icScript();
+  DiscardSuperStubs(cx, icScript,
+                    icScript->superStubEntryIndex(region.startOffset),
+                    region.numICs);
   BaselineScript* baselineScript = script->baselineScript();
   if (!baselineScript->superStubsFailed()) {
     baselineScript->setSuperStubsFailed();
@@ -1562,7 +1396,7 @@ static bool LayOutSuperStubFields(JSScript* script,
                                   const SuperStubRegion& region,
                                   const SuperStubTemplate& tmpl,
                                   mozilla::Span<ICCacheIRStub* const> parts,
-                                  StubFieldVector& fields) {
+                                  ICEntry* entries, StubFieldVector& fields) {
   const SuperStubFieldSources& sources = tmpl.sources();
   if (!fields.reserve(sources.length())) {
     return false;
@@ -1588,6 +1422,9 @@ static bool LayOutSuperStubFields(JSScript* script,
         },
         [&](const SuperStubConstant& constant) -> uint64_t {
           return constant.value;
+        },
+        [&](const SuperStubICEntries&) -> uint64_t {
+          return uintptr_t(entries);
         });
     fields.infallibleEmplaceBack(value, type);
   }
@@ -1595,18 +1432,19 @@ static bool LayOutSuperStubFields(JSScript* script,
 }
 
 // Writes the CacheIR of the SuperStub of the parts of the region's ICs from
-// firstIC up to endIC, which is the op at loc with the stack at the depth. The
-// SuperStub fails at the IC endIC, if the region has it.
+// firstIC up to endIC, which is the op at loc with the stack at the depth, and
+// whose entries those of the region's ICs from firstIC are. The SuperStub
+// fails at the IC endIC, if the region has it.
 static bool WriteSuperStub(JSScript* script, const SuperStubRegion& region,
                            BytecodeLocation loc, uint32_t depth,
                            mozilla::Span<ICCacheIRStub* const> parts,
-                           uint32_t firstIC, uint32_t endIC,
+                           uint32_t firstIC, uint32_t endIC, ICEntry* entries,
                            CacheIRWriter& writer,
                            SuperStubFieldSources& sources) {
   MOZ_ASSERT(firstIC < endIC && endIC <= region.numICs);
   writer.setSuperStubLayout();
   SuperStubBuilder builder(script, writer, region.startOffset, depth,
-                           region.peakDepth, firstIC > 0);
+                           region.peakDepth, entries);
   BytecodeLocation last(script, script->offsetToPC(region.lastOffset));
   uint32_t ic = firstIC;
   bool ok;
@@ -1633,17 +1471,17 @@ static bool WriteSuperStub(JSScript* script, const SuperStubRegion& region,
   return true;
 }
 
-// Attaches a SuperStub of the parts of the region's ICs from firstIC: to the
-// region's chain, or as the tail the slot holds. The ICs from reachedIC on are
-// past the side exit the region took. Returns whether it attached one.
+// Attaches to the chain of the region's IC firstIC, whose fallback that is, a
+// SuperStub of the parts of the region's ICs from it. The ICs from reachedIC
+// on are past the side exit the region took. Returns whether it attached one.
 static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
                                      ICFallbackStub* fallback,
                                      const SuperStubRegion& region,
                                      mozilla::Span<ICCacheIRStub*> parts,
-                                     uint32_t firstIC, uint32_t reachedIC,
-                                     ICCacheIRStub** tailSlot) {
+                                     uint32_t firstIC, uint32_t reachedIC) {
   JSScript* script = frame->script();
   ICScript* icScript = frame->icScript();
+  ICEntry* entries = icScript->icEntryForStub(fallback);
 
   BytecodeLocation loc(script, script->offsetToPC(region.startOffset));
   BytecodeLocation last(script, script->offsetToPC(region.lastOffset));
@@ -1663,6 +1501,8 @@ static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
     jsbytecode* pc = iter.toRawBytecode();
     SuperStubForm form = GetSuperStubForm(script, pc);
     if (IsICForm(form)) {
+      MOZ_ASSERT(&icScript->icEntry(icScript->superStubEntryIndex(
+                     script->pcToOffset(pc))) == entries + (ic - firstIC));
       ICCacheIRStub* part = parts[ic++];
       // A part the replay didn't run may have left its IC's chain since,
       // and been freed.
@@ -1697,7 +1537,7 @@ static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
         // The region can't have SuperStubs once an IC has a stub they can't
         // take in, or stopped attaching stubs without one they can.
         if (part || opStub->state().mode() == ICState::Mode::Generic) {
-          MakeSuperStubRegionGeneric(cx, frame, fallback, region, 1);
+          MakeSuperStubRegionGeneric(cx, frame, region, 1);
         }
         return false;
       }
@@ -1724,7 +1564,7 @@ static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
   if (tmpl) {
     stubInfo = (*tmpl)->stubInfo();
     code = (*tmpl)->code();
-    if (!LayOutSuperStubFields(script, region, **tmpl, taken,
+    if (!LayOutSuperStubFields(script, region, **tmpl, taken, entries,
                                templateFields)) {
       return false;
     }
@@ -1734,7 +1574,7 @@ static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
     CacheIRWriter written(cx);
     SuperStubFieldSources sources;
     if (WriteSuperStub(script, region, loc, depth, parts, firstIC, endIC,
-                       written, sources) &&
+                       entries, written, sources) &&
         !written.failed()) {
       MOZ_ASSERT(std::equal(written.codeStart(),
                             written.codeStart() + written.codeLength(),
@@ -1752,7 +1592,7 @@ static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
   } else {
     SuperStubFieldSources sources;
     if (!WriteSuperStub(script, region, loc, depth, parts, firstIC, endIC,
-                        writer, sources)) {
+                        entries, writer, sources)) {
       cx->recoverFromOutOfMemory();
       return false;
     }
@@ -1769,33 +1609,30 @@ static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
   }
   uint32_t codeLength = stubInfo ? stubInfo->codeLength() : writer.codeLength();
 
-  auto attach = [&](ICCacheIRStub** slot) {
+  auto attach = [&]() {
     if (prepared != ICAttachResult::Attached) {
       return prepared;
     }
-    return AttachSuperStub(cx, stubInfo, code, fields, icScript, fallback,
-                           parts, firstIC, slot);
+    return AttachSuperStub(cx, stubInfo, code, fields, icScript, fallback);
   };
-  ICAttachResult result = attach(tailSlot);
-  if (result == ICAttachResult::TooLarge && !tailSlot) {
+  ICAttachResult result = attach();
+  if (result == ICAttachResult::TooLarge) {
     uint32_t& numEvictions =
         script->baselineScript()->superStubEvictions(region.startOffset);
     if (numEvictions == SuperStubMaxEvictions) {
-      MakeSuperStubRegionGeneric(cx, frame, fallback, region, 0);
+      MakeSuperStubRegionGeneric(cx, frame, region, 0);
       return false;
     }
     numEvictions++;
     LogSuperStubEvent(script, "evict", region.startOffset, numEvictions, 0);
     EvictSuperStub(cx, icScript, fallback);
-    result = attach(nullptr);
+    result = attach();
   }
   if (result == ICAttachResult::Attached) {
-    ICStub* attached =
-        tailSlot ? *tailSlot : icScript->icEntryForStub(fallback)->firstStub();
-    LogMonoAttach(script, icScript, fallback, attached->toCacheIRStub(),
-                  /* folded = */ false);
+    LogMonoAttach(script, icScript, fallback,
+                  entries->firstStub()->toCacheIRStub(), /* folded = */ false);
   }
-  LogSuperStubEvent(script, tailSlot ? "tail" : "attach", region.startOffset,
+  LogSuperStubEvent(script, firstIC ? "tail" : "attach", region.startOffset,
                     uint32_t(result), codeLength);
   JitSpew(JitSpew_SuperStubs, "  %s, %u bytes of CacheIR",
           result == ICAttachResult::Attached        ? "attached"
@@ -1812,53 +1649,13 @@ static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
     // so the replay picks a later part guarding on an int32, which fails on
     // every run of the SuperStub. This is a stopgap that gives up on the
     // region instead of having the replay see what the parts produce.
-    MakeSuperStubRegionGeneric(cx, frame, fallback, region, 2);
+    MakeSuperStubRegionGeneric(cx, frame, region, 2);
     return false;
   }
   if (result == ICAttachResult::OOM) {
     cx->recoverFromOutOfMemory();
   }
   return result == ICAttachResult::Attached;
-}
-
-// Attaches a SuperStub for the run the fallback replayed: to the region's
-// chain, or as a tail of the SuperStub that failed at failedIC. Returns
-// whether it attached one.
-static bool AttachSuperStubOrTail(JSContext* cx, BaselineFrame* frame,
-                                  ICFallbackStub* stub,
-                                  const SuperStubRegion& region,
-                                  mozilla::Span<ICCacheIRStub*> parts,
-                                  ICCacheIRStub* failed, uint32_t failedIC,
-                                  uint32_t reachedIC) {
-  if (!failed) {
-    return AttachSuperStubForRegion(cx, frame, stub, region, parts, 0,
-                                    reachedIC, nullptr);
-  }
-
-  // The failed SuperStub gets a tail for the IC, unless the replay dropped it
-  // or the region has its tails.
-  JSScript* script = frame->script();
-  ICScript* icScript = frame->icScript();
-  ICEntry* entry = icScript->icEntryForStub(stub);
-  bool found = false;
-  uint32_t numTails = 0;
-  for (ICStub* iter = entry->firstStub(); iter != stub;
-       iter = iter->toCacheIRStub()->next()) {
-    ICCacheIRStub* chainStub = iter->toCacheIRStub();
-    found |= chainStub == failed || HasTail(chainStub, failed);
-    numTails += CountTails(chainStub);
-  }
-  if (!found || numTails >= SuperStubMaxTails) {
-    LogSuperStubEvent(script, "no-tail", region.startOffset, failedIC, found);
-    return false;
-  }
-  SuperStubTrailer* trailer = GetSuperStubTrailer(failed);
-  ICCacheIRStub** tailSlot = &trailer->tails()[failedIC - trailer->firstIC];
-  if (*tailSlot) {
-    return false;
-  }
-  return AttachSuperStubForRegion(cx, frame, stub, region, parts, failedIC,
-                                  reachedIC, tailSlot);
 }
 
 bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
@@ -1869,42 +1666,42 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
   JSScript* script = frame->script();
   const SuperStubRegion& region =
       script->baselineScript()->superStubRegion(stub->pcOffset());
+  ICScript* icScript = frame->icScript();
+  ICFallbackStub* regionStub = icScript->fallbackStub(
+      icScript->superStubEntryIndex(region.startOffset));
 
-  // A SuperStub failing an IC after a write got here through the trampoline,
-  // which wrote the stack at that IC.
-  ICCacheIRStub* failed = nullptr;
-  uint32_t failedIC = 0;
-  cx->runtime()->jitRuntime()->takeSuperStubFailure(stub, &failed, &failedIC);
+  // The chain of an IC past the region's first was entered with the stack
+  // written to the frame at that IC.
+  uint32_t firstIC = 0;
+  BytecodeLocation loc(script, script->offsetToPC(region.startOffset));
+  BytecodeLocation last(script, script->offsetToPC(region.lastOffset));
+  uint32_t depth = region.entryDepth;
+  for (; loc.bytecodeToOffset(script) < stub->pcOffset(); loc = loc.next()) {
+    firstIC += IsICForm(GetSuperStubForm(script, loc.toRawBytecode()));
+    depth = depth - StackUses(loc.getOp(), loc.toRawBytecode()) +
+            StackDefs(loc.getOp());
+  }
   if (!SuperStubObserving()) {
-    LogSuperStubEvent(script, "fallback", region.startOffset, failedIC, 0);
+    LogSuperStubEvent(script, "fallback", region.startOffset, firstIC, 0);
   }
   JitSpew(JitSpew_SuperStubs, "Fallback of %s:%u:%u region %u-%u at IC %u",
           script->filename(), script->lineno(),
           script->column().oneOriginValue(), region.startOffset,
-          region.lastOffset, failedIC);
+          region.lastOffset, firstIC);
 
   Vector<ICCacheIRStub*, 8, SystemAllocPolicy> parts;
   if (!parts.appendN(nullptr, region.numICs)) {
     ReportOutOfMemory(cx);
     return false;
   }
-  if (failed) {
-    std::copy_n(GetSuperStubTrailer(failed)->parts(), failedIC,
-                parts.begin());
-  }
 
-  ICScript* icScript = frame->icScript();
-  BytecodeLocation loc(script, script->offsetToPC(region.startOffset));
-  BytecodeLocation last(script, script->offsetToPC(region.lastOffset));
-  uint32_t depth = region.entryDepth;
-  uint32_t ic = 0;
+  uint32_t ic = firstIC;
   bool exited = false;
   uint32_t reachedIC = region.numICs;
   for (;; loc = loc.next()) {
     jsbytecode* pc = loc.toRawBytecode();
     SuperStubForm form = GetSuperStubForm(script, pc);
     bool hasIC = IsICForm(form);
-    bool ran = failedIC > 0 && (hasIC ? ic < failedIC : ic <= failedIC);
     if (exited) {
       // The ICs past a side exit taken didn't run, so any part they have
       // will do: if the exit isn't taken, the SuperStub fails where it
@@ -1912,9 +1709,6 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
       if (hasIC) {
         parts[ic] = FirstTakeableStub(icScript, script, pc, form);
       }
-    } else if (ran) {
-      // The SuperStub ran the op.
-      depth = depth - StackUses(loc.getOp(), pc) + StackDefs(loc.getOp());
     } else {
       ICFallbackStub* opStub = nullptr;
       if (hasIC) {
@@ -1945,19 +1739,19 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
     ObserveTuple(script, region, mozilla::Span(parts.begin(), parts.length()));
     return true;
   }
-  if (stub->state().mode() == ICState::Mode::Generic) {
+  if (regionStub->state().mode() == ICState::Mode::Generic) {
     return true;
   }
-  if (!AttachSuperStubOrTail(cx, frame, stub, region,
-                             mozilla::Span(parts.begin(), parts.length()),
-                             failed, failedIC, reachedIC) &&
-      stub->state().mode() != ICState::Mode::Generic) {
+  if (!AttachSuperStubForRegion(cx, frame, stub, region,
+                                mozilla::Span(parts.begin(), parts.length()),
+                                firstIC, reachedIC) &&
+      regionStub->state().mode() != ICState::Mode::Generic) {
     // Like that of any IC, a fallback that keeps running without attaching
     // gives up, as running the region in the VM costs more than Baseline
     // code without the region.
     stub->trackNotAttached();
     if (stub->state().hasMaxFailures()) {
-      MakeSuperStubRegionGeneric(cx, frame, stub, region, 3);
+      MakeSuperStubRegionGeneric(cx, frame, region, 3);
     }
   }
   return true;
@@ -2047,43 +1841,6 @@ void JitRuntime::generateSuperStubExitStub(MacroAssembler& masm) {
   masm.loadStackPtr(
       Address(StackPointer, StackPointer.code() * sizeof(uintptr_t)));
   masm.jump(ReturnReg);
-#else
-  masm.assumeUnreachable("SuperStubs are x64 only");
-#endif
-}
-
-void JitRuntime::generateSuperStubFailureStub(MacroAssembler& masm) {
-  AutoCreatedBy acb(masm, "JitRuntime::generateSuperStubFailureStub");
-  superStubFailureOffset_ = startTrampolineCode(masm);
-
-#ifdef JS_CODEGEN_X64
-  // The registers, indexed by code, then the return address of the call,
-  // which the state of the failure follows.
-  masm.subFromStackPtr(Imm32(Registers::Total * sizeof(uintptr_t)));
-  for (GeneralRegisterIterator iter(GeneralRegisterSet::All()); iter.more();
-       ++iter) {
-    Register reg = *iter;
-    masm.storePtr(reg, Address(StackPointer, reg.code() * sizeof(uintptr_t)));
-  }
-
-  AllocatableGeneralRegisterSet regs(GeneralRegisterSet::Volatile());
-  Register frame = regs.takeAny();
-  Register regsPtr = regs.takeAny();
-  Register temp = regs.takeAny();
-  masm.moveStackPtrTo(regsPtr);
-  masm.loadBaselineFramePtr(FramePointer, frame);
-  using Fn = void (*)(BaselineFrame*, uintptr_t*);
-  masm.setupUnalignedABICall(temp);
-  masm.passABIArg(frame);
-  masm.passABIArg(regsPtr);
-  masm.callWithABI<Fn, SuperStubFailure>();
-
-  // Enter the fallback as the SuperStub's call did.
-  masm.loadPtr(Address(StackPointer, ICStubReg.code() * sizeof(uintptr_t)),
-               ICStubReg);
-  masm.loadStackPtr(
-      Address(StackPointer, StackPointer.code() * sizeof(uintptr_t)));
-  masm.jump(Address(ICStubReg, ICStub::offsetOfStubCode()));
 #else
   masm.assumeUnreachable("SuperStubs are x64 only");
 #endif

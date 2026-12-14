@@ -432,12 +432,9 @@ void ICScript::initICEntries(JSContext* cx, JSScript* script) {
 UniquePtr<SuperStubEntries> SuperStubEntries::New(JSContext* cx,
                                                   JSScript* script) {
   Vector<uint32_t, 16, SystemAllocPolicy> offsets;
-  for (jsbytecode* pc = NextSuperStubRegionStart(script, script->code()); pc;
-       pc = NextSuperStubRegionStart(script, pc + GetBytecodeLength(pc))) {
-    if (!offsets.append(script->pcToOffset(pc))) {
-      ReportOutOfMemory(cx);
-      return nullptr;
-    }
+  if (!CollectSuperStubEntryOffsets(script, offsets)) {
+    ReportOutOfMemory(cx);
+    return nullptr;
   }
   MOZ_ASSERT(!offsets.empty());
 
@@ -534,15 +531,9 @@ void ICCacheIRStub::trace(JSTracer* trc) {
   }
 
   TraceCacheIRStub(trc, this, stubInfo());
-  if (stubInfo()->kind() == CacheKind::SuperStub) {
-    TraceSuperStubTails(trc, this);
-  }
 }
 
 bool ICCacheIRStub::traceWeak(JSTracer* trc) {
-  if (stubInfo()->kind() == CacheKind::SuperStub) {
-    TraceWeakSuperStubTails(trc, this);
-  }
   return TraceWeakCacheIRStub(trc, this, stubInfo());
 }
 
