@@ -1,6 +1,5 @@
-// Regions whose ICs get stubs calling setters become generic, and frames
-// reaching them continue in the Baseline Interpreter until the script is
-// compiled again.
+// Regions whose ICs get stubs calling setters, which their SuperStubs call
+// with the stack in the frame.
 function f(o, v) {
   o.x = v;
   return o.y + v * 2;
@@ -21,8 +20,8 @@ for (var i = 0; i < 3000; i++) {
   }
 }
 
-// Frames of a recursion still running the code when a region becomes
-// generic.
+// Frames of a recursion running the region when its SuperStubs start calling
+// setters.
 function r(n, o, v) {
   o.x = v;
   var w = o.y + v;
@@ -45,8 +44,8 @@ for (var i = 0; i < 300; i++) {
   assertEq(r(30, plain, i), rExpected(30, plain, i));
 }
 
-// A loop whose frame stays in the code when a region in its body becomes
-// generic.
+// A loop whose frame stays in the code when a region in its body starts
+// calling setters.
 function loop(objs, n) {
   var sum = 0;
   for (var i = 0; i < n; i++) {

@@ -66,6 +66,12 @@ class OperandLocation;
 // stack values the region changed to. Tails have tails of their own, so the
 // SuperStubs of a region's chain grow trees, and the tails never join.
 //
+// The stub of an IC can make calls, which may collect garbage and clobber
+// every register. The SuperStub writes the stack values the region changed to
+// the frame before such a stub, where the GC traces them, and takes the stack
+// from the frame after it, so no operand lives across the calls. As the calls
+// may write the heap, failures past the stub never go to the next stub.
+//
 // An IC with no tail calls a trampoline instead, with the state of the
 // failure written in its code after the call: which IC, and which operands
 // hold the stack values the region changed. The trampoline writes those to
@@ -79,10 +85,9 @@ class OperandLocation;
 //
 // A full chain evicts the SuperStub that ran the fewest times since the last
 // eviction, as the stubs a region runs tend to change in phases. A region
-// evicting too often, whose IC has a stub making calls that may collect
-// garbage, or whose replay builds a SuperStub its chain has, discards its
-// chain and its fallback becomes generic. The code of
-// the script is then failed: calls of the script start in the Baseline
+// evicting too often, whose IC has a stub a SuperStub can't take in, or whose
+// replay builds a SuperStub its chain has, discards its chain and its fallback
+// becomes generic. The code of the script is then failed: calls of the script start in the Baseline
 // Interpreter, and frames reaching a generic region continue there at its
 // start, the region's site having stored the stack. Once no frame runs the
 // failed code, the Baseline Interpreter discards it and compiles the script
@@ -132,6 +137,11 @@ void TraceSuperStubTails(JSTracer* trc, ICCacheIRStub* stub);
 
 // Drops the tails of a SuperStub holding weak pointers to dead GC things.
 void TraceWeakSuperStubTails(JSTracer* trc, ICCacheIRStub* stub);
+
+// Gives the clone of a SuperStub that a stub frame runs a trailer without tails
+// or parts, as those go away with the stub space the clone leaves, and the
+// fallback as its next stub.
+void CloneSuperStubTrailer(ICCacheIRStub* stub, ICCacheIRStub* clone);
 
 // A region of a Baseline compile, which its code keeps for the SuperFallback.
 struct SuperStubRegion {

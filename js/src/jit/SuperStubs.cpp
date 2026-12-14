@@ -355,11 +355,13 @@ bool jit::SuperStubsEnabled() {
   return JitOptions.superStubs && !JitOptions.enableICFramePointers;
 }
 
-// Whether a SuperStub can take in the stub for an op of the form.
+// Whether a SuperStub can take in the stub for an op of the form. The code of
+// a SuperStub has one count of the values its stub frames trace, so it takes
+// in no stub whose stub frame traces values.
 static bool CanTakeStub(ICCacheIRStub* stub, jsbytecode* pc,
                         SuperStubForm form) {
   const CacheIRStubInfo* info = stub->stubInfo();
-  if (info->makesGCCalls()) {
+  if (stub->jitCode()->localTracingSlots() > 0) {
     return false;
   }
   if (NumInputsForCacheKind(info->kind()) !=
@@ -593,6 +595,16 @@ class MOZ_RAII SuperStubBuilder {
     }
   }
 
+  // Drops the operands holding the stack and the slots, once the frame holds
+  // their values.
+  void forgetOperands() {
+    for (uint32_t depth = 0; depth < stack_.length(); depth++) {
+      MOZ_ASSERT(stack_[depth].frameDepth == depth);
+      stack_[depth].operand = None;
+    }
+    slots_.clear();
+  }
+
   void addIC(BytecodeLocation loc, SuperStubForm form, ICCacheIRStub* stub);
 
  public:
@@ -629,6 +641,15 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
                              ICCacheIRStub* stub) {
   size_t numUses = StackUses(loc.getOp(), loc.toRawBytecode());
   size_t inputsStart = stack_.length() - numUses;
+
+  // Calls clobber every register and may move the things operands point to,
+  // so the stack goes through the frame, which the GC traces, around a stub
+  // that makes them.
+  bool makesCalls = stub->stubInfo()->makesGCCalls();
+  if (makesCalls) {
+    storeStack();
+    forgetOperands();
+  }
 
   // Failures of the IC write the stack values the region changed.
   writer_.superStubIC(!wrote_);
@@ -686,6 +707,12 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
   numICs_++;
   for (uint32_t operand : kept) {
     writer_.keepOperandAlive(ValOperandId(uint16_t(operand)));
+  }
+  if (makesCalls) {
+    writer_.superStubAfterCalls();
+    forgetOperands();
+    // The calls may have written the heap.
+    wrote_ = true;
   }
 
   StackEntry pushed{None, None};
@@ -953,6 +980,18 @@ void jit::TraceWeakSuperStubTails(JSTracer* trc, ICCacheIRStub* stub) {
       trailer->tails()[i] = nullptr;
     }
   }
+}
+
+void jit::CloneSuperStubTrailer(ICCacheIRStub* stub, ICCacheIRStub* clone) {
+  SuperStubTrailer* trailer = GetSuperStubTrailer(stub);
+  auto* cloned = new (GetSuperStubTrailer(clone))
+      SuperStubTrailer{trailer->firstIC, trailer->numICs};
+  std::fill_n(cloned->tails(), 2 * cloned->numICs + cloned->firstIC, nullptr);
+  ICStub* fallback = stub->next();
+  while (!fallback->isFallback()) {
+    fallback = fallback->toCacheIRStub()->next();
+  }
+  clone->setNext(fallback);
 }
 
 static uint32_t CountTails(ICCacheIRStub* stub) {
@@ -1636,7 +1675,6 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
       if (!part || !CanTakeStub(part, pc, form)) {
         JitSpew(JitSpew_SuperStubs, "  IC %u at %u has no part to take",
                 ic - 1, uint32_t(script->pcToOffset(pc)));
-        bool gcCalls = part && part->stubInfo()->makesGCCalls();
         if (FILE* log = SuperStubLog()) {
           ICEntry& entry = EntryForOp(icScript, script, pc);
           uint32_t chainLength = 0;
@@ -1645,9 +1683,7 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
             chainLength++;
           }
           fprintf(log, "no-part-op %s %s %u %u %u %u\n", CodeName(JSOp(*pc)),
-                  !part     ? "none-or-evicted"
-                  : gcCalls ? "gc-calls"
-                            : "shape",
+                  part ? "untakeable" : "none-or-evicted",
                   chainLength,
                   uint32_t(
                       icScript->fallbackStubForICEntry(&entry)->state().mode()),
@@ -1655,7 +1691,7 @@ static void AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
         }
         LogSuperStubEvent(script, "no-part", region.startOffset, ic - 1,
                           part ? 1 : 0);
-        if (gcCalls) {
+        if (part) {
           MakeSuperStubRegionGeneric(cx, frame, fallback, region, 1);
         }
         return;

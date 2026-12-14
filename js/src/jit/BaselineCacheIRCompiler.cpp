@@ -500,6 +500,12 @@ bool BaselineCacheIRCompiler::emitSuperStubStackValue(uint32_t belowPeak,
   return failureOperands_.append(valId) && superStubValues_.append(belowPeak);
 }
 
+bool BaselineCacheIRCompiler::emitSuperStubAfterCalls() {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  allocator.discardOperands(masm, BaselineICAvailableGeneralRegs(0));
+  return true;
+}
+
 bool BaselineCacheIRCompiler::emitLoadBaselineLocal(ValOperandId resultId,
                                                     uint32_t index) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);

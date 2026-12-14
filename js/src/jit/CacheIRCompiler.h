@@ -485,6 +485,11 @@ class MOZ_RAII CacheRegisterAllocator {
   // called after all registers have been allocated.
   void discardStack(MacroAssembler& masm);
 
+  // Discards every operand, none of which is used again, and makes the
+  // registers available again.
+  void discardOperands(MacroAssembler& masm,
+                       const AllocatableGeneralRegisterSet& available);
+
   Address addressOf(MacroAssembler& masm, BaselineFrameSlot slot) const;
   BaseValueIndex addressOf(MacroAssembler& masm, Register argcReg,
                            BaselineFrameSlot slot) const;

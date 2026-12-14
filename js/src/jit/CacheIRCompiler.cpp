@@ -25,6 +25,7 @@
 #include "jit/JitZone.h"
 #include "jit/SharedICHelpers.h"
 #include "jit/SharedICRegisters.h"
+#include "jit/SuperStubs.h"
 #include "jit/VMFunctions.h"
 #include "js/friend/DOMProxy.h"     // JS::ExpandoAndGeneration
 #include "js/friend/XrayJitInfo.h"  // js::jit::GetXrayJitInfo
@@ -490,6 +491,18 @@ void CacheRegisterAllocator::discardStack(MacroAssembler& masm) {
   }
   freePayloadSlots_.clear();
   freeValueSlots_.clear();
+}
+
+void CacheRegisterAllocator::discardOperands(
+    MacroAssembler& masm, const AllocatableGeneralRegisterSet& available) {
+#ifdef DEBUG
+  for (size_t i = 0; i < operandLocations_.length(); i++) {
+    MOZ_ASSERT_IF(!operandLocations_[i].isUninitialized(),
+                  writer_.operandIsDead(i, currentInstruction_));
+  }
+#endif
+  discardStack(masm);
+  availableRegs_ = available;
 }
 
 Register CacheRegisterAllocator::allocateRegister(MacroAssembler& masm) {
@@ -1232,6 +1245,10 @@ ICCacheIRStub* ICCacheIRStub::clone(JSRuntime* rt, ICStubSpace& newSpace,
   MOZ_ASSERT(info->makesGCCalls());
 
   size_t bytesNeeded = info->stubDataOffset() + info->stubDataSize();
+  if (info->kind() == CacheKind::SuperStub) {
+    SuperStubTrailer* trailer = GetSuperStubTrailer(this);
+    bytesNeeded += SuperStubTrailer::sizeFor(trailer->firstIC, trailer->numICs);
+  }
 
   AutoEnterOOMUnsafeRegion oomUnsafe;
   void* newStubMem = newSpace.alloc(bytesNeeded);
@@ -1279,6 +1296,9 @@ ICCacheIRStub* ICCacheIRStub::clone(JSRuntime* rt, ICStubSpace& newSpace,
     field++;
   }
 
+  if (info->kind() == CacheKind::SuperStub) {
+    CloneSuperStubTrailer(this, newStub);
+  }
   return newStub;
 }
 

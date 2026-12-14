@@ -4113,6 +4113,14 @@
     belowPeak: UInt32Imm
     val: ValId
 
+# Follows the ops of an IC that may have made calls, which clobber every
+# register. No operand lives past it, so all the registers are free again.
+- name: SuperStubAfterCalls
+  shared: false
+  transpile: false
+  cost_estimate: 0
+  args:
+
 # The result the last IC left in the output register.
 - name: LoadResultValue
   shared: false
