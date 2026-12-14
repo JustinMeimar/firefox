@@ -285,6 +285,18 @@ static bool CanTakeStub(ICCacheIRStub* stub, jsbytecode* pc,
   }
 }
 
+static mozilla::Maybe<ValueType> ResultType(CacheOp op) {
+  switch (op) {
+#define RESULT_TYPE(op, type) \
+  case CacheOp::op:           \
+    return mozilla::Some(ValueType::type);
+    CACHE_IR_RESULT_TYPES(RESULT_TYPE)
+#undef RESULT_TYPE
+    default:
+      return mozilla::Nothing();
+  }
+}
+
 static ICEntry& EntryForOp(ICScript* icScript, JSScript* script,
                            jsbytecode* pc) {
   return icScript->icEntryFromPCOffset(script->pcToOffset(pc));
@@ -530,9 +542,11 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
   CacheIRCloner::FieldOffsets offsets;
   cloner.recordFieldOffsets(&offsets);
   CacheIRReader reader(stub->stubInfo());
-  while (reader.more()) {
-    cloner.cloneOp(reader.readOp(), reader, writer_);
-  }
+  CacheOp lastOp;
+  do {
+    lastOp = reader.readOp();
+    cloner.cloneOp(lastOp, reader, writer_);
+  } while (reader.more());
   ok_ &= cloner.recordedFieldOffsets();
   for (uint32_t offset : offsets) {
     recordField(mozilla::AsVariant(SuperStubPartField{numICs_, offset}));
@@ -554,7 +568,11 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
   switch (form) {
     case SuperStubForm::Result:
     case SuperStubForm::GlobalResult:
-      push(writer_.loadResultValue().id());
+      if (mozilla::Maybe<ValueType> type = ResultType(lastOp)) {
+        push(writer_.loadTypedResultValue(*type).id());
+      } else {
+        push(writer_.loadResultValue().id());
+      }
       break;
     case SuperStubForm::StoreLast:
     case SuperStubForm::InitFirst:

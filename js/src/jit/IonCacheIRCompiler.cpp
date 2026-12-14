@@ -2483,6 +2483,11 @@ bool IonCacheIRCompiler::emitLoadResultValue(ValOperandId resultId) {
   MOZ_CRASH("SuperStubs are Baseline only");
 }
 
+bool IonCacheIRCompiler::emitLoadTypedResultValue(ValOperandId resultId,
+                                                  ValueType type) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
 bool IonCacheIRCompiler::emitCopyOperand(ValOperandId resultId,
                                          ValOperandId inputId) {
   MOZ_CRASH("SuperStubs are Baseline only");

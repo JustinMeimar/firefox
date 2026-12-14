@@ -4083,6 +4083,15 @@
   args:
     result: ValId
 
+# The result the last IC left in the output register, known to be of type.
+- name: LoadTypedResultValue
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    result: ValId
+    type: ValueTypeImm
+
 - name: CopyOperand
   shared: false
   transpile: false

@@ -546,6 +546,26 @@ bool BaselineCacheIRCompiler::emitLoadResultValue(ValOperandId resultId) {
   return true;
 }
 
+bool BaselineCacheIRCompiler::emitLoadTypedResultValue(ValOperandId resultId,
+                                                       ValueType type) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  ValueOperand output = outputUnchecked_->valueReg();
+#ifdef DEBUG
+  Label ok;
+  {
+    ScratchTagScope tag(masm, output);
+    masm.splitTagForTest(output, tag);
+    masm.branchTestType(Assembler::Equal, tag, JSValueType(type), &ok);
+  }
+  masm.assumeUnreachable("SuperStub result of an unexpected type");
+  masm.bind(&ok);
+#endif
+  Register payload =
+      allocator.defineRegister(masm, TypedOperandId(resultId, JSValueType(type)));
+  masm.unboxNonDouble(output, payload, JSValueType(type));
+  return true;
+}
+
 bool BaselineCacheIRCompiler::emitCopyOperand(ValOperandId resultId,
                                               ValOperandId inputId) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
