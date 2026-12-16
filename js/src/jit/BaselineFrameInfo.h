@@ -222,11 +222,6 @@ class FrameInfo {
     return Address(FramePointer,
                    BaselineFrame::reverseOffsetOfInterpreterScript());
   }
-#ifdef ENABLE_JS_AOT
-  Address addressOfRITBase() const {
-    return Address(FramePointer, BaselineFrame::reverseOffsetOfRITBase());
-  }
-#endif
 };
 
 class CompilerFrameInfo : public FrameInfo {

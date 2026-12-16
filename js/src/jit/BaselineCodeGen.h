@@ -13,7 +13,6 @@
 #include "jit/MonoStats.h"
 #include "jit/PerfSpewer.h"
 #include "jit/SuperStubs.h"
-#include "js/HashTable.h"
 
 namespace js {
 
@@ -165,6 +164,7 @@ class BaselineCodeGen {
   template <typename T>
   void emitGuardedCallPreBarrierAnyZone(const T& address, MIRType type,
                                         Register scratch) {
+    MOZ_ASSERT_IF(handler.realmIndependentJitcode(), !masm.maybeRealm());
     masm.guardedCallPreBarrierAnyZone(address, type, scratch);
   }
 
@@ -295,7 +295,6 @@ class BaselineCodeGen {
   [[nodiscard]] bool emitGeneratorResumePrologueBody();
 
   void emitInitFrameFields(Register nonFunctionEnv);
-  void emitStoreFrameRITBase(Register scratch);
   // Sets the frame's DEBUGGEE flag if the script is a debuggee script. This
   // clobbers volatile registers, so emitAfterCall is called on the path that
   // actually calls into C++ to let the caller restore registers.
@@ -462,7 +461,7 @@ class BaselineCompilerHandler {
 
   bool canHaveFixedSlots() const { return script()->nfixed() != 0; }
 
-  JSObject* globalLexicalEnvironment() const {
+  JSObject* maybeGlobalLexicalEnvironment() const {
     return globalLexicalEnvironment_;
   }
   JSObject* globalThis() const { return globalThis_; }
@@ -494,51 +493,15 @@ class BaselineCompilerHandler {
     return true;
   }
 
+  bool realmIndependentJitcode() const {
+    return JS::Prefs::experimental_self_hosted_cache() &&
+           script()->selfHosted();
+  }
+
   bool needsProfilerCallSiteInstrumentation() const { return true; }
 };
 
 using BaselineCompilerCodeGen = BaselineCodeGen<BaselineCompilerHandler>;
-
-// The compiler names the script's state directly. Code shared beyond the
-// script's realm reaches each named value from its own frame instead, so one
-// copy serves every script it is installed for.
-class BaselineIndirections final : public IndirectionMap {
-  enum class Kind : uint8_t {
-    Script,
-    JitScript,
-    ICScript,
-    GCThing,
-    Realm,
-    GlobalLexicalEnvironment,
-    GlobalThis,
-    CallObjectTemplate,
-    CallObjectTemplateShape,
-    NamedLambdaTemplate,
-    NamedLambdaTemplateShape,
-    NamedLambdaTemplateCallee,
-  };
-
-  struct Indirection {
-    Kind kind;
-    uint32_t gcThingIndex = 0;
-  };
-
-  HashMap<uintptr_t, Indirection, DefaultHasher<uintptr_t>, SystemAllocPolicy>
-      indirections_;
-  JSScript* script_ = nullptr;
-  bool hasCallObject_ = false;
-
-  [[nodiscard]] bool add(const void* value, Indirection indirection);
-  bool isBytecode(uintptr_t value) const;
-  void load(MacroAssembler& masm, Indirection indirection, Register dest) const;
-
- public:
-  [[nodiscard]] bool init(const BaselineCompilerHandler& handler);
-
-  bool has(uintptr_t value) const override;
-  void load(MacroAssembler& masm, uintptr_t value,
-            Register dest) const override;
-};
 
 class BaselineCompiler final : private BaselineCompilerCodeGen {
   // Native code offsets for bytecode ops in the script's resume offsets list.
@@ -553,8 +516,6 @@ class BaselineCompiler final : private BaselineCompilerCodeGen {
   CodeOffset profilerPushToggleOffset_;
 
   BaselinePerfSpewer perfSpewer_;
-
-  BaselineIndirections indirections_;
 
  public:
   BaselineCompiler(TempAllocator& alloc, CompileRuntime* runtime,
@@ -572,9 +533,6 @@ class BaselineCompiler final : private BaselineCompilerCodeGen {
   bool compileDebugInstrumentation() const {
     return handler.compileDebugInstrumentation();
   }
-
-  // The result borrows the compiler's entry tables.
-  BaselineScriptMetadata extractMetadata();
 
  private:
   bool compileImpl();
@@ -602,7 +560,7 @@ class BaselineInterpreterHandler {
   NonAssertingLabel generatorResumePrologue_;
 
   // Offsets of toggled jumps for debugger instrumentation.
-  using CodeOffsetVector = BaselineInterpreterMetadata::CodeOffsetVector;
+  using CodeOffsetVector = Vector<uint32_t, 0, SystemAllocPolicy>;
   CodeOffsetVector debugInstrumentationOffsets_;
 
   // Offsets of toggled jumps for code coverage instrumentation.
@@ -611,10 +569,10 @@ class BaselineInterpreterHandler {
   NonAssertingLabel codeCoverageAtPCLabel_;
 
   // Offsets of IC calls for IsIonInlinableOp ops, for Ion bailouts.
-  BaselineInterpreterMetadata::ICReturnOffsetVector icReturnOffsets_;
+  BaselineInterpreter::ICReturnOffsetVector icReturnOffsets_;
 
   // Offsets of some callVMs for BaselineDebugModeOSR.
-  BaselineInterpreterMetadata::CallVMOffsets callVMOffsets_;
+  BaselineInterpreter::CallVMOffsets callVMOffsets_;
 
   // The current JSOp we are emitting interpreter code for.
   mozilla::Maybe<JSOp> currentOp_;
@@ -638,7 +596,7 @@ class BaselineInterpreterHandler {
   }
   CodeOffsetVector& codeCoverageOffsets() { return codeCoverageOffsets_; }
 
-  BaselineInterpreterMetadata::ICReturnOffsetVector& icReturnOffsets() {
+  BaselineInterpreter::ICReturnOffsetVector& icReturnOffsets() {
     return icReturnOffsets_;
   }
 
@@ -660,7 +618,7 @@ class BaselineInterpreterHandler {
 
   [[nodiscard]] bool addDebugInstrumentationOffset(CodeOffset offset);
 
-  const BaselineInterpreterMetadata::CallVMOffsets& callVMOffsets() const {
+  const BaselineInterpreter::CallVMOffsets& callVMOffsets() const {
     return callVMOffsets_;
   }
 
@@ -674,8 +632,11 @@ class BaselineInterpreterHandler {
   bool mustIncludeSlotsInStackCheck() const { return true; }
 
   bool canHaveFixedSlots() const { return true; }
+  JSObject* maybeGlobalLexicalEnvironment() const { return nullptr; }
 
   bool addEnvAllocSite() { return false; }  // Not supported.
+
+  bool realmIndependentJitcode() const { return true; }
 
   bool needsProfilerCallSiteInstrumentation() const { return false; }
 };
@@ -717,11 +678,6 @@ class BaselineInterpreterGenerator final : private BaselineInterpreterCodeGen {
   void emitOutOfLineCodeCoverageInstrumentation();
   [[nodiscard]] bool emitOutOfLineGeneratorResumePrologue();
 };
-
-// After baseline code is installed, create allocation sites for its inline
-// cache entries and initialize the environment allocation site when needed.
-// This runs on the main thread and ignores allocation failure.
-void FinalizeInstalledBaselineScript(JSScript* script);
 
 }  // namespace jit
 }  // namespace js

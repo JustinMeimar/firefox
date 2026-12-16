@@ -7,10 +7,6 @@
 
 #include "mozilla/Maybe.h"
 
-#ifdef ENABLE_JS_AOT
-#  include <string>
-#endif
-
 #include "jit/IonTypes.h"
 #include "js/TypeDecls.h"
 
@@ -33,12 +29,6 @@ enum class UseMonomorphicInlining : uint8_t {
   Always,
   Never,
 };
-
-#ifdef ENABLE_JS_AOT
-// What a script or IC does when the AOT image has no artifact for it: generate
-// code at runtime, stay in the interpreter or fallback stub, or crash.
-enum class AOTMissBehavior : uint8_t { Compile, StayInTier, Fail };
-#endif
 
 static inline mozilla::Maybe<IonRegisterAllocator> LookupRegisterAllocator(
     const char* name) {
@@ -86,7 +76,6 @@ struct DefaultJitOptions {
   bool baselineInterpreter;
   bool baselineJit;
   bool baselineBatching;
-  bool useBaselineCache;
   bool superStubs;
   bool ion;
   bool jitForTrustedPrincipals;
@@ -138,15 +127,9 @@ struct DefaultJitOptions {
   uint32_t ionMaxLocalsAndArgsMainThread;
   uint32_t wasmBatchBaselineThreshold;
   uint32_t wasmBatchIonThreshold;
-#ifdef ENABLE_JS_AOT
-  bool dumpAOTBlinterp;
-  bool dumpAOTBaseline;
-  std::string aotRecordDir;
-  bool useAOTImage;
-  mozilla::Maybe<bool> useAOTIC;
-  mozilla::Maybe<bool> useAOTBaseline;
-
-  AOTMissBehavior aotMissBehavior = AOTMissBehavior::Compile;
+#ifdef ENABLE_JS_AOT_ICS
+  bool enableAOTICs;
+  bool enableAOTICEnforce;
 #endif
 
   // Spectre mitigation flags. Each mitigation has its own flag in order to

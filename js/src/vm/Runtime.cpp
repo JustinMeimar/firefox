@@ -761,7 +761,6 @@ void JSRuntime::commitPendingWrapperPreservations(JS::Zone* zone) {
 
 void JSRuntime::incrementNumDebuggeeRealms() {
   if (numDebuggeeRealms_ == 0) {
-    jitRuntime()->ensurePatchableBaselineInterpreter(mainContextFromOwnThread());
     jitRuntime()->baselineInterpreter().toggleDebuggerInstrumentation(true);
   }
 
@@ -783,7 +782,6 @@ void JSRuntime::decrementNumDebuggeeRealms() {
 
 void JSRuntime::incrementNumDebuggeeRealmsObservingCoverage() {
   if (numDebuggeeRealmsObservingCoverage_ == 0) {
-    jitRuntime()->ensurePatchableBaselineInterpreter(mainContextFromOwnThread());
     jit::BaselineInterpreter& interp = jitRuntime()->baselineInterpreter();
     interp.toggleCodeCoverageInstrumentation(true);
   }

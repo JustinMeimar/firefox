@@ -58,7 +58,7 @@ void BaselineCompileTask::markScriptsAsCompiling() {
 
 bool OffThreadBaselineSnapshot::compileOffThread(TempAllocator& temp,
                                                  CompileRealm* realm) {
-  masm_.emplace(temp, realm, sharing());
+  masm_.emplace(temp, realm);
   compiler_.emplace(temp, realm->runtime(), masm_.ref(), this);
 
   if (!compiler_->init()) {

@@ -3481,7 +3481,7 @@ void JSScript::updateJitCodeRaw(JSRuntime* rt) {
     jit::IonScript* ion = ionScript();
     setJitCodeRaw(ion->method()->raw());
   } else if (hasBaselineScript() && !baselineScript()->superStubsFailed()) {
-    setJitCodeRaw(baselineScript()->entry()->raw());
+    setJitCodeRaw(baselineScript()->method()->raw());
   } else if (hasJitScript() && js::jit::IsBaselineInterpreterEnabled()) {
     bool usingEntryTrampoline = false;
     if (jit::JitOptions.emitInterpreterEntryTrampoline) {
@@ -3497,7 +3497,7 @@ void JSScript::updateJitCodeRaw(JSRuntime* rt) {
       }
     }
     if (!usingEntryTrampoline) {
-      setJitCodeRaw(rt->jitRuntime()->baselineInterpreter().entryAddr());
+      setJitCodeRaw(rt->jitRuntime()->baselineInterpreter().codeRaw());
     }
 #ifdef ENABLE_PORTABLE_BASELINE_INTERP
   } else if (hasJitScript() &&

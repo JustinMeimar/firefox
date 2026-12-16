@@ -1,4 +1,4 @@
-// |jit-test| slow; --baseline-cache; --baseline-eager; --no-threads
+// |jit-test| slow; --setpref=experimental.self_hosted_cache=true; --baseline-eager; --no-threads
 
 function payload() {
   var g = newGlobal({newCompartment: true});

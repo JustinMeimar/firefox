@@ -103,14 +103,6 @@ const void* CompileRuntime::addressOfLastBufferedWholeCell() {
   return runtime()->gc.addressOfLastBufferedWholeCell();
 }
 
-void* CompileRuntime::addressOfNurseryPosition() {
-  return runtime()->gc.addressOfNurseryPosition();
-}
-
-void* CompileRuntime::addressOfNurseryAllocatedSites() {
-  return runtime()->gc.addressOfNurseryAllocatedSites();
-}
-
 const void* CompileRuntime::addressOfRuntimeFuse(
     RuntimeFuses::FuseIndex index) {
   // We're merely accessing the address of the fuse here, and so we don't need
@@ -164,6 +156,10 @@ uint32_t* CompileZone::addressOfTenuredAllocCount() {
   return zone()->addressOfTenuredAllocCount();
 }
 
+gc::FreeSpan** CompileZone::addressOfFreeList(gc::AllocKind allocKind) {
+  return zone()->arenas.addressOfFreeList(allocKind);
+}
+
 bool CompileZone::allocNurseryObjects() {
   return zone()->allocNurseryObjects();
 }
@@ -178,6 +174,15 @@ bool CompileZone::allocNurseryBigInts() {
 
 void* CompileZone::addressOfZone() { return zone(); }
 
+void* CompileZone::addressOfNurseryPosition() {
+  return zone()->runtimeFromAnyThread()->gc.addressOfNurseryPosition();
+}
+
+void* CompileZone::addressOfNurseryAllocatedSites() {
+  JSRuntime* rt = zone()->runtimeFromAnyThread();
+  return rt->gc.addressOfNurseryAllocatedSites();
+}
+
 void* CompileZone::jitZone() { return zone()->jitZone(); }
 
 bool CompileZone::canNurseryAllocateStrings() {
@@ -186,6 +191,16 @@ bool CompileZone::canNurseryAllocateStrings() {
 
 bool CompileZone::canNurseryAllocateBigInts() {
   return zone()->allocNurseryBigInts();
+}
+
+gc::AllocSite* CompileZone::catchAllAllocSite(JS::TraceKind traceKind,
+                                              gc::CatchAllAllocSite siteKind) {
+  if (siteKind == gc::CatchAllAllocSite::Optimized) {
+    // This is assumed when counting allocations.
+    MOZ_ASSERT(traceKind == JS::TraceKind::Object);
+    return zone()->optimizedAllocSite();
+  }
+  return zone()->unknownAllocSite(traceKind);
 }
 
 gc::AllocSite* CompileZone::tenuringAllocSite() {

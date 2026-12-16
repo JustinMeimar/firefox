@@ -787,7 +787,7 @@ void MacroAssemblerX64::profilerEnterFrame(Register framePtr,
 }
 
 void MacroAssemblerX64::profilerExitFrame() {
-  asMasm().jump(asMasm().runtime()->jitRuntime()->getProfilerExitFrameTail());
+  jump(asMasm().runtime()->jitRuntime()->getProfilerExitFrameTail());
 }
 
 Assembler::Condition MacroAssemblerX64::testStringTruthy(
@@ -1048,8 +1048,7 @@ void MacroAssembler::moveValue(const ValueOperand& src,
   movq(src.valueReg(), dest.valueReg());
 }
 
-void MacroAssembler::moveConstantValue(const Value& src,
-                                       const ValueOperand& dest) {
+void MacroAssembler::moveValue(const Value& src, const ValueOperand& dest) {
   if (!src.isGCThing()) {
     movePtr(ImmWord(src.asRawBits()), dest.valueReg());
     return;

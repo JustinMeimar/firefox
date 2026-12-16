@@ -70,9 +70,6 @@ included_inclnames_to_ignore = set([
     "icu4x/SentenceSegmenter.hpp",  # ICU4X
     "icu4x/WordSegmenter.hpp",  # ICU4X
     "jit/ABIFunctionTypeGenerated.h",  # generated in $OBJDIR"
-    "jit/AOTImageFormatGenerated.h",  # generated in $OBJDIR
-    "jit/AOTImageGenerated.h",  # generated in $OBJDIR
-    "jit/aot/AOTImageDigest.inc",  # generated in $OBJDIR
     "jit/AtomicOperationsGenerated.h",  # generated in $OBJDIR
     "jit/CacheIROpsGenerated.h",  # generated in $OBJDIR
     "jit/CacheIRAOTGenerated.h",  # generated in $OBJDIR
@@ -82,6 +79,7 @@ included_inclnames_to_ignore = set([
     "js/normalizer_glue.h",  # generated
     "mozilla/ProfilingCategoryList.h",  # comes from mozglue/baseprofiler
     "mozilla/glue/Debug.h",  # comes from mozglue/misc, shadowed by <mozilla/Debug.h>
+    "mozilla/glean/JsSrcMetrics.h",  # generated in $OBJDIR"
     "mozilla/glean/bindings/MetricStandaloneTypes.h",
     "jscustomallocator.h",  # provided by embedders;  allowed to be missing
     "js-config.h",  # generated in $OBJDIR
@@ -135,8 +133,6 @@ oddly_ordered_inclnames = set([
     "frontend/ReservedWordsGenerated.h",
     "gc/StatsPhasesGenerated.h",  # Included in the body of gc/Statistics.h
     "gc/StatsPhasesGenerated.inc",  # Included in the body of gc/Statistics.cpp
-    # Included in the body of jit/aot/AOTImageIncbin.cpp
-    "jit/aot/AOTImageDigest.inc",
     "psapi.h",  # Must be included after "util/WindowsWrapper.h" on Windows
     "machine/endian.h",  # Must be included after <sys/types.h> on BSD
     "process.h",  # Windows-specific

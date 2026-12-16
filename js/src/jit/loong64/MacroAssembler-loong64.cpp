@@ -2862,6 +2862,15 @@ void MacroAssembler::Push(const ImmWord imm) {
   adjustFrame(int32_t(sizeof(intptr_t)));
 }
 
+void MacroAssembler::Push(const ImmPtr imm) {
+  Push(ImmWord(uintptr_t(imm.value)));
+}
+
+void MacroAssembler::Push(const ImmGCPtr ptr) {
+  push(ptr);
+  adjustFrame(int32_t(sizeof(intptr_t)));
+}
+
 void MacroAssembler::Push(FloatRegister f) {
   push(f);
   // See MacroAssemblerLOONG64::ma_push(FloatRegister) for why we use
@@ -3155,8 +3164,7 @@ void MacroAssembler::moveValue(const ValueOperand& src,
   movePtr(src.valueReg(), dest.valueReg());
 }
 
-void MacroAssembler::moveConstantValue(const Value& src,
-                                       const ValueOperand& dest) {
+void MacroAssembler::moveValue(const Value& src, const ValueOperand& dest) {
   if (!src.isGCThing()) {
     ma_li(dest.valueReg(), ImmWord(src.asRawBits()));
     return;

@@ -107,20 +107,6 @@ bool jit::InitSuperStubRegions(JSContext* cx, JSScript* script,
   return true;
 }
 
-bool jit::HasGenericSuperStubRegion(JSScript* script) {
-  if (!script->hasJitScript()) {
-    return false;
-  }
-  ICScript* icScript = script->jitScript()->icScript();
-  for (uint32_t i = icScript->numICEntries(); i < icScript->numAllICEntries();
-       i++) {
-    if (icScript->fallbackStub(i)->state().mode() == ICState::Mode::Generic) {
-      return true;
-    }
-  }
-  return false;
-}
-
 // The most ICs and ops of a region, so that its SuperStub likely fits in the
 // operand ids and stub data a stub can have.
 static constexpr uint32_t SuperStubMaxICs = 8;
@@ -442,7 +428,6 @@ bool jit::RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
       });
 
   JitCode* code = script->baselineScript()->method();
-  MOZ_ASSERT(!code->isImageCode());
   AutoWritableJitCode awjc(code);
   Assembler::ToggleToCmp(CodeLocationLabel(code, CodeOffset(toggleOffset)));
   return true;

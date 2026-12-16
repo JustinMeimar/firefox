@@ -173,7 +173,7 @@ void JitRuntime::generateBaselineInterpreterEntryTrampoline(
   masm.bind(&descriptorPushed);
 
   // Call into baseline interpreter
-  uint8_t* blinterpAddr = baselineInterpreter().entryAddr();
+  uint8_t* blinterpAddr = baselineInterpreter().codeRaw();
   masm.assertStackAlignment(JitStackAlignment, 2 * sizeof(uintptr_t));
   masm.call(ImmPtr(blinterpAddr));
 

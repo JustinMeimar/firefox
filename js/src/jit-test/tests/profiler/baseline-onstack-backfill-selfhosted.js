@@ -1,5 +1,5 @@
-// |jit-test| --no-ion; --baseline-cache; skip-if: !getJitCompilerOptions()['baseline.enable']
-// --baseline-cache makes self-hosted functions baseline-compile
+// |jit-test| --no-ion; --setpref=experimental.self_hosted_cache=true; skip-if: !getJitCompilerOptions()['baseline.enable']
+// experimental.self_hosted_cache makes self-hosted functions baseline-compile
 // once into the atoms zone as realm-independent shared jitcode. Such code used
 // to be registered eagerly at compile time; it is now registered lazily by the
 // ToggleBaselineProfiling backfill, the same as ordinary baseline code. This

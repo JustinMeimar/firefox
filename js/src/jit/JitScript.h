@@ -539,9 +539,6 @@ class alignas(uintptr_t) JitScript final
   static constexpr size_t offsetOfWarmUpCount() {
     return offsetOfICScript() + ICScript::offsetOfWarmUpCount();
   }
-  static constexpr size_t offsetOfTemplateEnvironment() {
-    return offsetof(JitScript, templateEnv_);
-  }
 
   uint32_t warmUpCount() const { return icScript_.warmUpCount_; }
   void incWarmUpCount() { icScript_.warmUpCount_++; }

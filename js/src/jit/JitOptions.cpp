@@ -173,10 +173,6 @@ DefaultJitOptions::DefaultJitOptions() {
   // Whether offthread baseline compilation should be batched.
   SET_DEFAULT(baselineBatching, false);
 
-  // Whether baseline functions embed no realm state and are shared across the
-  // runtime by the baseline cache.
-  SET_DEFAULT(useBaselineCache, false);
-
   // Whether Baseline code calls one stub for a region of ops with several ICs.
   SET_DEFAULT(superStubs, false);
 
@@ -199,20 +195,18 @@ DefaultJitOptions::DefaultJitOptions() {
   // Whether to enable extra code to perform dynamic validations.
   SET_DEFAULT(runExtraChecks, false);
 
-#ifdef ENABLE_JS_AOT
-  SET_DEFAULT(dumpAOTBlinterp, false);
-  SET_DEFAULT(dumpAOTBaseline, false);
-  SET_DEFAULT(useAOTImage, false);
-  if (getenv("JIT_OPTION_useAOTIC")) {
-    useAOTIC = mozilla::Some(overrideDefault("JIT_OPTION_useAOTIC", false));
-  }
-  if (getenv("JIT_OPTION_useAOTBaseline")) {
-    useAOTBaseline =
-        mozilla::Some(overrideDefault("JIT_OPTION_useAOTBaseline", false));
-  }
-  if (const char* dir = getenv("JIT_OPTION_aotRecordDir")) {
-    aotRecordDir = dir;
-  }
+#ifdef ENABLE_JS_AOT_ICS
+  SET_DEFAULT(enableAOTICs, false);
+  SET_DEFAULT(enableAOTICEnforce, false);
+#endif
+
+#ifdef ENABLE_JS_AOT_ICS_FORCE
+  SET_DEFAULT(enableAOTICs, true);
+#endif
+
+#ifdef ENABLE_JS_AOT_ICS_ENFORCE
+  SET_DEFAULT(enableAOTICs, true);
+  SET_DEFAULT(enableAOTICEnforce, true);
 #endif
 
   // How many invocations or loop iterations are needed before functions
@@ -312,17 +306,9 @@ DefaultJitOptions::DefaultJitOptions() {
   SET_DEFAULT(ionMaxLocalsAndArgs, 10 * 1000);
   SET_DEFAULT(ionMaxLocalsAndArgsMainThread, 256);
 
-#ifdef ENABLE_JS_AOT
-  // Generated code depends on these, so match the browser defaults that
-  // images are recorded under.
-  SET_DEFAULT(spectreIndexMasking, true);
-  SET_DEFAULT(spectreObjectMitigations, true);
-  SET_DEFAULT(spectreStringMitigations, true);
-#else
   SET_DEFAULT(spectreIndexMasking, false);
   SET_DEFAULT(spectreObjectMitigations, false);
   SET_DEFAULT(spectreStringMitigations, false);
-#endif
   SET_DEFAULT(spectreValueMasking, false);
   SET_DEFAULT(spectreJitToCxxCalls, false);
 

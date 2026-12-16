@@ -5,9 +5,6 @@
 #include <algorithm>
 
 #include "debugger/DebugAPI.h"
-#ifdef ENABLE_JS_AOT
-#  include "jit/JitRuntime.h"
-#endif
 #include "vm/EnvironmentObject.h"
 #include "vm/JSContext.h"
 
@@ -60,7 +57,14 @@ void BaselineFrame::trace(JSTracer* trc, const JSJitFrameIter& frameIterator) {
     TraceRoot(trc, &argsObj_, "baseline-args-obj");
   }
 
-  TraceRoot(trc, &interpreterScript_, "baseline-interpreterScript");
+  mozilla::DebugOnly<bool> isBaselineSelfHosted =
+      this->script()->selfHosted() && !runningInInterpreter();
+  MOZ_ASSERT_IF(
+      JS::Prefs::experimental_self_hosted_cache() && isBaselineSelfHosted,
+      isRealmIndependent());
+  if (runningInInterpreter() || isRealmIndependent()) {
+    TraceRoot(trc, &interpreterScript_, "baseline-interpreterScript");
+  }
 
   // Trace locals and stack values.
   JSScript* script = this->script();
@@ -107,14 +111,6 @@ void BaselineFrame::trace(JSTracer* trc, const JSJitFrameIter& frameIterator) {
 
 bool BaselineFrame::uninlineIsProfilerSamplingEnabled(JSContext* cx) {
   return cx->isProfilerSamplingEnabled();
-}
-
-void BaselineFrame::initRITBase(JSContext* cx) {
-#ifdef ENABLE_JS_AOT
-  if (JitRuntime* jrt = cx->runtime()->jitRuntime()) {
-    ritBase_ = jrt->runtimeIndirectionTable().baseAddress();
-  }
-#endif
 }
 
 bool BaselineFrame::initFunctionEnvironmentObjects(JSContext* cx) {
@@ -171,8 +167,6 @@ void BaselineFrame::initForOsr(InterpreterFrame* fp, uint32_t numStackValues) {
 
   JSContext* cx =
       fp->script()->runtimeFromMainThread()->mainContextFromOwnThread();
-
-  initRITBase(cx);
 
   Activation* interpActivation = cx->activation()->prev();
   jsbytecode* pc = interpActivation->asInterpreter()->regs().pc;

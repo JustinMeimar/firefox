@@ -785,11 +785,11 @@ class MOZ_RAII CacheIRCompiler {
 
   CacheIRCompiler(JSContext* cx, TempAllocator& alloc,
                   const CacheIRWriter& writer, uint32_t stubDataOffset,
-                  Mode mode, StubFieldPolicy policy, JitCodeSharing sharing)
+                  Mode mode, StubFieldPolicy policy)
       : enteredStubFrame_(false),
         cx_(cx),
         writer_(writer),
-        masm(cx, alloc, sharing),
+        masm(cx, alloc),
         allocator(writer_),
         liveFloatRegs_(FloatRegisterSet::All()),
         mode_(mode),
@@ -1046,7 +1046,6 @@ class MOZ_RAII AutoOutputRegister {
 // definitions.
 class MOZ_RAII AutoStubFrame {
   BaselineCacheIRCompiler& compiler;
-  mozilla::Maybe<MacroAssembler::AutoRITAddress> ritScope_;
 #ifdef DEBUG
   uint32_t framePushedAtEnterStubFrame_;
 #endif
@@ -1391,14 +1390,6 @@ class CacheIRStubInfo {
   static CacheIRStubInfo* New(CacheKind kind, ICStubEngine engine,
                               bool canMakeCalls, uint32_t stubDataOffset,
                               const CacheIRWriter& writer);
-
-#ifdef ENABLE_JS_AOT
-  // Rebuilds stub info without a writer. The caller owns the result.
-  static CacheIRStubInfo* NewFromSerialized(
-      CacheKind kind, ICStubEngine engine, bool makesGCCalls,
-      uint32_t stubDataOffset, const uint8_t* cacheIRBytes, uint32_t codeLength,
-      const uint8_t* fieldTypeBytes, uint32_t numFields);
-#endif
 
   template <class Stub, StubField::Type type>
   typename MapStubFieldToType<type>::WrappedType& getStubField(

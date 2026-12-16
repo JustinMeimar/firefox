@@ -150,10 +150,6 @@ bool SuperStubsEnabled();
     JSContext* cx, JSScript* script, BaselineScript* baselineScript,
     mozilla::Span<const SuperStubRegion> regions);
 
-// Whether a region of the script became generic. Its Baseline code leaves the
-// region out, so it is the script's own.
-bool HasGenericSuperStubRegion(JSScript* script);
-
 // The warm-up count at which the Baseline code of a script gives it a SuperStub
 // hint, a hundred warm-ups past those of a compile that wasn't eager.
 uint32_t SuperStubHintWarmUpCount();

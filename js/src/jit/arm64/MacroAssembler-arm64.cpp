@@ -1551,6 +1551,16 @@ void MacroAssembler::Push(const ImmWord imm) {
   adjustFrame(sizeof(intptr_t));
 }
 
+void MacroAssembler::Push(const ImmPtr imm) {
+  push(imm);
+  adjustFrame(sizeof(intptr_t));
+}
+
+void MacroAssembler::Push(const ImmGCPtr ptr) {
+  push(ptr);
+  adjustFrame(sizeof(intptr_t));
+}
+
 void MacroAssembler::Push(FloatRegister f) {
   push(f);
   // See MacroAssemblerCompat::push(FloatRegister) for why we use
@@ -1957,8 +1967,7 @@ void MacroAssembler::moveValue(const ValueOperand& src,
   movePtr(src.valueReg(), dest.valueReg());
 }
 
-void MacroAssembler::moveConstantValue(const Value& src,
-                                       const ValueOperand& dest) {
+void MacroAssembler::moveValue(const Value& src, const ValueOperand& dest) {
   if (!src.isGCThing()) {
     movePtr(ImmWord(src.asRawBits()), dest.valueReg());
     return;

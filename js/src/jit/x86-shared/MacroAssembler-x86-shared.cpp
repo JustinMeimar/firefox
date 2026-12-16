@@ -640,6 +640,15 @@ void MacroAssembler::Push(const ImmWord imm) {
   adjustFrame(sizeof(intptr_t));
 }
 
+void MacroAssembler::Push(const ImmPtr imm) {
+  Push(ImmWord(uintptr_t(imm.value)));
+}
+
+void MacroAssembler::Push(const ImmGCPtr ptr) {
+  push(ptr);
+  adjustFrame(sizeof(intptr_t));
+}
+
 void MacroAssembler::Push(FloatRegister t) {
   push(t);
   // See Assembler::push(FloatRegister) for why we use sizeof(double).
@@ -704,22 +713,7 @@ CodeOffset MacroAssembler::call(wasm::SymbolicAddress target) {
 
 void MacroAssembler::call(ImmWord target) { Assembler::call(target); }
 
-void MacroAssembler::call(ImmPtr target) {
-#ifdef ENABLE_JS_AOT
-  if (MOZ_UNLIKELY(isAOT())) {
-    if (auto slot = rit().findSlot(uintptr_t(target.value))) {
-      ScratchRegisterScope scratch(*this);
-      emitCallRITSlot(*slot, scratch);
-      return;
-    }
-    ScratchRegisterScope scratch(*this);
-    movePtr(target, scratch);
-    call(scratch);
-    return;
-  }
-#endif
-  Assembler::call(target);
-}
+void MacroAssembler::call(ImmPtr target) { Assembler::call(target); }
 
 void MacroAssembler::call(JitCode* target) { Assembler::call(target); }
 

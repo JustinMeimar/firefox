@@ -32,7 +32,6 @@
 #endif
 #include "jit/ABIArgGenerator.h"
 #include "jit/ABIFunctions.h"
-#include "jit/AOT.h"
 #include "jit/AtomicOp.h"
 #include "jit/IonTypes.h"
 #include "jit/MoveResolver.h"
@@ -342,35 +341,6 @@ struct BranchWasmRefIsSubtypeRegisters {
 //
 // Also see MacroAssembler::debugAssertCanonicalInt32().
 
-// How widely the code a MacroAssembler emits may be shared. Each level may
-// embed only state that is constant across everything sharing it, and loads
-// the rest at run time. The levels are ordered from narrowest to widest.
-enum class JitCodeSharing : uint8_t {
-  // A single realm, as for Baseline functions and Ion code.
-  Realm,
-  // All realms of one zone, as for Baseline IC stubs.
-  Zone,
-  // All zones of one runtime, as for trampolines and the Baseline Interpreter.
-  Runtime,
-#ifdef ENABLE_JS_AOT
-  // Every runtime of every process: runtime state is reached through the
-  // runtime indirection table.
-  Image,
-#endif
-};
-
-// Code shared more widely than the state it names reaches that state at run
-// time. Code generators name state as immediates whatever the sharing, and the
-// macro assembler looks each immediate up here to load it instead.
-class IndirectionMap {
- public:
-  virtual bool has(uintptr_t value) const = 0;
-
-  // Loads |value| into |dest| without using any other register.
-  virtual void load(MacroAssembler& masm, uintptr_t value,
-                    Register dest) const = 0;
-};
-
 // The public entrypoint for emitting assembly. Note that a MacroAssembler can
 // use cx->lifoAlloc, so take care not to interleave masm use with other
 // lifoAlloc use if one will be destroyed before the other.
@@ -380,100 +350,22 @@ class MacroAssembler : public MacroAssemblerSpecific {
   // compilations.
   CompileRuntime* maybeRuntime_ = nullptr;
 
-  // The zone whose state the code may embed. This is nullptr for Wasm
-  // compilations and for code shared more widely than one zone.
-  CompileZone* maybeZone_ = nullptr;
-
-  const JitCodeSharing sharing_;
-
-  RuntimeIndirectionTable* const rit_;
-  const IndirectionMap* indirections_ = nullptr;
-  mozilla::Maybe<Address> ritAddress_;
-  mozilla::Maybe<Address> ritFailureAddress_;
-
-  bool findIndirection(uintptr_t value) const;
+  // Information about the current Realm. This is nullptr for Wasm compilations
+  // and when compiling runtime-wide jitcode that will live in the Atom zone:
+  // for example, trampolines, the baseline interpreter, and (if
+  // self_hosted_cache is enabled) self-hosted baseline code.
+  CompileRealm* maybeRealm_ = nullptr;
 
   // Labels for handling exceptions and failures.
   NonAssertingLabel failureLabel_;
 
  protected:
   // Constructor is protected. Use one of the derived classes!
-  explicit MacroAssembler(TempAllocator& alloc);
-  MacroAssembler(TempAllocator& alloc, JitCodeSharing sharing,
-                 CompileRuntime* runtime, CompileZone* maybeZone,
-                 RuntimeIndirectionTable* maybeRIT);
-
-  // Code shared no more widely than a zone is discarded when the profiler is
-  // toggled, so it may embed whether the profiler is enabled.
-  bool embedsProfilerState() const { return sharing_ <= JitCodeSharing::Zone; }
+  explicit MacroAssembler(TempAllocator& alloc,
+                          CompileRuntime* maybeRuntime = nullptr,
+                          CompileRealm* maybeRealm = nullptr);
 
  public:
-  JitCodeSharing sharing() const { return sharing_; }
-
-  bool isAOT() const {
-#ifdef ENABLE_JS_AOT
-    return sharing_ == JitCodeSharing::Image;
-#else
-    return false;
-#endif
-  }
-
-  void setIndirections(const IndirectionMap* indirections) {
-    MOZ_ASSERT(sharing_ != JitCodeSharing::Realm);
-    indirections_ = indirections;
-  }
-
-  // Whether the code loads |value| at run time rather than embedding it.
-  bool reachesIndirectly(uintptr_t value) const {
-    return MOZ_UNLIKELY(indirections_ || isAOT()) && findIndirection(value);
-  }
-  void loadIndirect(uintptr_t value, Register dest);
-
-  // Where generated code finds the RIT. Builds without AOT
-  // have no table, so their addresses are always nothing.
-  class MOZ_RAII AutoRITAddress {
-    MacroAssembler& masm_;
-    mozilla::Maybe<Address> prev_;
-
-   public:
-    AutoRITAddress(MacroAssembler& masm, const mozilla::Maybe<Address>& address)
-        : masm_(masm), prev_(masm.ritAddress_) {
-      masm.setRITAddress(address);
-    }
-    ~AutoRITAddress() { masm_.ritAddress_ = prev_; }
-    AutoRITAddress(const AutoRITAddress&) = delete;
-    void operator=(const AutoRITAddress&) = delete;
-  };
-
-  void setRITAddress(const mozilla::Maybe<Address>& address) {
-    ritAddress_ = address;
-  }
-
-#ifdef ENABLE_JS_AOT
-  RuntimeIndirectionTable& rit() const {
-    MOZ_ASSERT(rit_);
-    return *rit_;
-  }
-
-  void emitLoadRITBase(Register dest);
-  void emitLoadRITSlot(RITSlot slot, Register dest);
-
-  // Transfer control through a slot. Where the architecture has a memory
-  // operand form the slot read folds into the branch, so only the RIT base
-  // load remains. The scratch register holds that base and is clobbered.
-  void emitCallRITSlot(RITSlot slot, Register scratch);
-  void emitJumpRITSlot(RITSlot slot, Register scratch);
-
-  void emitStoreFrameRITBase(Register passReg, Register scratch,
-                             const Address& dst);
-
-  void emitCopyFrameRITBaseFromCaller(Register scratch);
-#endif
-
-  size_t dispatchTableEntrySize() const;
-  void writeDispatchTableEntry(uint32_t tableOffset, const Label& handler);
-  void branchToDispatchTableEntry(Register table, Register index);
-
   MoveResolver& moveResolver() {
     // As an optimization, the MoveResolver is a persistent data structure
     // shared between visitors in the CodeGenerator. This assertion
@@ -485,6 +377,11 @@ class MacroAssembler : public MacroAssemblerSpecific {
 
   size_t instructionsSize() const { return size(); }
 
+  CompileRealm* realm() const {
+    MOZ_ASSERT(maybeRealm());
+    return maybeRealm();
+  }
+  CompileRealm* maybeRealm() const { return maybeRealm_; }
   CompileRuntime* runtime() const {
     MOZ_ASSERT(maybeRuntime_);
     return maybeRuntime_;
@@ -639,8 +536,8 @@ class MacroAssembler : public MacroAssemblerSpecific {
       DEFINED_ON(arm64);
   void Push(const Imm32 imm) PER_SHARED_ARCH;
   void Push(const ImmWord imm) PER_SHARED_ARCH;
-  void Push(const ImmPtr imm);
-  void Push(const ImmGCPtr ptr);
+  void Push(const ImmPtr imm) PER_SHARED_ARCH;
+  void Push(const ImmGCPtr ptr) PER_SHARED_ARCH;
   void Push(FloatRegister reg) PER_SHARED_ARCH;
   void PushBoxed(FloatRegister reg) PER_ARCH;
   void PushFlags() DEFINED_ON(x86_shared);
@@ -1136,8 +1033,7 @@ class MacroAssembler : public MacroAssemblerSpecific {
                         const ValueOperand& dest);
   void moveValue(const TypedOrValueRegister& src, const ValueOperand& dest);
   void moveValue(const ValueOperand& src, const ValueOperand& dest) PER_ARCH;
-  void moveValue(const Value& src, const ValueOperand& dest);
-  void moveConstantValue(const Value& src, const ValueOperand& dest) PER_ARCH;
+  void moveValue(const Value& src, const ValueOperand& dest) PER_ARCH;
 
   void movePropertyKey(PropertyKey key, Register dest);
 
@@ -1145,10 +1041,6 @@ class MacroAssembler : public MacroAssemblerSpecific {
   // Load instructions
 
   inline void load32SignExtendToPtr(const Address& src, Register dest) PER_ARCH;
-#ifdef ENABLE_JS_AOT
-  inline void load32SignExtendToPtr(const BaseIndex& src, Register dest)
-      DEFINED_ON(x64);
-#endif
 
   inline void loadAbiReturnAddress(Register dest) PER_SHARED_ARCH;
 
@@ -5241,14 +5133,6 @@ class MacroAssembler : public MacroAssemblerSpecific {
                     Label* notSameDigit);
 
   void loadJSContext(Register dest);
-  void loadCurrentRealm(Register dest);
-  void loadCurrentZone(Register dest);
-  void loadZoneAddress(size_t offset, Register dest);
-  void loadZoneField(size_t offset, Register dest);
-  void loadJitZone(Register dest);
-  gc::Heap initialHeapForAllocation(JS::TraceKind kind);
-  void branchIfNurseryAllocDisabled(JS::TraceKind kind, Register scratch,
-                                    Label* fail);
 
   void loadGlobalObjectData(Register dest);
 
@@ -5390,6 +5274,7 @@ class MacroAssembler : public MacroAssemblerSpecific {
     computeEffectiveAddress(address, PreBarrierReg);
 
     TrampolinePtr preBarrier = preBarrierTrampoline(type);
+
     call(preBarrier);
     Pop(PreBarrierReg);
     // On arm64, SP may be < PSP now (that's OK).
@@ -5789,7 +5674,6 @@ class MacroAssembler : public MacroAssemblerSpecific {
 
   // Inline allocation.
  private:
-  void branchIfProfilingDisabled(Label* label);
   void checkAllocatorState(Register temp, gc::AllocKind allocKind, Label* fail);
   bool shouldNurseryAllocate(gc::AllocKind allocKind, gc::Heap initialHeap);
   void nurseryAllocateObject(
@@ -5797,9 +5681,11 @@ class MacroAssembler : public MacroAssemblerSpecific {
       size_t nDynamicSlots, Label* fail,
       const AllocSiteInput& allocSite = AllocSiteInput());
   void bumpPointerAllocate(Register result, Register temp, Label* fail,
-                           JS::TraceKind traceKind, uint32_t size,
+                           CompileZone* zone, JS::TraceKind traceKind,
+                           uint32_t size,
                            const AllocSiteInput& allocSite = AllocSiteInput());
-  void updateAllocSite(Register temp, Register site);
+  void updateAllocSite(Register temp, Register result, CompileZone* zone,
+                       Register site);
 
   void freeListAllocate(Register result, Register temp, gc::AllocKind allocKind,
                         Label* fail);
@@ -6171,42 +6057,11 @@ class MacroAssembler : public MacroAssemblerSpecific {
     Push(scratch);
   }
 
-  // Immediates the code may not embed are loaded through the indirections.
   using MacroAssemblerSpecific::movePtr;
-  void movePtr(ImmPtr imm, Register dest);
-  void movePtr(ImmGCPtr imm, Register dest);
 
-  using MacroAssemblerSpecific::storePtr;
-  void storePtr(ImmPtr imm, const Address& address);
-  void storePtr(ImmGCPtr imm, const Address& address);
-
-  using MacroAssemblerSpecific::pushValue;
-  void pushValue(const Value& val);
-
-  using MacroAssemblerSpecific::storeValue;
-  void storeValue(const Value& val, const Address& dest);
-
-#ifdef ENABLE_JS_AOT
-  inline void storePtr(Register src, AbsoluteAddress address);
-
-  using MacroAssemblerSpecific::loadPtr;
-  inline void loadPtr(AbsoluteAddress addr, Register dest);
-
-  using MacroAssemblerSpecific::load32;
-  inline void load32(AbsoluteAddress addr, Register dest);
-
-  using MacroAssemblerSpecific::store32;
-  inline void store32(Register src, AbsoluteAddress address);
-
-  using MacroAssemblerSpecific::jump;
-  inline void jump(TrampolinePtr code);
-  inline void jump(JitCode* code);
-  inline void movePtr(TrampolinePtr ptr, Register dest);
-#else
   void movePtr(TrampolinePtr ptr, Register dest) {
     movePtr(ImmPtr(ptr.value), dest);
   }
-#endif
 
  private:
   void handleFailure();
@@ -6214,20 +6069,10 @@ class MacroAssembler : public MacroAssemblerSpecific {
  public:
   Label* exceptionLabel() {
     // Exceptions are currently handled the same way as sequential failures.
-    return failureLabel();
-  }
-
-  // The failure path is emitted once, so every jump to it must agree on where
-  // the table is.
-  Label* failureLabel() {
-    if (isAOT()) {
-      MOZ_RELEASE_ASSERT(ritAddress_);
-      MOZ_RELEASE_ASSERT(!ritFailureAddress_ ||
-                         ritFailureAddress_ == ritAddress_);
-      ritFailureAddress_ = ritAddress_;
-    }
     return &failureLabel_;
   }
+
+  Label* failureLabel() { return &failureLabel_; }
 
   void finish();
   void link(JitCode* code);
@@ -6358,16 +6203,11 @@ class MacroAssembler : public MacroAssemblerSpecific {
 };
 
 // StackMacroAssembler checks no GC will happen while it's on the stack.
-//
-// Code shared across the runtime is valid wherever it runs, so that is the
-// default. Narrower levels let code embed the state of the context's realm or
-// zone.
 class MOZ_RAII StackMacroAssembler : public MacroAssembler {
   JS::AutoCheckCannotGC nogc;
 
  public:
-  StackMacroAssembler(JSContext* cx, TempAllocator& alloc,
-                      JitCodeSharing sharing = JitCodeSharing::Runtime);
+  StackMacroAssembler(JSContext* cx, TempAllocator& alloc);
 };
 
 // WasmMacroAssembler does not contain GC pointers, so it doesn't need the no-GC
@@ -6382,8 +6222,7 @@ class MOZ_RAII WasmMacroAssembler : public MacroAssembler {
 // GC cancels off-thread compilations.
 class OffThreadMacroAssembler : public MacroAssembler {
  public:
-  OffThreadMacroAssembler(TempAllocator& alloc, CompileRealm* realm,
-                          JitCodeSharing sharing = JitCodeSharing::Realm);
+  OffThreadMacroAssembler(TempAllocator& alloc, CompileRealm* realm);
 };
 
 //{{{ check_macroassembler_style

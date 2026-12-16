@@ -52,9 +52,15 @@ class BaselineFrame {
     // See comment above 'isDebuggee' in vm/Realm.h for explanation
     // of invariants of debuggee compartments, scripts, and frames.
     DEBUGGEE = 1 << 6,
+
+    // Frame is executing Realm-independent Jitcode, which requires
+    // a valid interpreterScript_ field.
+    REALM_INDEPENDENT = 1 << 7,
   };
 
  protected:  // Silence Clang warning about unused private fields.
+  // The fields below are only valid if RUNNING_IN_INTERPRETER or
+  // isRealmIndependent().
   JSScript* interpreterScript_;
   // The fields below are only valid if RUNNING_IN_INTERPRETER.
   jsbytecode* interpreterPC_;
@@ -63,9 +69,6 @@ class BaselineFrame {
   JSObject* envChain_;        // Environment chain (always initialized).
   ICScript* icScript_;        // IC script (initialized if Warp is enabled).
   ArgumentsObject* argsObj_;  // If HAS_ARGS_OBJ, the arguments object.
-#ifdef ENABLE_JS_AOT
-  uintptr_t* ritBase_;
-#endif
 
   // We need to split the Value into 2 fields of 32 bits, otherwise the C++
   // compiler may add some padding between the fields.
@@ -206,6 +209,9 @@ class BaselineFrame {
     // Clearing the RUNNING_IN_INTERPRETER flag is sufficient, but we also null
     // out the interpreter fields to ensure we don't use stale values.
     flags_ &= ~RUNNING_IN_INTERPRETER;
+    if (JS::Prefs::experimental_self_hosted_cache() && script()->selfHosted()) {
+      flags_ |= REALM_INDEPENDENT;
+    }
     interpreterPC_ = nullptr;
   }
 
@@ -223,14 +229,12 @@ class BaselineFrame {
     MOZ_ASSERT(!runningInInterpreter());
     flags_ |= RUNNING_IN_INTERPRETER;
     setInterpreterFields(pc);
-    initRITBase(cx);
   }
   void switchFromJitToInterpreterAtPrologue(JSContext* cx) {
     MOZ_ASSERT(!uninlineIsProfilerSamplingEnabled(cx));
     MOZ_ASSERT(!runningInInterpreter());
     flags_ |= RUNNING_IN_INTERPRETER;
     setInterpreterFieldsForPrologue(script());
-    initRITBase(cx);
   }
 
   // Like switchFromJitToInterpreter, but set the interpreterICEntry_ field to
@@ -245,10 +249,10 @@ class BaselineFrame {
     interpreterScript_ = script();
     interpreterPC_ = pc;
     interpreterICEntry_ = nullptr;
-    initRITBase(cx);
   }
 
   bool runningInInterpreter() const { return flags_ & RUNNING_IN_INTERPRETER; }
+  bool isRealmIndependent() const { return flags_ & REALM_INDEPENDENT; }
 
   JSScript* interpreterScript() const {
     MOZ_ASSERT(runningInInterpreter());
@@ -340,9 +344,6 @@ class BaselineFrame {
     return *argsObj_;
   }
 
-  // Image code finds the RIT through every baseline frame.
-  void initRITBase(JSContext* cx);
-
   bool prevUpToDate() const { return flags_ & PREV_UP_TO_DATE; }
   void setPrevUpToDate() { flags_ |= PREV_UP_TO_DATE; }
   void unsetPrevUpToDate() { flags_ &= ~PREV_UP_TO_DATE; }
@@ -414,11 +415,6 @@ class BaselineFrame {
   static int reverseOffsetOfICScript() {
     return -int(Size()) + offsetof(BaselineFrame, icScript_);
   }
-#ifdef ENABLE_JS_AOT
-  static int reverseOffsetOfRITBase() {
-    return -int(Size()) + offsetof(BaselineFrame, ritBase_);
-  }
-#endif
   static int reverseOffsetOfLocal(size_t index) {
     return -int(Size()) - (index + 1) * sizeof(Value);
   }

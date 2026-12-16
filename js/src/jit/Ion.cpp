@@ -115,12 +115,6 @@ uint32_t JitRuntime::startTrampolineCode(MacroAssembler& masm) {
 bool JitRuntime::initialize(JSContext* cx) {
   MOZ_ASSERT(CurrentThreadCanAccessRuntime(cx->runtime()));
 
-#ifdef ENABLE_JS_AOT
-  if (!aotPolicy_.init(cx, JitOptions)) {
-    return false;
-  }
-#endif
-
   AutoAllocInAtomsZone az(cx);
   JitContext jctx(cx);
 
@@ -152,12 +146,6 @@ bool JitRuntime::initialize(JSContext* cx) {
   // to point to the interpreter trampoline.
   cx->runtime()->selfHostedLazyScript.ref().jitCodeRaw_ =
       interpreterStub().value;
-
-#ifdef ENABLE_JS_AOT
-  if (!initializeAOT(cx)) {
-    return false;
-  }
-#endif
 
   return true;
 }
@@ -424,7 +412,7 @@ uint8_t* jit::LazyLinkTopActivation(JSContext* cx,
   //   Baseline code.
   FrameDescriptor descriptor = jsFrame->descriptor();
   if (descriptor.isResumingGenerator() || descriptor.hasInlinedICScript()) {
-    return calleeScript->baselineScript()->entry()->raw();
+    return calleeScript->baselineScript()->method()->raw();
   }
 
   return calleeScript->jitCodeRaw();
@@ -643,11 +631,6 @@ void JitCode::copyFrom(MacroAssembler& masm) {
 }
 
 void JitCode::traceChildren(JSTracer* trc) {
-  // Image code has no relocation tables.
-  if (isImageCode_) {
-    return;
-  }
-
   // Note that we cannot mark invalidated scripts, since we've basically
   // corrupted the code stream by injecting bailouts.
   if (invalidated()) {
@@ -667,12 +650,6 @@ void JitCode::traceChildren(JSTracer* trc) {
 }
 
 void JitCode::finalize(JS::GCContext* gcx) {
-  // Image code outlives its wrapper and has no pool to release.
-  if (isImageCode_) {
-    setHeaderPtr(nullptr);
-    return;
-  }
-
   // If this jitcode had a bytecode map, either the entry has been removed
   // from the table, or it has been detached (jitcode_ set to null) because
   // the profiler buffer still references it.

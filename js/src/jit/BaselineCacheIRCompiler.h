@@ -42,30 +42,7 @@ struct Register;
 
 using MaybeMarkingLock = mozilla::Maybe<gc::AutoMarkingLock>;
 
-enum class ICAttachResult {
-  Attached,
-  DuplicateStub,
-  TooLarge,
-  OOM,
-#ifdef ENABLE_JS_AOT
-  // The image has no stub and the policy forbids compiling one.
-  AOTMissSkipped,
-#endif
-};
-
-// A missing stub says nothing about the site's polymorphism, so it must not
-// advance the IC state.
-inline bool ICAttachResultIsHandled(ICAttachResult r) {
-  if (r == ICAttachResult::Attached) {
-    return true;
-  }
-#ifdef ENABLE_JS_AOT
-  if (r == ICAttachResult::AOTMissSkipped) {
-    return true;
-  }
-#endif
-  return false;
-}
+enum class ICAttachResult { Attached, DuplicateStub, TooLarge, OOM };
 
 enum class DiscardExistingStubs { Yes, No };
 
@@ -251,8 +228,7 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   friend class AutoStubFrame;
 
   BaselineCacheIRCompiler(JSContext* cx, TempAllocator& alloc,
-                          const CacheIRWriter& writer, uint32_t stubDataOffset,
-                          JitCodeSharing sharing);
+                          const CacheIRWriter& writer, uint32_t stubDataOffset);
 
   [[nodiscard]] bool init(CacheKind kind);
 

@@ -48,10 +48,6 @@
 
 #include "wasm/WasmBuiltins.h"
 
-#ifdef ENABLE_JS_AOT
-#  include "jit/AOTMacroAssembler-inl.h"
-#endif
-
 namespace js {
 namespace jit {
 
@@ -822,12 +818,9 @@ void MacroAssembler::branchTestProxyHandlerFamily(Condition cond,
 
 void MacroAssembler::branchTestNeedsMarkingBarrier(Condition cond,
                                                    Label* label) {
-  if (!maybeZone_) {
-    branchTestNeedsMarkingBarrierAnyZone(cond, label, ScratchReg);
-    return;
-  }
   MOZ_ASSERT(cond == Zero || cond == NonZero);
-  const uint32_t* needsBarrierAddr = maybeZone_->addressOfNeedsMarkingBarrier();
+  CompileZone* zone = realm()->zone();
+  const uint32_t* needsBarrierAddr = zone->addressOfNeedsMarkingBarrier();
   branchTest32(cond, AbsoluteAddress(needsBarrierAddr), Imm32(0x1), label);
 }
 
@@ -835,10 +828,12 @@ void MacroAssembler::branchTestNeedsMarkingBarrierAnyZone(Condition cond,
                                                           Label* label,
                                                           Register scratch) {
   MOZ_ASSERT(cond == Zero || cond == NonZero);
-  if (maybeZone_) {
+  if (maybeRealm_) {
     branchTestNeedsMarkingBarrier(cond, label);
   } else {
-    loadCurrentZone(scratch);
+    // We are compiling the interpreter or another runtime-wide trampoline, so
+    // we have to load cx->zone.
+    loadPtr(AbsoluteAddress(runtime()->addressOfZone()), scratch);
     Address needsBarrierAddr(scratch, Zone::offsetOfNeedsMarkingBarrier());
     branchTest32(cond, needsBarrierAddr, Imm32(0x1), label);
   }

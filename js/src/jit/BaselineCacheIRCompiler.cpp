@@ -7,11 +7,8 @@
 #include "mozilla/RandomNum.h"
 
 #include "gc/GC.h"
-#ifdef ENABLE_JS_AOT
-#  include "jit/AOTInstaller.h"
-#  include "jit/AOTRecorder.h"
-#endif
 #include "jit/CacheIR.h"
+#include "jit/CacheIRAOT.h"
 #include "jit/CacheIRSpewer.h"
 #include "jit/CacheIRWriter.h"
 #include "jit/JitFrames.h"
@@ -97,29 +94,10 @@ BaseValueIndex CacheRegisterAllocator::addressOf(MacroAssembler& masm,
 BaselineCacheIRCompiler::BaselineCacheIRCompiler(JSContext* cx,
                                                  TempAllocator& alloc,
                                                  const CacheIRWriter& writer,
-                                                 uint32_t stubDataOffset,
-                                                 JitCodeSharing sharing)
+                                                 uint32_t stubDataOffset)
     : CacheIRCompiler(cx, alloc, writer, stubDataOffset, Mode::Baseline,
-                      StubFieldPolicy::Address, sharing),
+                      StubFieldPolicy::Address),
       makesGCCalls_(false) {}
-
-static mozilla::Maybe<Address> RITInBaselineFrame(Register framePtr) {
-#ifdef ENABLE_JS_AOT
-  return mozilla::Some(
-      Address(framePtr, BaselineFrame::reverseOffsetOfRITBase()));
-#else
-  return mozilla::Nothing();
-#endif
-}
-
-static mozilla::Maybe<Address> RITInStubFrame() {
-#ifdef ENABLE_JS_AOT
-  return mozilla::Some(
-      Address(FramePointer, BaselineStubFrameLayout::RITOffsetFromFP));
-#else
-  return mozilla::Nothing();
-#endif
-}
 
 // AutoStubFrame methods
 AutoStubFrame::AutoStubFrame(BaselineCacheIRCompiler& compiler)
@@ -146,7 +124,6 @@ void AutoStubFrame::enter(MacroAssembler& masm, Register scratch) {
 
   MOZ_ASSERT(!compiler.enteredStubFrame_);
   compiler.enteredStubFrame_ = true;
-  ritScope_.emplace(masm, RITInStubFrame());
 
   // All current uses of this are to call VM functions that can GC.
   compiler.makesGCCalls_ = true;
@@ -160,9 +137,6 @@ void AutoStubFrame::leave(MacroAssembler& masm) {
 #endif
 
   EmitBaselineLeaveStubFrame(masm);
-  // Calls can clobber the baseline frame register, so find the table through
-  // the restored frame pointer.
-  masm.setRITAddress(RITInBaselineFrame(FramePointer));
   if (JitOptions.enableICFramePointers) {
     // We will pop the frame pointer when we return,
     // so we have to push it again now.
@@ -223,8 +197,6 @@ void BaselineCacheIRCompiler::callVM(MacroAssembler& masm) {
 
 JitCode* BaselineCacheIRCompiler::compile() {
   AutoCreatedBy acb(masm, "BaselineCacheIRCompiler::compile");
-  MacroAssembler::AutoRITAddress ritScope(
-      masm, RITInBaselineFrame(baselineFrameReg()));
 
 #ifndef JS_USE_LINK_REGISTER
   masm.adjustFrame(sizeof(intptr_t));
@@ -2460,6 +2432,39 @@ void js::jit::DiscardSuperStubs(JSContext* cx, ICScript* icScript,
   }
 }
 
+#ifdef ENABLE_JS_AOT_ICS
+void DumpNonAOTICStubAndQuit(CacheKind kind, const CacheIRWriter& writer) {
+  // Generate a random filename (unlikely to conflict with others).
+  char filename[64];
+  snprintf(filename, sizeof(filename), "IC-%" PRIu64,
+           mozilla::RandomUint64OrDie());
+  FILE* f = fopen(filename, "w");
+  MOZ_RELEASE_ASSERT(f);
+
+  // Generate the CacheIR text to dump to a file.
+  {
+    Fprinter printer(f);
+    SpewCacheIROpsAsAOT(printer, kind, writer);
+  }
+  fflush(f);
+  fclose(f);
+  fprintf(stderr, "UNEXPECTED NEW IC BODY\n");
+
+  fprintf(stderr,
+          "Please add the file '%s' to the ahead-of-time known IC bodies in "
+          "js/src/ics/.\n"
+          "\n"
+          "To keep running and dump all new ICs (useful for updating with "
+          "test-suites),\n"
+          "set the environment variable AOT_ICS_KEEP_GOING=1 and rerun.\n",
+          filename);
+
+  if (!getenv("AOT_ICS_KEEP_GOING")) {
+    abort();
+  }
+}
+#endif
+
 static constexpr uint32_t StubDataOffset = sizeof(ICCacheIRStub);
 static_assert(StubDataOffset % sizeof(uint64_t) == 0,
               "Stub fields must be aligned");
@@ -2467,19 +2472,17 @@ static_assert(StubDataOffset % sizeof(uint64_t) == 0,
 static bool LookupOrCompileStub(JSContext* cx, CacheKind kind,
                                 const CacheIRWriter& writer,
                                 CacheIRStubInfo*& stubInfo, JitCode*& code,
-                                const char* name, JitZone* jitZone) {
+                                const char* name, bool isAOTFill,
+                                JitZone* jitZone) {
   CacheIRStubKey::Lookup lookup(kind, ICStubEngine::Baseline,
                                 writer.codeStart(), writer.codeLength());
 
   code = jitZone->getBaselineCacheIRStubCode(lookup, &stubInfo);
 
-#ifdef ENABLE_JS_AOT
-  if (!code) {
-    code = LoadAOTICStub(cx, kind, writer, &stubInfo);
-    if (!code &&
-        !cx->runtime()->jitRuntime()->aotPolicy().allowsCompilation()) {
-      return true;
-    }
+#ifdef ENABLE_JS_AOT_ICS
+  if (JitOptions.enableAOTICEnforce && !stubInfo && !isAOTFill &&
+      !jitZone->isIncompleteAOTICs()) {
+    DumpNonAOTICStubAndQuit(kind, writer);
   }
 #endif
 
@@ -2487,13 +2490,7 @@ static bool LookupOrCompileStub(JSContext* cx, CacheKind kind,
     // We have to generate stub code.
     TempAllocator temp(&cx->tempLifoAlloc());
     JitContext jctx(cx);
-#ifdef ENABLE_JS_AOT
-    if (!CaptureAOTICStub(cx, kind, writer, StubDataOffset)) {
-      return false;
-    }
-#endif
-    BaselineCacheIRCompiler comp(cx, temp, writer, StubDataOffset,
-                                 JitCodeSharing::Zone);
+    BaselineCacheIRCompiler comp(cx, temp, writer, StubDataOffset);
     if (!comp.init(kind)) {
       return false;
     }
@@ -2549,7 +2546,25 @@ static bool LookupOrCompileStub(JSContext* cx, CacheKind kind,
   }
   MOZ_ASSERT_IF(IsBaselineInterpreterEnabled(), code);
   MOZ_ASSERT(stubInfo);
-  MOZ_ASSERT(stubInfo->stubDataSize() == writer.stubDataSize());
+  // Assert that the StubInfo recomputing its stub-data size exactly
+  // matches the writer's stub-data size, but only if we're not
+  // loading an AOT IC -- otherwise, trust the recomputation from
+  // field types.
+  //
+  // Why ignore if AOT? Because the AOT corpus might have been dumped
+  // on a machine with a different word size than our machine (e.g.,
+  // 64 to 32 bits). The field types are serialized and deserialized,
+  // and they are authoritative; the CacheIRWriter's stubDataSize is
+  // computed during build and used only for this assert, so it is
+  // strictly a redundant check.
+  //
+  // (This cross-machine movement of the corpus is acceptable/correct
+  // because the CacheIR itself, and our encoding of it in the corpus
+  // source code, is platform-independent. The worst that happens is
+  // that some platforms may not generate all possible ICs for another
+  // platform (e.g. due to limited registers on x86-32) but it is always
+  // fine not to have an IC preloaded in the corpus.
+  MOZ_ASSERT_IF(!isAOTFill, stubInfo->stubDataSize() == writer.stubDataSize());
 
   return true;
 }
@@ -2573,17 +2588,9 @@ static ICAttachResult CompileBaselineCacheIRStub(
 
   // Check if we already have JitCode for this stub.
   if (!LookupOrCompileStub(cx, kind, writer, *stubInfo, *codeOut, name,
-                           cx->zone()->jitZone())) {
+                           /* isAOTFill = */ false, cx->zone()->jitZone())) {
     return ICAttachResult::OOM;
   }
-
-#ifdef ENABLE_JS_AOT
-  if (!*codeOut) {
-    MOZ_ASSERT(!cx->runtime()->jitRuntime()->aotPolicy().allowsCompilation());
-    MOZ_ASSERT(!*stubInfo);
-    return ICAttachResult::AOTMissSkipped;
-  }
-#endif
 
   return ICAttachResult::Attached;
 }
@@ -2820,6 +2827,35 @@ ICAttachResult js::jit::AttachSuperStub(JSContext* cx,
   stub->addNewStub(icEntry, newStub);
   return ICAttachResult::Attached;
 }
+
+#ifdef ENABLE_JS_AOT_ICS
+
+#  ifndef ENABLE_PORTABLE_BASELINE_INTERP
+// The AOT loading of ICs doesn't work (yet) in modes with a native
+// JIT enabled because compilation tries to access state that doesn't
+// exist yet (trampolines?) when we create the JitZone.
+#    error AOT ICs are only supported (for now) in PBL builds.
+#  endif
+
+void js::jit::FillAOTICs(JSContext* cx, JitZone* zone) {
+  if (JitOptions.enableAOTICs) {
+    for (auto& stub : GetAOTStubs()) {
+      CacheIRWriter writer(cx, stub);
+      if (writer.failed()) {
+        zone->setIncompleteAOTICs();
+        break;
+      }
+      CacheIRStubInfo* stubInfo;
+      JitCode* code;
+      (void)LookupOrCompileStub(cx, stub.kind, writer, stubInfo, code,
+                                "aot stub",
+                                /* isAOTFill = */ true, zone);
+      (void)stubInfo;
+      (void)code;
+    }
+  }
+}
+#endif
 
 uint8_t* ICCacheIRStub::stubDataStart() {
   return reinterpret_cast<uint8_t*>(this) + stubInfo_->stubDataOffset();
@@ -4318,7 +4354,7 @@ static void CallRegExpStub(MacroAssembler& masm, size_t jitZoneStubOffset,
   // pretenuring heuristics that affect behavior of the stub). This is uncommon
   // but can happen if we discarded all JIT code but had some active (Baseline)
   // scripts on the stack.
-  masm.loadJitZone(temp);
+  masm.movePtr(ImmPtr(masm.realm()->zone()->jitZone()), temp);
   masm.loadPtr(Address(temp, jitZoneStubOffset), temp);
   masm.branchTestPtr(Assembler::Zero, temp, temp, vmCall);
   masm.call(Address(temp, JitCode::offsetOfCode()));

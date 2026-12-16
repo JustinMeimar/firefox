@@ -1728,6 +1728,15 @@ void MacroAssembler::Push(const ImmWord imm) {
   adjustFrame(int32_t(sizeof(intptr_t)));
 }
 
+void MacroAssembler::Push(const ImmPtr imm) {
+  Push(ImmWord(uintptr_t(imm.value)));
+}
+
+void MacroAssembler::Push(const ImmGCPtr ptr) {
+  push(ptr);
+  adjustFrame(int32_t(sizeof(intptr_t)));
+}
+
 void MacroAssembler::Push(FloatRegister f) {
   push(f);
   adjustFrame(int32_t(f.pushSize()));

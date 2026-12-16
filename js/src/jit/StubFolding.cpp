@@ -17,12 +17,6 @@
 #include "jit/JitScript.h"
 #include "jit/ShapeList.h"
 
-#ifdef ENABLE_JS_AOT
-#  include "jit/AOTInstaller.h"
-#  include "jit/JitRuntime.h"
-#  include "vm/JSContext.h"
-#endif
-
 #include "vm/List-inl.h"
 
 using namespace js;
@@ -437,16 +431,6 @@ static bool TryFoldingGuardShapes(JSContext* cx, ICFallbackStub* fallback,
     cx->runtime()->setUseCounter(cx->global(), JSUseCounter::IC_STUB_TOO_LARGE);
     return true;
   }
-
-#ifdef ENABLE_JS_AOT
-  // Without compilation the folded stub must come from the image. Check
-  // before discarding the stubs it would replace.
-  CacheIRStubInfo* imageStubInfo;
-  if (!cx->runtime()->jitRuntime()->aotPolicy().allowsCompilation() &&
-      !LookupAOTICStub(cx, cacheKind, writer, &imageStubInfo)) {
-    return true;
-  }
-#endif
 
   // Replace the existing stubs with the new folded stub.
   MaybeMarkingLock lock;

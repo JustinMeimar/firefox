@@ -660,9 +660,6 @@ bool BaselineStackBuilder::buildBaselineFrame() {
   if (argsObj) {
     blFrame()->initArgsObjUnchecked(*argsObj);
   }
-
-  blFrame()->initRITBase(cx_);
-
   return true;
 }
 
@@ -1063,8 +1060,6 @@ bool BaselineStackBuilder::buildStubFrame(uint32_t frameSize,
   // +---------------+
   // |    StubPtr    |
   // +---------------+
-  // |    RITBase    |  (AOT builds only)
-  // +---------------+
   // |   Padding?    |
   // +---------------+
   // |     ArgA      |
@@ -1098,14 +1093,6 @@ bool BaselineStackBuilder::buildStubFrame(uint32_t frameSize,
   if (!writePtr(fallback, "StubPtr")) {
     return false;
   }
-
-#ifdef ENABLE_JS_AOT
-  if (!writePtr(
-          cx_->runtime()->jitRuntime()->runtimeIndirectionTable().baseAddress(),
-          "RITBase")) {
-    return false;
-  }
-#endif
 
   // Write out the arguments, copied from the baseline frame. The order
   // of the arguments is reversed relative to the baseline frame's stack

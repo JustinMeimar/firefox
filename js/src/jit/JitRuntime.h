@@ -16,11 +16,6 @@
 #include "jstypes.h"
 
 #include "jit/ABIFunctions.h"
-#include "jit/AOT.h"
-#ifdef ENABLE_JS_AOT
-#  include "jit/AOTPolicy.h"
-#  include "jit/AOTRecorder.h"
-#endif
 #include "jit/BaselineICList.h"
 #include "jit/BaselineJIT.h"
 #include "jit/CalleeToken.h"
@@ -198,8 +193,6 @@ class JitRuntime {
   // BaselineInterpreter state.
   BaselineInterpreter baselineInterpreter_;
 
-  MainThreadData<BaselineCache> baselineCache_;
-
   // Code for trampolines and VMFunction wrappers.
   WriteOnceData<JitCode*> trampolineCode_{nullptr};
 
@@ -254,15 +247,6 @@ class JitRuntime {
   // Flag that can be set from JIT code to indicate it's invalid to call
   // arbitrary JS code in a particular region. This is checked in RunScript.
   MainThreadData<uint32_t> disallowArbitraryCode_{false};
-#endif
-
-#ifdef ENABLE_JS_AOT
-  RuntimeIndirectionTable runtimeIndirectionTable_;
-  AOTPolicy aotPolicy_;
-  js::UniquePtr<AOTBaselineArtifactRecorder> aotRecorder_;
-
-  [[nodiscard]] bool initializeAOT(JSContext* cx);
-  [[nodiscard]] bool populateRuntimeIndirectionTable(JSContext* cx);
 #endif
 
   bool generateTrampolines(JSContext* cx);
@@ -358,24 +342,6 @@ class JitRuntime {
   ~JitRuntime();
   [[nodiscard]] bool initialize(JSContext* cx);
 
-#ifdef ENABLE_JS_AOT
-  const AOTPolicy& aotPolicy() const { return aotPolicy_; }
-  AOTBaselineArtifactRecorder* aotRecorder() const {
-    return aotRecorder_.get();
-  }
-  RuntimeIndirectionTable& runtimeIndirectionTable() {
-    return runtimeIndirectionTable_;
-  }
-  const RuntimeIndirectionTable& runtimeIndirectionTable() const {
-    return runtimeIndirectionTable_;
-  }
-
-  // Creates the entry for image code, which supplies the RIT in the
-  // register that code expects.
-  JitCode* generateAOTPreamble(JSContext* cx, JitCode* target,
-                               Register passReg);
-#endif
-
   static void TraceAtomZoneRoots(JSTracer* trc);
   static void TraceWeakJitcodeGlobalTable(JSRuntime* rt, JSTracer* trc);
 
@@ -420,13 +386,9 @@ class JitRuntime {
   }
 
   BaselineInterpreter& baselineInterpreter() { return baselineInterpreter_; }
-  void ensurePatchableBaselineInterpreter(JSContext* cx);
-  void ensurePatchableBaselineScripts(JSContext* cx);
   const BaselineInterpreter& baselineInterpreter() const {
     return baselineInterpreter_;
   }
-
-  BaselineCache& baselineCache() { return baselineCache_.ref(); }
 
   TrampolinePtr getGenericBailoutHandler() const {
     return trampolineCode(bailoutHandlerOffset_);

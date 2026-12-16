@@ -6,6 +6,7 @@
 
 #include "mozilla/Assertions.h"             // MOZ_RELEASE_ASSERT
 #include "mozilla/CheckedInt.h"             // mozilla::CheckedInt
+#include "mozilla/glean/JsSrcMetrics.h"     // javascript_self_hosted_cache
 #include "mozilla/Maybe.h"                  // mozilla::Maybe
 #include "mozilla/OperatorNewExtensions.h"  // mozilla::KnownNotNull
 #include "mozilla/PodOperations.h"          // mozilla::PodCopy
@@ -32,6 +33,7 @@
 #include "jit/BaselineCompileTask.h"  // BaselineCompileTask::OffThreadBaselineCompilationAvailable
 #include "jit/BaselineJIT.h"  // jit::BaselineScript, jit::CanBaselineCompileScript
 #include "jit/JitContext.h"     // jit::MethodStatus
+#include "jit/JitOptions.h"     // jit::JitOptions
 #include "jit/JitRuntime.h"     // jit::JitRuntime
 #include "jit/JitScript.h"      // AutoKeepJitScripts
 #include "js/CallArgs.h"        // JSNative
@@ -40,6 +42,7 @@
 #include "js/experimental/CompileScript.h"  // JS::PrepareForInstantiate
 #include "js/experimental/JSStencil.h"      // JS::Stencil
 #include "js/GCAPI.h"                       // JS::AutoCheckCannotGC
+#include "js/Prefs.h"                       // JS::Prefs
 #include "js/Printer.h"                     // js::Fprinter
 #include "js/RealmOptions.h"                // JS::RealmBehaviors
 #include "js/RootingAPI.h"                  // Rooted
@@ -2991,7 +2994,7 @@ JSFunction* CompilationStencil::instantiateSelfHostedLazyFunction(
 
 bool CompilationStencil::delazifySelfHostedFunction(
     JSContext* cx, CompilationAtomCache& atomCache, ScriptIndexRange range,
-    HandleFunction fun) {
+    Handle<JSAtom*> name, HandleFunction fun) {
   // Determine the equivalent ScopeIndex range by looking at the outermost scope
   // of the scripts defining the range. Take special care if this is the last
   // script in the list.
@@ -3083,20 +3086,92 @@ bool CompilationStencil::delazifySelfHostedFunction(
     return false;
   }
 
-  // Self-hosted functions compile eagerly, mostly to cache hits.
-  if (jit::JitOptions.useBaselineCache && jit::IsBaselineJitEnabled(cx) &&
-      script->canBaselineCompile() && jit::CanBaselineInterpretScript(script)) {
-    if (!cx->zone()->ensureJitZoneExists(cx)) {
-      return false;
+  // Copies of cached Baseline code don't carry the SuperStub regions its calls
+  // need.
+  if (JS::Prefs::experimental_self_hosted_cache() &&
+      !jit::JitOptions.superStubs) {
+    Rooted<JSRuntime::JitCacheKey> jitCacheKey(cx, name, script->isDebuggee());
+
+    // We eagerly baseline-compile self-hosted functions, and cache their
+    // JitCode for reuse across the runtime. If the cache already contains an
+    // entry for this function, update the JitScript. If not, compile it now and
+    // store it in the cache.
+    UniqueChars nameStr;
+    if (JS_SHOULD_LOG(selfHosted, Debug)) {
+      nameStr = AtomToPrintableString(cx, name);
     }
-    jit::AutoKeepJitScripts keep(cx);
-    if (!script->ensureHasJitScript(cx, keep)) {
-      return false;
-    }
-    jit::BaselineOptions options(
-        {jit::BaselineOption::ForceMainThreadCompilation});
-    if (jit::BaselineCompile(cx, script, options) == jit::Method_Error) {
-      return false;
+    auto& jitCache = cx->runtime()->selfHostJitCache.ref();
+    auto v = jitCache.readonlyThreadsafeLookup(jitCacheKey);
+    if (v && v->value()->method()) {
+      JS_LOG(selfHosted, Debug,
+             "self_hosted_cache: reusing JIT code for script '%s'",
+             nameStr.get());
+      mozilla::glean::javascript_self_hosted_cache::hits.AddToNumerator();
+      mozilla::glean::javascript_self_hosted_cache::total.Add();
+
+      if (!cx->zone()->ensureJitZoneExists(cx)) {
+        return false;
+      }
+      jit::AutoKeepJitScripts keepJitScript(cx);
+      if (!script->ensureHasJitScript(cx, keepJitScript)) {
+        return false;
+      }
+      MOZ_ASSERT(!script->hasBaselineScript());
+
+      // JSScript destroys its BaselineScript on finalize, so we need another
+      // copy here (for now)
+      jit::BaselineScript* baselineScript =
+          jit::BaselineScript::Copy(cx, v->value());
+      if (!baselineScript) {
+        return false;
+      }
+      mozilla::DebugOnly<bool> instrumentationEnabled =
+          cx->runtime()->jitRuntime()->isProfilerInstrumentationEnabled(
+              cx->runtime());
+      MOZ_ASSERT(instrumentationEnabled ==
+                 baselineScript->isProfilerInstrumentationOn());
+      script->jitScript()->setBaselineScript(script, baselineScript);
+    } else if (jit::IsBaselineJitEnabled(cx) && script->canBaselineCompile() &&
+               !script->hasBaselineScript() &&
+               jit::CanBaselineInterpretScript(script)) {
+      JS_LOG(selfHosted, Debug,
+             "self_hosted_cache: new JIT code entry for script '%s'",
+             nameStr.get());
+      mozilla::glean::javascript_self_hosted_cache::total.Add();
+
+      if (!cx->zone()->ensureJitZoneExists(cx)) {
+        return false;
+      }
+
+      jit::AutoKeepJitScripts keep(cx);
+      if (!script->ensureHasJitScript(cx, keep)) {
+        return false;
+      }
+
+      jit::BaselineOptions options(
+          {jit::BaselineOption::ForceMainThreadCompilation});
+      jit::MethodStatus result =
+          jit::BaselineCompile(cx, script.get(), options);
+      if (result != jit::Method_Compiled) {
+        return false;
+      }
+      MOZ_ASSERT(script->hasBaselineScript());
+
+      jit::BaselineScript* baselineScript =
+          jit::BaselineScript::Copy(cx, script->baselineScript());
+      if (!baselineScript) {
+        return false;
+      }
+      if (!jitCache.put(jitCacheKey, baselineScript)) {
+        jit::BaselineScript::Destroy(cx->gcContext(), baselineScript);
+        ReportOutOfMemory(cx);
+        return false;
+      }
+    } else {
+      JS_LOG(selfHosted, Debug,
+             "self_hosted_cache: script '%s' is not eligible for Baseline "
+             "compilation",
+             nameStr.get());
     }
   }
 

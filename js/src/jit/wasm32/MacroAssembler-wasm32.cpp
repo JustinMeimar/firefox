@@ -275,6 +275,10 @@ void MacroAssembler::Push(const Imm32 imm) { MOZ_CRASH(); }
 
 void MacroAssembler::Push(const ImmWord imm) { MOZ_CRASH(); }
 
+void MacroAssembler::Push(const ImmPtr imm) { MOZ_CRASH(); }
+
+void MacroAssembler::Push(const ImmGCPtr ptr) { MOZ_CRASH(); }
+
 void MacroAssembler::Push(FloatRegister reg) { MOZ_CRASH(); }
 
 void MacroAssembler::wasmTruncateFloat32ToInt32(FloatRegister input,
@@ -467,8 +471,7 @@ void MacroAssembler::moveValue(const ValueOperand& src,
   MOZ_CRASH();
 }
 
-void MacroAssembler::moveConstantValue(const Value& src,
-                                       const ValueOperand& dest) {
+void MacroAssembler::moveValue(const Value& src, const ValueOperand& dest) {
   MOZ_CRASH();
 }
 

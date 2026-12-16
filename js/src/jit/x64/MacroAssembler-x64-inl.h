@@ -75,13 +75,6 @@ void MacroAssembler::load32SignExtendToPtr(const Address& src, Register dest) {
   movslq(Operand(src), dest);
 }
 
-#ifdef ENABLE_JS_AOT
-void MacroAssembler::load32SignExtendToPtr(const BaseIndex& src,
-                                           Register dest) {
-  movslq(Operand(src), dest);
-}
-#endif
-
 // ===============================================================
 // Logical instructions
 
@@ -216,13 +209,7 @@ void MacroAssembler::addPtr(Imm32 imm, const Address& dest) {
 }
 
 void MacroAssembler::addPtr(Imm32 imm, const AbsoluteAddress& dest) {
-  if (X86Encoding::IsAddressImmediate(dest.addr) && !isAOT()) {
-    addq(imm, Operand(dest));
-  } else {
-    ScratchRegisterScope scratch(*this);
-    movePtr(ImmPtr(dest.addr), scratch);
-    addq(imm, Operand(Address(scratch, 0)));
-  }
+  addq(imm, Operand(dest));
 }
 
 void MacroAssembler::addPtr(const Address& src, Register dest) {
@@ -360,21 +347,16 @@ void MacroAssembler::mulBy3(Register src, Register dest) {
 
 void MacroAssembler::mulDoublePtr(ImmPtr imm, Register temp,
                                   FloatRegister dest) {
-  if (isAOT()) {
-    movePtr(imm, temp);
-    vmulsd(Operand(temp, 0), dest, dest);
-    return;
-  }
   movq(imm, ScratchReg);
   vmulsd(Operand(ScratchReg, 0), dest, dest);
 }
 
 void MacroAssembler::inc64(AbsoluteAddress dest) {
-  if (X86Encoding::IsAddressImmediate(dest.addr) && !isAOT()) {
+  if (X86Encoding::IsAddressImmediate(dest.addr)) {
     addPtr(Imm32(1), dest);
   } else {
     ScratchRegisterScope scratch(*this);
-    movePtr(ImmPtr(dest.addr), scratch);
+    mov(ImmPtr(dest.addr), scratch);
     addPtr(Imm32(1), Address(scratch, 0));
   }
 }
@@ -725,22 +707,21 @@ void MacroAssembler::popcnt64(Register64 src64, Register64 dest64,
 
 void MacroAssembler::branch32(Condition cond, const AbsoluteAddress& lhs,
                               Register rhs, Label* label) {
-  if (X86Encoding::IsAddressImmediate(lhs.addr) && !isAOT()) {
+  if (X86Encoding::IsAddressImmediate(lhs.addr)) {
     branch32(cond, Operand(lhs), rhs, label);
   } else {
     ScratchRegisterScope scratch(*this);
-    MOZ_ASSERT(rhs != scratch);
-    movePtr(ImmPtr(lhs.addr), scratch);
+    mov(ImmPtr(lhs.addr), scratch);
     branch32(cond, Address(scratch, 0), rhs, label);
   }
 }
 void MacroAssembler::branch32(Condition cond, const AbsoluteAddress& lhs,
                               Imm32 rhs, Label* label) {
-  if (X86Encoding::IsAddressImmediate(lhs.addr) && !isAOT()) {
+  if (X86Encoding::IsAddressImmediate(lhs.addr)) {
     branch32(cond, Operand(lhs), rhs, label);
   } else {
     ScratchRegisterScope scratch(*this);
-    movePtr(ImmPtr(lhs.addr), scratch);
+    mov(ImmPtr(lhs.addr), scratch);
     branch32(cond, Address(scratch, 0), rhs, label);
   }
 }
@@ -836,21 +817,21 @@ void MacroAssembler::branchPtr(Condition cond, const AbsoluteAddress& lhs,
                                Register rhs, Label* label) {
   ScratchRegisterScope scratch(*this);
   MOZ_ASSERT(rhs != scratch);
-  if (X86Encoding::IsAddressImmediate(lhs.addr) && !isAOT()) {
+  if (X86Encoding::IsAddressImmediate(lhs.addr)) {
     branchPtrImpl(cond, Operand(lhs), rhs, label);
   } else {
-    movePtr(ImmPtr(lhs.addr), scratch);
+    mov(ImmPtr(lhs.addr), scratch);
     branchPtrImpl(cond, Operand(scratch, 0x0), rhs, label);
   }
 }
 
 void MacroAssembler::branchPtr(Condition cond, const AbsoluteAddress& lhs,
                                ImmWord rhs, Label* label) {
-  if (X86Encoding::IsAddressImmediate(lhs.addr) && !isAOT()) {
+  if (X86Encoding::IsAddressImmediate(lhs.addr)) {
     branchPtrImpl(cond, Operand(lhs), rhs, label);
   } else {
     ScratchRegisterScope scratch(*this);
-    movePtr(ImmPtr(lhs.addr), scratch);
+    mov(ImmPtr(lhs.addr), scratch);
     branchPtrImpl(cond, Operand(scratch, 0x0), rhs, label);
   }
 }
@@ -938,11 +919,11 @@ void MacroAssembler::branchUInt64NotInPtrRange(Register64 src, Label* label) {
 
 void MacroAssembler::branchTest32(Condition cond, const AbsoluteAddress& lhs,
                                   Imm32 rhs, Label* label) {
-  if (X86Encoding::IsAddressImmediate(lhs.addr) && !isAOT()) {
+  if (X86Encoding::IsAddressImmediate(lhs.addr)) {
     test32(Operand(lhs), rhs);
   } else {
     ScratchRegisterScope scratch(*this);
-    movePtr(ImmPtr(lhs.addr), scratch);
+    mov(ImmPtr(lhs.addr), scratch);
     test32(Operand(scratch, 0), rhs);
   }
   j(cond, label);

@@ -247,19 +247,6 @@ static constexpr Register PreBarrierReg = rdx;
 
 static constexpr Register InterpreterPCReg = r14;
 
-#ifdef ENABLE_JS_AOT
-// Registers that carry the RIT into image code. The interpreter is only
-// entered from the JIT entry trampoline, which preserves callee saved
-// registers. Baseline functions are entered from JIT code, which may itself
-// hold the RIT in the interpreter's register, so they take a volatile register
-// the prologue leaves untouched.
-static constexpr Register AOTInterpPassReg = r12;
-static constexpr Register AOTFuncPassReg = r11;
-static_assert(AOTFuncPassReg == ScratchReg);
-static_assert(AOTInterpPassReg != ScratchReg);
-static_assert(Registers::VolatileMask & (1 << X86Encoding::r11));
-#endif
-
 static constexpr uint32_t ABIStackAlignment = 16;
 static constexpr uint32_t CodeAlignment = 16;
 static constexpr uint32_t JitStackAlignment = 16;

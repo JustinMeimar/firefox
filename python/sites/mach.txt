@@ -4,7 +4,6 @@ pth:config
 pth:config/mozunit
 pth:dom/bindings
 pth:dom/bindings/parser
-pth:js/src/jit/aot
 pth:layout/tools/reftest
 pth:python/l10n
 pth:python/mach

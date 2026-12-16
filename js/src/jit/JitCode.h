@@ -47,11 +47,7 @@ class JitCode : public gc::TenuredCellWithNonGCPointer<uint8_t> {
 
   // Raw pointer to the allocated memory to be able to modify the JitCodePointer
   // which is stored above the code.
-  uint8_t* allocatedMemory() const {
-    return isImageCode_ ? headerPtr() : headerPtr() - headerSize_;
-  }
-
-  bool isImageCode() const { return isImageCode_; }
+  uint8_t* allocatedMemory() const { return headerPtr() - headerSize_; }
 
  protected:
   ExecutablePool* pool_;
@@ -68,7 +64,6 @@ class JitCode : public gc::TenuredCellWithNonGCPointer<uint8_t> {
                              // native=>bytecode mapping tables.
   bool profilerInstrumented_ : 1;  // Whether or not profiling instrumentation
                                    // is on. Used by BaselineScript.
-  bool isImageCode_ : 1;  // Code lives in the image, not an executable pool.
   uint8_t localTracingSlots_;
 
   JitCode() = delete;
@@ -86,7 +81,6 @@ class JitCode : public gc::TenuredCellWithNonGCPointer<uint8_t> {
         invalidated_(false),
         hasBytecodeMap_(false),
         profilerInstrumented_(false),
-        isImageCode_(false),
         localTracingSlots_(0) {
     MOZ_ASSERT(CodeKind(kind_) == kind);
     MOZ_ASSERT(headerSize_ == headerSize);
@@ -107,9 +101,7 @@ class JitCode : public gc::TenuredCellWithNonGCPointer<uint8_t> {
   size_t instructionsSize() const { return insnSize_; }
   size_t bufferSize() const { return bufferSize_; }
   size_t headerSize() const { return headerSize_; }
-  size_t allocatedSize() const {
-    return isImageCode_ ? insnSize_ : bufferSize_ + headerSize_;
-  }
+  size_t allocatedSize() const { return bufferSize_ + headerSize_; }
 
   void traceChildren(JSTracer* trc);
   void finalize(JS::GCContext* gcx);
@@ -154,9 +146,6 @@ class JitCode : public gc::TenuredCellWithNonGCPointer<uint8_t> {
   template <AllowGC allowGC>
   static JitCode* New(JSContext* cx, uint8_t* code, uint32_t totalSize,
                       uint32_t headerSize, ExecutablePool* pool, CodeKind kind);
-
-  [[nodiscard]] static JitCode* NewStatic(JSContext* cx, uint8_t* code,
-                                          uint32_t codeSize, CodeKind kind);
 
  public:
   static const JS::TraceKind TraceKind = JS::TraceKind::JitCode;

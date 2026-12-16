@@ -229,7 +229,7 @@ EnterJitStatus js::jit::MaybeEnterJit(JSContext* cx, RunState& state) {
     uint8_t* code;
     if (state.asGeneratorResume()->resumeKind() == GeneratorResumeKind::Throw &&
         jitScript->hasIonScript()) {
-      code = jitScript->baselineScript()->entry()->raw();
+      code = jitScript->baselineScript()->method()->raw();
     } else {
       code = script->jitCodeRaw();
     }

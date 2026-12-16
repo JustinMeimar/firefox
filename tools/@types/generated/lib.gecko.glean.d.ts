@@ -5284,6 +5284,11 @@ interface GleanImpl {
     launchFailure: Record<string, GleanCounter>;
   }
 
+  javascriptSelfHostedCache: {
+    hits: GleanNumerator;
+    total: GleanDenominator;
+  }
+
   javascriptGc: {
     animation: Record<string, GleanTimingDistribution>;
     budget: Record<string, GleanTimingDistribution>;

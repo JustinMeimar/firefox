@@ -40,8 +40,7 @@ inline void EmitBaselineCallVM(TrampolinePtr target, MacroAssembler& masm) {
   masm.call(target);
 }
 
-inline void EmitBaselineEnterStubFrame(MacroAssembler& masm,
-                                       Register aotScratch) {
+inline void EmitBaselineEnterStubFrame(MacroAssembler& masm, Register) {
 #ifdef DEBUG
   // Compute frame size. Because the return address is still on the stack,
   // this is:
@@ -67,21 +66,11 @@ inline void EmitBaselineEnterStubFrame(MacroAssembler& masm,
   masm.storePtr(ImmWord(MakeFrameDescriptor(FrameType::BaselineJS)),
                 Address(StackPointer, sizeof(uintptr_t)));
 
-#ifdef ENABLE_JS_AOT
-  // The baseline prologue stores the RIT address in every frame.
-  // Stub entry copies it from the baseline frame into the stub frame.
-  masm.loadPtr(Address(FramePointer, BaselineFrame::reverseOffsetOfRITBase()),
-               aotScratch);
-#endif
-
   // Save old frame pointer, stack pointer and stub reg.
   masm.Push(FramePointer);
   masm.mov(StackPointer, FramePointer);
 
   masm.Push(ICStubReg);
-#ifdef ENABLE_JS_AOT
-  masm.Push(aotScratch);
-#endif
 }
 
 }  // namespace jit

@@ -13,7 +13,6 @@
 #include <utility>
 
 #include "builtin/Math.h"
-#include "jit/AOT.h"
 #include "jit/AtomicOp.h"
 #include "jit/AtomicOperations.h"
 #include "jit/Bailouts.h"
@@ -70,11 +69,6 @@ using namespace js::jit;
 using JS::GenericNaN;
 
 using mozilla::CheckedInt;
-
-#ifdef ENABLE_JS_AOT
-const double js::jit::MathRandomScaleInv =
-    double(1) / (1ULL << (mozilla::FloatingPoint<double>::kExponentShift + 1));
-#endif
 
 TrampolinePtr MacroAssembler::preBarrierTrampoline(MIRType type) {
   const JitRuntime* rt = runtime()->jitRuntime();
@@ -280,11 +274,13 @@ void MacroAssembler::checkAllocatorState(Register temp, gc::AllocKind allocKind,
            fail);
 #endif
 
-  // Code shared beyond a zone cannot know whether the zone it runs in has a
-  // realm with an allocation metadata builder.
+  // If the zone has a realm with an object allocation metadata hook, emit a
+  // guard for this. Note that IC stubs and some other trampolines can be shared
+  // across realms, so we don't bake in a realm pointer.
   if (gc::IsObjectAllocKind(allocKind) &&
-      (!maybeZone_ || maybeZone_->hasRealmWithAllocMetadataBuilder())) {
-    loadCurrentRealm(temp);
+      realm()->zone()->hasRealmWithAllocMetadataBuilder()) {
+    loadJSContext(temp);
+    loadPtr(Address(temp, JSContext::offsetOfRealm()), temp);
     branchPtr(Assembler::NotEqual,
               Address(temp, Realm::offsetOfAllocationMetadataBuilder()),
               ImmWord(0), fail);
@@ -335,6 +331,7 @@ void MacroAssembler::nurseryAllocateObject(Register result, Register temp,
 
   // No explicit check for nursery.isEnabled() is needed, as the comparison
   // with the nursery's end will always fail in such cases.
+  CompileZone* zone = realm()->zone();
   size_t thingSize = gc::Arena::thingSize(allocKind);
   size_t totalSize = thingSize;
   if (nDynamicSlots) {
@@ -343,8 +340,8 @@ void MacroAssembler::nurseryAllocateObject(Register result, Register temp,
   MOZ_ASSERT(totalSize < INT32_MAX);
   MOZ_ASSERT(totalSize % gc::CellAlignBytes == 0);
 
-  bumpPointerAllocate(result, temp, fail, JS::TraceKind::Object, totalSize,
-                      allocSite);
+  bumpPointerAllocate(result, temp, fail, zone, JS::TraceKind::Object,
+                      totalSize, allocSite);
 
   if (nDynamicSlots) {
     store32(Imm32(nDynamicSlots),
@@ -374,25 +371,23 @@ void MacroAssembler::nurseryAllocateObject(Register result, Register temp,
 // Inlined version of FreeSpan::allocate. This does not fill in slots_.
 void MacroAssembler::freeListAllocate(Register result, Register temp,
                                       gc::AllocKind allocKind, Label* fail) {
+  CompileZone* zone = realm()->zone();
   int thingSize = int(gc::Arena::thingSize(allocKind));
 
   Label fallback;
   Label success;
 
-  // Load the first and last offsets of the zone's free list for |allocKind|.
+  // Load the first and last offsets of |zone|'s free list for |allocKind|.
   // If there is no room remaining in the span, fall back to get the next one.
-  auto loadFreeList = [this, allocKind](Register target) {
-    loadZoneField(Zone::offsetOfFreeList(allocKind), target);
-  };
-
-  loadFreeList(temp);
+  gc::FreeSpan** ptrFreeList = zone->addressOfFreeList(allocKind);
+  loadPtr(AbsoluteAddress(ptrFreeList), temp);
   load16ZeroExtend(Address(temp, js::gc::FreeSpan::offsetOfFirst()), result);
   load16ZeroExtend(Address(temp, js::gc::FreeSpan::offsetOfLast()), temp);
   branch32(Assembler::AboveOrEqual, result, temp, &fallback);
 
   // Bump the offset for the next allocation.
   add32(Imm32(thingSize), result);
-  loadFreeList(temp);
+  loadPtr(AbsoluteAddress(ptrFreeList), temp);
   store16(result, Address(temp, js::gc::FreeSpan::offsetOfFirst()));
   sub32(Imm32(thingSize), result);
   addPtr(temp, result);  // Turn the offset into a pointer.
@@ -403,7 +398,7 @@ void MacroAssembler::freeListAllocate(Register result, Register temp,
   // interpreter will call the GC allocator to set up a new arena to allocate
   // from, after which we can resume allocating in the jit.
   branchTest32(Assembler::Zero, result, result, fail);
-  loadFreeList(temp);
+  loadPtr(AbsoluteAddress(ptrFreeList), temp);
   addPtr(temp, result);  // Turn the offset into a pointer.
   Push(result);
   // Update the free list to point to the next span (which may be empty).
@@ -413,12 +408,10 @@ void MacroAssembler::freeListAllocate(Register result, Register temp,
 
   bind(&success);
 
-  if (!embedsProfilerState() || runtime()->geckoProfiler().enabled()) {
-    Label done;
-    branchIfProfilingDisabled(&done);
-    loadZoneAddress(Zone::offsetOfTenuredAllocCount(), temp);
+  if (runtime()->geckoProfiler().enabled()) {
+    uint32_t* countAddress = zone->addressOfTenuredAllocCount();
+    movePtr(ImmPtr(countAddress), temp);
     add32(Imm32(1), Address(temp, 0));
-    bind(&done);
   }
 }
 
@@ -631,8 +624,10 @@ void MacroAssembler::nurseryAllocateString(Register result, Register temp,
   // No explicit check for nursery.isEnabled() is needed, as the comparison
   // with the nursery's end will always fail in such cases.
 
+  CompileZone* zone = realm()->zone();
   size_t thingSize = gc::Arena::thingSize(allocKind);
-  bumpPointerAllocate(result, temp, fail, JS::TraceKind::String, thingSize);
+  bumpPointerAllocate(result, temp, fail, zone, JS::TraceKind::String,
+                      thingSize);
 }
 
 // Inline version of Nursery::allocateBigInt.
@@ -643,8 +638,11 @@ void MacroAssembler::nurseryAllocateBigInt(Register result, Register temp,
   // No explicit check for nursery.isEnabled() is needed, as the comparison
   // with the nursery's end will always fail in such cases.
 
+  CompileZone* zone = realm()->zone();
   size_t thingSize = gc::Arena::thingSize(gc::AllocKind::BIGINT);
-  bumpPointerAllocate(result, temp, fail, JS::TraceKind::BigInt, thingSize);
+
+  bumpPointerAllocate(result, temp, fail, zone, JS::TraceKind::BigInt,
+                      thingSize);
 }
 
 static bool IsNurseryAllocEnabled(CompileZone* zone, JS::TraceKind kind) {
@@ -660,32 +658,11 @@ static bool IsNurseryAllocEnabled(CompileZone* zone, JS::TraceKind kind) {
   }
 }
 
-gc::Heap MacroAssembler::initialHeapForAllocation(JS::TraceKind kind) {
-  return maybeZone_ && !IsNurseryAllocEnabled(maybeZone_, kind)
-             ? gc::Heap::Tenured
-             : gc::Heap::Default;
-}
-
-void MacroAssembler::branchIfNurseryAllocDisabled(JS::TraceKind kind,
-                                                  Register scratch,
-                                                  Label* fail) {
-  if (maybeZone_) {
-    if (!IsNurseryAllocEnabled(maybeZone_, kind)) {
-      jump(fail);
-    }
-  } else {
-    loadCurrentZone(scratch);
-    branch8(Assembler::Equal,
-            Address(scratch, Zone::offsetOfNurseryAllocFlag(kind)), Imm32(0),
-            fail);
-  }
-}
-
 // This function handles nursery allocations for JS. For wasm, see
 // MacroAssembler::wasmBumpPointerAllocate.
 void MacroAssembler::bumpPointerAllocate(Register result, Register temp,
-                                         Label* fail, JS::TraceKind traceKind,
-                                         uint32_t size,
+                                         Label* fail, CompileZone* zone,
+                                         JS::TraceKind traceKind, uint32_t size,
                                          const AllocSiteInput& allocSite) {
   MOZ_ASSERT(size >= gc::MinCellSize);
 
@@ -693,14 +670,19 @@ void MacroAssembler::bumpPointerAllocate(Register result, Register temp,
   MOZ_ASSERT(totalSize < INT32_MAX, "Nursery allocation too large");
   MOZ_ASSERT(totalSize % gc::CellAlignBytes == 0);
 
-  branchIfNurseryAllocDisabled(traceKind, temp, fail);
+  // We know statically whether nursery allocation is enable for a particular
+  // kind because we discard JIT code when this changes.
+  if (!IsNurseryAllocEnabled(zone, traceKind)) {
+    jump(fail);
+    return;
+  }
 
   // Use a relative 32 bit offset to the Nursery position_ to currentEnd_ to
   // avoid 64-bit immediate loads.
+  void* posAddr = zone->addressOfNurseryPosition();
   int32_t endOffset = Nursery::offsetOfCurrentEndFromPosition();
-  void* posAddr = runtime()->addressOfNurseryPosition();
-  movePtr(ImmPtr(posAddr), temp);
 
+  movePtr(ImmPtr(posAddr), temp);
   loadPtr(Address(temp, 0), result);
   addPtr(Imm32(totalSize), result);
   branchPtr(Assembler::Below, Address(temp, endOffset), result, fail);
@@ -708,26 +690,36 @@ void MacroAssembler::bumpPointerAllocate(Register result, Register temp,
   subPtr(Imm32(size), result);
 
   if (allocSite.is<gc::CatchAllAllocSite>()) {
-    loadZoneAddress(Zone::offsetOfCatchAllAllocSite(
-                        traceKind, allocSite.as<gc::CatchAllAllocSite>()),
-                    temp);
-    if (traceKind != JS::TraceKind::Object || !embedsProfilerState() ||
+    // No allocation site supplied. This is the case when called from Warp, or
+    // from places that don't support pretenuring.
+    gc::CatchAllAllocSite siteKind = allocSite.as<gc::CatchAllAllocSite>();
+    gc::AllocSite* site = zone->catchAllAllocSite(traceKind, siteKind);
+    uintptr_t headerWord = gc::NurseryCellHeader::MakeValue(site, traceKind);
+    storePtr(ImmWord(headerWord),
+             Address(result, -js::Nursery::nurseryCellHeaderSize()));
+
+    if (traceKind != JS::TraceKind::Object ||
         runtime()->geckoProfiler().enabled()) {
-      Label done;
-      if (traceKind == JS::TraceKind::Object) {
-        branchIfProfilingDisabled(&done);
+      // Update the catch all allocation site, which his is used to calculate
+      // nursery allocation counts so we can determine whether to disable
+      // nursery allocation of strings and bigints.
+      uint32_t* countAddress = site->nurseryAllocCountAddress();
+      CheckedInt<int32_t> counterOffset =
+          (CheckedInt<uintptr_t>(uintptr_t(countAddress)) -
+           CheckedInt<uintptr_t>(uintptr_t(posAddr)))
+              .toChecked<int32_t>();
+      if (counterOffset.isValid()) {
+        add32(Imm32(1), Address(temp, counterOffset.value()));
+      } else {
+        movePtr(ImmPtr(countAddress), temp);
+        add32(Imm32(1), Address(temp, 0));
       }
-      add32(Imm32(1),
-            Address(temp, gc::AllocSite::offsetOfNurseryAllocCount()));
-      bind(&done);
     }
-    orPtr(Imm32(int32_t(traceKind)), temp);
-    storePtr(temp, Address(result, -js::Nursery::nurseryCellHeaderSize()));
   } else {
     // Update allocation site and store pointer in the nursery cell header. This
     // is only used from baseline.
     Register site = allocSite.as<Register>();
-    updateAllocSite(temp, site);
+    updateAllocSite(temp, result, zone, site);
     // See NurseryCellHeader::MakeValue.
     orPtr(Imm32(int32_t(traceKind)), site);
     storePtr(site, Address(result, -js::Nursery::nurseryCellHeaderSize()));
@@ -735,7 +727,8 @@ void MacroAssembler::bumpPointerAllocate(Register result, Register temp,
 }
 
 // Update the allocation site in the same way as Nursery::allocateCell.
-void MacroAssembler::updateAllocSite(Register temp, Register site) {
+void MacroAssembler::updateAllocSite(Register temp, Register result,
+                                     CompileZone* zone, Register site) {
   Label done;
 
   add32(Imm32(1), Address(site, gc::AllocSite::offsetOfNurseryAllocCount()));
@@ -744,10 +737,9 @@ void MacroAssembler::updateAllocSite(Register temp, Register site) {
            Address(site, gc::AllocSite::offsetOfNurseryAllocCount()),
            Imm32(js::gc::NormalSiteAttentionThreshold), &done);
 
-  AbsoluteAddress allocatedSites(runtime()->addressOfNurseryAllocatedSites());
-  loadPtr(allocatedSites, temp);
+  loadPtr(AbsoluteAddress(zone->addressOfNurseryAllocatedSites()), temp);
   storePtr(temp, Address(site, gc::AllocSite::offsetOfNextNurseryAllocated()));
-  storePtr(site, allocatedSites);
+  storePtr(site, AbsoluteAddress(zone->addressOfNurseryAllocatedSites()));
 
   bind(&done);
 }
@@ -799,19 +791,20 @@ void MacroAssembler::preserveWrapper(Register wrapper, Register scratchSuccess,
                                      Register scratch2,
                                      const LiveRegisterSet& liveRegs) {
   Label done, abiCall;
+  CompileZone* zone = realm()->zone();
 
-  loadZoneAddress(0, scratch2);
-  loadPtr(Address(scratch2, Zone::offsetOfPreservedWrappersCount()),
+  loadPtr(AbsoluteAddress(zone->zone()->addressOfPreservedWrappersCount()),
           scratchSuccess);
   branchPtr(Assembler::Equal,
-            Address(scratch2, Zone::offsetOfPreservedWrappersCapacity()),
+            AbsoluteAddress(zone->zone()->addressOfPreservedWrappersCapacity()),
             scratchSuccess, &abiCall);
-  loadPtr(Address(scratch2, Zone::offsetOfPreservedWrappers()), scratch2);
+  loadPtr(AbsoluteAddress(zone->zone()->addressOfPreservedWrappers()),
+          scratch2);
+
   storePtr(wrapper, BaseIndex(scratch2, scratchSuccess, ScalePointer));
   addPtr(Imm32(1), scratchSuccess);
-  loadZoneAddress(Zone::offsetOfPreservedWrappersCount(), scratch2);
-  storePtr(scratchSuccess, Address(scratch2, 0));
-
+  storePtr(scratchSuccess,
+           AbsoluteAddress(zone->zone()->addressOfPreservedWrappersCount()));
   move32(Imm32(1), scratchSuccess);
 
   jump(&done);
@@ -2777,103 +2770,24 @@ void MacroAssembler::loadJSContext(Register dest) {
   movePtr(ImmPtr(runtime()->mainContextPtr()), dest);
 }
 
-void MacroAssembler::loadCurrentRealm(Register dest) {
-  loadPtr(AbsoluteAddress(runtime()->addressOfRealm()), dest);
-}
-
-void MacroAssembler::loadCurrentZone(Register dest) {
-  loadPtr(AbsoluteAddress(runtime()->addressOfZone()), dest);
-}
-
-void MacroAssembler::loadZoneAddress(size_t offset, Register dest) {
-  if (maybeZone_) {
-    auto* zone = static_cast<uint8_t*>(maybeZone_->addressOfZone());
-    movePtr(ImmPtr(zone + offset), dest);
-  } else {
-    loadCurrentZone(dest);
-    if (offset) {
-      computeEffectiveAddress(Address(dest, offset), dest);
-    }
-  }
-}
-
-void MacroAssembler::loadZoneField(size_t offset, Register dest) {
-  if (maybeZone_) {
-    auto* zone = static_cast<uint8_t*>(maybeZone_->addressOfZone());
-    loadPtr(AbsoluteAddress(zone + offset), dest);
-  } else {
-    loadCurrentZone(dest);
-    loadPtr(Address(dest, offset), dest);
-  }
-}
-
-void MacroAssembler::loadJitZone(Register dest) {
-  if (maybeZone_) {
-    movePtr(ImmPtr(maybeZone_->jitZone()), dest);
-  } else {
-    loadZoneField(Zone::offsetOfJitZone(), dest);
-  }
-}
-
-void MacroAssembler::branchIfProfilingDisabled(Label* label) {
-  if (embedsProfilerState()) {
-    if (!runtime()->geckoProfiler().enabled()) {
-      jump(label);
-    }
-  } else {
-    branch32(Assembler::Equal,
-             AbsoluteAddress(runtime()->geckoProfiler().addressOfEnabled()),
-             Imm32(0), label);
-  }
-}
-
-// Image code cannot hold code pointers, so its dispatch tables hold offsets
-// from the table instead.
-size_t MacroAssembler::dispatchTableEntrySize() const {
-  return isAOT() ? sizeof(int32_t) : sizeof(uintptr_t);
-}
-
-void MacroAssembler::writeDispatchTableEntry(uint32_t tableOffset,
-                                             const Label& handler) {
-  MOZ_ASSERT(handler.bound());
-#ifdef ENABLE_JS_AOT
-  if (isAOT()) {
-    writeInt32Data(int32_t(handler.offset()) - int32_t(tableOffset));
-    return;
-  }
-#endif
-  CodeLabel cl;
-  writeCodePointer(&cl);
-  cl.target()->bind(handler.offset());
-  addCodeLabel(cl);
-}
-
-void MacroAssembler::branchToDispatchTableEntry(Register table,
-                                                Register index) {
-#ifdef ENABLE_JS_AOT
-  if (isAOT()) {
-    load32SignExtendToPtr(BaseIndex(table, index, TimesFour), index);
-    addPtr(table, index);
-    jump(index);
-    return;
-  }
-#endif
-  branchToComputedAddress(BaseIndex(table, index, ScalePointer));
+static const uint8_t* ContextRealmPtr(CompileRuntime* rt) {
+  return (static_cast<const uint8_t*>(rt->mainContextPtr()) +
+          JSContext::offsetOfRealm());
 }
 
 void MacroAssembler::loadGlobalObjectData(Register dest) {
-  loadCurrentRealm(dest);
+  loadPtr(AbsoluteAddress(ContextRealmPtr(runtime())), dest);
   loadPtr(Address(dest, Realm::offsetOfActiveGlobal()), dest);
   loadPrivate(Address(dest, GlobalObject::offsetOfGlobalDataSlot()), dest);
 }
 
 void MacroAssembler::switchToRealm(Register realm) {
-  storePtr(realm, AbsoluteAddress(runtime()->addressOfRealm()));
+  storePtr(realm, AbsoluteAddress(ContextRealmPtr(runtime())));
 }
 
 void MacroAssembler::loadRealmFuse(RealmFuses::FuseIndex index, Register dest) {
   // Load Realm pointer
-  loadCurrentRealm(dest);
+  loadPtr(AbsoluteAddress(ContextRealmPtr(runtime())), dest);
   loadPtr(Address(dest, RealmFuses::offsetOfFuseWordRelativeToRealm(index)),
           dest);
 }
@@ -2919,7 +2833,7 @@ void MacroAssembler::switchToWasmInstanceRealm(Register scratch1,
 
 template <typename ValueType>
 void MacroAssembler::storeLocalAllocSite(ValueType value, Register scratch) {
-  loadCurrentRealm(scratch);
+  loadPtr(AbsoluteAddress(ContextRealmPtr(runtime())), scratch);
   storePtr(value, Address(scratch, JS::Realm::offsetOfLocalAllocSite()));
 }
 
@@ -2932,7 +2846,7 @@ void MacroAssembler::debugAssertContextRealm(const void* realm,
 #ifdef DEBUG
   Label ok;
   movePtr(ImmPtr(realm), scratch);
-  branchPtr(Assembler::Equal, AbsoluteAddress(runtime()->addressOfRealm()),
+  branchPtr(Assembler::Equal, AbsoluteAddress(ContextRealmPtr(runtime())),
             scratch, &ok);
   assumeUnreachable("Unexpected context realm");
   bind(&ok);
@@ -2953,7 +2867,7 @@ void MacroAssembler::setIsCrossRealmArrayConstructor(Register obj,
   loadPtr(Address(obj, JSObject::offsetOfShape()), output);
   loadPtr(Address(output, Shape::offsetOfBaseShape()), output);
   loadPtr(Address(output, BaseShape::offsetOfRealm()), output);
-  branchPtr(Assembler::Equal, AbsoluteAddress(runtime()->addressOfRealm()),
+  branchPtr(Assembler::Equal, AbsoluteAddress(ContextRealmPtr(runtime())),
             output, &isFalse);
 
   // The object must be a function.
@@ -2978,7 +2892,7 @@ void MacroAssembler::guardObjectHasSameRealm(Register obj, Register scratch,
   loadPtr(Address(obj, JSObject::offsetOfShape()), scratch);
   loadPtr(Address(scratch, Shape::offsetOfBaseShape()), scratch);
   loadPtr(Address(scratch, BaseShape::offsetOfRealm()), scratch);
-  branchPtr(Assembler::NotEqual, AbsoluteAddress(runtime()->addressOfRealm()),
+  branchPtr(Assembler::NotEqual, AbsoluteAddress(ContextRealmPtr(runtime())),
             scratch, fail);
 }
 
@@ -4005,7 +3919,7 @@ void MacroAssembler::loadJitActivation(Register dest) {
 }
 
 void MacroAssembler::loadBaselineCompileQueue(Register dest) {
-  loadCurrentRealm(dest);
+  loadPtr(AbsoluteAddress(ContextRealmPtr(runtime())), dest);
   computeEffectiveAddress(Address(dest, Realm::offsetOfBaselineCompileQueue()),
                           dest);
 }
@@ -4263,7 +4177,7 @@ void MacroAssembler::loadJitCodeRawNoIon(Register func, Register dest,
   bind(&hasBaselineScript);
 #endif
 
-  loadPtr(Address(scratch, BaselineScript::offsetOfEntry()), scratch);
+  loadPtr(Address(scratch, BaselineScript::offsetOfMethod()), scratch);
   loadPtr(Address(scratch, JitCode::offsetOfCode()), dest);
   jump(&done);
 
@@ -4287,10 +4201,6 @@ void MacroAssembler::handleFailure() {
 
 void MacroAssembler::assertUnreachable(const char* output) {
 #ifdef JS_MASM_VERBOSE
-  if (isAOT()) {
-    breakpoint();
-    return;
-  }
   AllocatableRegisterSet regs(RegisterSet::Volatile());
   LiveRegisterSet save(regs.asLiveSet());
   PushRegsInMask(save);
@@ -4726,15 +4636,10 @@ void MacroAssembler::clampValueToUint8(ValueOperand value,
 void MacroAssembler::finish() {
   if (failureLabel_.used()) {
     bind(&failureLabel_);
-    AutoRITAddress ritScope(*this, ritFailureAddress_);
     handleFailure();
   }
 
   MacroAssemblerSpecific::finish();
-  if (isAOT() && !oom()) {
-    MOZ_RELEASE_ASSERT(!dataRelocationTableBytes());
-    MOZ_RELEASE_ASSERT(!jumpRelocationTableBytes());
-  }
 
   MOZ_RELEASE_ASSERT(
       size() <= MaxCodeBytesPerProcess,
@@ -4765,9 +4670,7 @@ MacroAssembler::AutoProfilerCallInstrumentation::
   masm.push(reg);
   masm.push(reg2);
 
-  CodeOffset label = masm.isAOT()
-                         ? masm.moveNearAddressWithPatch(reg)
-                         : masm.movWithPatch(ImmWord(uintptr_t(-1)), reg);
+  CodeOffset label = masm.movWithPatch(ImmWord(uintptr_t(-1)), reg);
   masm.loadJSContext(reg2);
   masm.loadPtr(Address(reg2, offsetof(JSContext, profilingActivation_)), reg2);
   masm.storePtr(reg,
@@ -4783,12 +4686,8 @@ void MacroAssembler::linkProfilerCallSites(JitCode* code) {
   for (size_t i = 0; i < profilerCallSites_.length(); i++) {
     CodeOffset offset = profilerCallSites_[i];
     CodeLocationLabel location(code, offset);
-    if (isAOT()) {
-      patchNearAddressMove(location, location);
-    } else {
-      PatchDataWithValueCheck(location, ImmPtr(location.raw()),
-                              ImmPtr((void*)-1));
-    }
+    PatchDataWithValueCheck(location, ImmPtr(location.raw()),
+                            ImmPtr((void*)-1));
   }
 }
 
@@ -4880,19 +4779,11 @@ void MacroAssembler::alignJitStackBasedOnNumValues(uint32_t numValues) {
 
 // ===============================================================
 
-// REVIEW(aot): Wasm code has no sharing level of its own. It reaches no realm,
-// zone or runtime state, so the widest level without the table stands in.
-MacroAssembler::MacroAssembler(TempAllocator& alloc)
-    : MacroAssembler(alloc, JitCodeSharing::Runtime, nullptr, nullptr,
-                     nullptr) {}
-
-MacroAssembler::MacroAssembler(TempAllocator& alloc, JitCodeSharing sharing,
-                               CompileRuntime* runtime, CompileZone* maybeZone,
-                               RuntimeIndirectionTable* maybeRIT)
-    : maybeRuntime_(runtime),
-      maybeZone_(maybeZone),
-      sharing_(sharing),
-      rit_(maybeRIT),
+MacroAssembler::MacroAssembler(TempAllocator& alloc,
+                               CompileRuntime* maybeRuntime,
+                               CompileRealm* maybeRealm)
+    : maybeRuntime_(maybeRuntime),
+      maybeRealm_(maybeRealm),
       framePushed_(0),
       abiArgs_(/* This will be overwritten for every ABI call, the initial value
                   doesn't matter */
@@ -4905,35 +4796,13 @@ MacroAssembler::MacroAssembler(TempAllocator& alloc, JitCodeSharing sharing,
   moveResolver_.setAllocator(alloc);
 }
 
-static CompileZone* ZoneForSharing(JSContext* cx, JitCodeSharing sharing) {
-  if (sharing > JitCodeSharing::Zone) {
-    return nullptr;
-  }
-  MOZ_ASSERT(!cx->zone()->isAtomsZone());
-  return CompileZone::get(cx->zone());
-}
-
-static RuntimeIndirectionTable* RITForSharing(JSContext* cx,
-                                              JitCodeSharing sharing) {
-#ifdef ENABLE_JS_AOT
-  if (sharing == JitCodeSharing::Image) {
-    return &cx->runtime()->jitRuntime()->runtimeIndirectionTable();
-  }
-#endif
-  return nullptr;
-}
-
-StackMacroAssembler::StackMacroAssembler(JSContext* cx, TempAllocator& alloc,
-                                         JitCodeSharing sharing)
-    : MacroAssembler(alloc, sharing, CompileRuntime::get(cx->runtime()),
-                     ZoneForSharing(cx, sharing), RITForSharing(cx, sharing)) {}
+StackMacroAssembler::StackMacroAssembler(JSContext* cx, TempAllocator& alloc)
+    : MacroAssembler(alloc, CompileRuntime::get(cx->runtime()),
+                     CompileRealm::get(cx->realm())) {}
 
 OffThreadMacroAssembler::OffThreadMacroAssembler(TempAllocator& alloc,
-                                                 CompileRealm* realm,
-                                                 JitCodeSharing sharing)
-    : MacroAssembler(alloc, sharing, realm->runtime(),
-                     sharing <= JitCodeSharing::Zone ? realm->zone() : nullptr,
-                     nullptr) {
+                                                 CompileRealm* realm)
+    : MacroAssembler(alloc, realm->runtime(), realm) {
   MOZ_ASSERT(CurrentThreadIsOffThreadCompiling());
 }
 
@@ -5079,40 +4948,6 @@ void MacroAssembler::Push(const Address& addr) {
 void MacroAssembler::Push(const ValueOperand& val) {
   pushValue(val);
   framePushed_ += sizeof(Value);
-}
-
-static bool ReachesIndirectly(MacroAssembler& masm, const Value& val) {
-  return val.isGCThing() && masm.reachesIndirectly(uintptr_t(val.toGCThing()));
-}
-
-void MacroAssembler::moveValue(const Value& src, const ValueOperand& dest) {
-  if (!ReachesIndirectly(*this, src)) {
-    moveConstantValue(src, dest);
-    return;
-  }
-  loadIndirect(uintptr_t(src.toGCThing()), dest.scratchReg());
-  tagValue(src.extractNonDoubleType(), dest.scratchReg(), dest);
-}
-
-void MacroAssembler::Push(const ImmPtr imm) {
-  if (reachesIndirectly(uintptr_t(imm.value))) {
-    ScratchRegisterScope scratch(*this);
-    loadIndirect(uintptr_t(imm.value), scratch);
-    Push(scratch);
-    return;
-  }
-  Push(ImmWord(uintptr_t(imm.value)));
-}
-
-void MacroAssembler::Push(const ImmGCPtr ptr) {
-  if (reachesIndirectly(uintptr_t(ptr.value))) {
-    ScratchRegisterScope scratch(*this);
-    loadIndirect(uintptr_t(ptr.value), scratch);
-    Push(scratch);
-    return;
-  }
-  push(ptr);
-  adjustFrame(sizeof(intptr_t));
 }
 
 void MacroAssembler::Push(const Value& val) {
@@ -5757,11 +5592,7 @@ void MacroAssembler::randomDouble(Register rng, FloatRegister dest,
   // See comment in XorShift128PlusRNG::nextDouble().
   static constexpr int MantissaBits =
       mozilla::FloatingPoint<double>::kExponentShift + 1;
-#ifdef ENABLE_JS_AOT
-  const double& ScaleInv = MathRandomScaleInv;
-#else
   static constexpr double ScaleInv = double(1) / (1ULL << MantissaBits);
-#endif
 
   and64(Imm64((1ULL << MantissaBits) - 1), s1Reg);
 
@@ -8789,116 +8620,6 @@ void MacroAssembler::loadWasmPinnedRegsFromInstance(
 
 //}}} check_macroassembler_style
 
-bool MacroAssembler::findIndirection(uintptr_t value) const {
-  if (indirections_ && indirections_->has(value)) {
-    return true;
-  }
-#ifdef ENABLE_JS_AOT
-  if (isAOT()) {
-    if (rit().findSlot(value)) {
-      return true;
-    }
-    AssertAOTPointerIsBakeable(value, "immediate");
-  }
-#endif
-  return false;
-}
-
-void MacroAssembler::loadIndirect(uintptr_t value, Register dest) {
-  if (indirections_ && indirections_->has(value)) {
-    indirections_->load(*this, value, dest);
-    return;
-  }
-#ifdef ENABLE_JS_AOT
-  emitLoadRITSlot(*rit().findSlot(value), dest);
-#else
-  MOZ_CRASH("unreachable value");
-#endif
-}
-
-#ifdef JS_PUNBOX64
-// A boxed GC thing keeps its tag in the high word, which its payload leaves
-// clear, so the tag can be or'ed in after the payload is stored.
-static Imm32 TagWord(const Value& val) {
-  return Imm32(
-      int32_t((val.asRawBits() & ~JS::detail::ValueGCThingPayloadMask) >> 32));
-}
-
-static Address TagWordAddress(const Address& value) {
-  bool littleEndian = std::endian::native == std::endian::little;
-  return Address(value.base, value.offset + (littleEndian ? 4 : 0));
-}
-#endif
-
-void MacroAssembler::pushValue(const Value& val) {
-  if (!ReachesIndirectly(*this, val)) {
-    MacroAssemblerSpecific::pushValue(val);
-    return;
-  }
-#ifdef JS_NUNBOX32
-  push(Imm32(val.toNunboxTag()));
-#endif
-  {
-    ScratchRegisterScope scratch(*this);
-    loadIndirect(uintptr_t(val.toGCThing()), scratch);
-    push(scratch);
-  }
-#ifdef JS_PUNBOX64
-  or32(TagWord(val), TagWordAddress(Address(getStackPointer(), 0)));
-#endif
-}
-
-void MacroAssembler::storeValue(const Value& val, const Address& dest) {
-  if (!ReachesIndirectly(*this, val)) {
-    MacroAssemblerSpecific::storeValue(val, dest);
-    return;
-  }
-#ifdef JS_NUNBOX32
-  store32(Imm32(val.toNunboxTag()), ToType(dest));
-  storePtr(ImmGCPtr(val.toGCThing()), ToPayload(dest));
-#else
-  storePtr(ImmGCPtr(val.toGCThing()), dest);
-  or32(TagWord(val), TagWordAddress(dest));
-#endif
-}
-
-void MacroAssembler::movePtr(ImmPtr imm, Register dest) {
-  if (reachesIndirectly(uintptr_t(imm.value))) {
-    loadIndirect(uintptr_t(imm.value), dest);
-    return;
-  }
-  MacroAssemblerSpecific::movePtr(imm, dest);
-}
-
-void MacroAssembler::movePtr(ImmGCPtr imm, Register dest) {
-  if (reachesIndirectly(uintptr_t(imm.value))) {
-    loadIndirect(uintptr_t(imm.value), dest);
-    return;
-  }
-  MacroAssemblerSpecific::movePtr(imm, dest);
-}
-
-template <typename Imm>
-static void StoreImmediate(MacroAssembler& masm, Imm imm,
-                           const Address& address) {
-  if (masm.reachesIndirectly(uintptr_t(imm.value))) {
-    ScratchRegisterScope scratch(masm);
-    MOZ_ASSERT(address.base != scratch);
-    masm.loadIndirect(uintptr_t(imm.value), scratch);
-    masm.MacroAssemblerSpecific::storePtr(scratch, address);
-    return;
-  }
-  masm.MacroAssemblerSpecific::storePtr(imm, address);
-}
-
-void MacroAssembler::storePtr(ImmPtr imm, const Address& address) {
-  StoreImmediate(*this, imm, address);
-}
-
-void MacroAssembler::storePtr(ImmGCPtr imm, const Address& address) {
-  StoreImmediate(*this, imm, address);
-}
-
 #ifdef JS_64BIT
 void MacroAssembler::debugAssertCanonicalInt32(Register r) {
 #  ifdef DEBUG
@@ -9417,13 +9138,6 @@ void MacroAssembler::debugAssertObjHasFixedSlots(Register obj,
 void MacroAssembler::debugAssertObjectHasClass(Register obj, Register scratch,
                                                const JSClass* clasp) {
 #ifdef DEBUG
-#  ifdef ENABLE_JS_AOT
-  // The class-pointer comparison needs a RIT slot for the class.
-  // Skip the assertion when no slot is registered.
-  if (isAOT() && !rit().findSlot(uintptr_t(clasp))) {
-    return;
-  }
-#  endif
   Label done;
   branchTestObjClassNoSpectreMitigations(Assembler::Equal, obj, clasp, scratch,
                                          &done);

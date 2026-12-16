@@ -23,9 +23,7 @@
 #include "jit/JitOptions.h"
 #include "jit/shared/Assembler-shared.h"
 #include "js/Principals.h"
-#include "js/HashTable.h"
 #include "js/TypeDecls.h"
-#include "js/UniquePtr.h"
 #include "js/Vector.h"
 #include "threading/ProtectedData.h"
 #include "util/TrailingArray.h"
@@ -196,10 +194,6 @@ class alignas(uintptr_t) BaselineScript final
   // Code pointer containing the actual method.
   GCPtr<JitCode*> method_{nullptr};
 
-  // Image code is entered through a preamble that supplies the RIT. Runtime
-  // compiled code is its own entry.
-  GCPtr<JitCode*> entry_{nullptr};
-
   // An ion compilation that is ready, but isn't linked yet.
   MainThreadData<IonCompileTask*> pendingIonCompileTask_{nullptr};
 
@@ -308,6 +302,11 @@ class alignas(uintptr_t) BaselineScript final
                              size_t retAddrEntries, size_t osrEntries,
                              size_t debugTrapEntries, size_t resumeEntries);
 
+  // Copies the given BaselineScript and all trailing arrays.
+  // Both BaselineScripts will refer to the same method and IonCompileTask (if
+  // any), but those objects won't be compiled.
+  static BaselineScript* Copy(JSContext* cx, BaselineScript* bs);
+
   static void Destroy(JS::GCContext* gcx, BaselineScript* script);
 
   [[nodiscard]] bool initSuperStubRegions(
@@ -327,12 +326,6 @@ class alignas(uintptr_t) BaselineScript final
     return offsetof(BaselineScript, method_);
   }
 
-  // Callers enter the script's code here.
-  static inline size_t offsetOfEntry() {
-    return offsetof(BaselineScript, entry_);
-  }
-  JitCode* entry() const { return entry_; }
-
   void addSizeOfIncludingThis(mozilla::MallocSizeOf mallocSizeOf,
                               size_t* data) const {
     *data += mallocSizeOf(this);
@@ -351,10 +344,9 @@ class alignas(uintptr_t) BaselineScript final
   }
 
   JitCode* method() const { return method_; }
-  void setMethod(JitCode* code, JitCode* entry = nullptr) {
-    MOZ_ASSERT(!method_ || method_->isImageCode());
+  void setMethod(JitCode* code) {
+    MOZ_ASSERT(!method_);
     method_ = code;
-    entry_ = entry ? entry : code;
   }
 
   bool containsCodeAddress(uint8_t* addr) const {
@@ -381,8 +373,8 @@ class alignas(uintptr_t) BaselineScript final
 
   // Copy resumeOffsets list from |script| and convert the pcOffsets
   // to native addresses in the Baseline code based on |entries|.
-  void computeResumeNativeOffsets(
-      JSScript* script, mozilla::Span<const ResumeOffsetEntry> entries);
+  void computeResumeNativeOffsets(JSScript* script,
+                                  const ResumeOffsetEntryVector& entries);
 
   // Return the bytecode offset for a given native code address. Be careful
   // when using this method: it's an approximation and not guaranteed to be the
@@ -512,10 +504,9 @@ bool DispatchOffThreadBaselineBatch(JSContext* cx);
 MethodStatus BaselineCompile(JSContext* cx, JSScript* script,
                              BaselineOptions options);
 
-// Offsets into the generated Baseline Interpreter code, produced alongside
-// it. This is all the runtime needs, besides the code itself, to install
-// and instrument the interpreter.
-struct BaselineInterpreterMetadata {
+// Class storing the generated Baseline Interpreter code for the runtime.
+class BaselineInterpreter {
+ public:
   struct CallVMOffsets {
     uint32_t debugPrologueOffset = 0;
     uint32_t debugEpilogueOffset = 0;
@@ -524,163 +515,52 @@ struct BaselineInterpreterMetadata {
   struct ICReturnOffset {
     uint32_t offset;
     JSOp op;
-    uint8_t padding[3] = {};
     ICReturnOffset(uint32_t offset, JSOp op) : offset(offset), op(op) {}
   };
   using ICReturnOffsetVector = Vector<ICReturnOffset, 0, SystemAllocPolicy>;
-  using CodeOffsetVector = Vector<uint32_t, 0, SystemAllocPolicy>;
 
-  // Offset of the code to start interpreting a bytecode op.
-  uint32_t interpretOpOffset = 0;
-
-  // Offset for the current operation that skips the debug trap.
-  uint32_t interpretOpNoDebugTrapOffset = 0;
-
-  // Early Ion bailouts will enter at this address. This is after frame
-  // construction and environment initialization.
-  uint32_t bailoutPrologueOffset = 0;
-
-  // Ion bailouts of a frame that is still mid-generator-resume enter at this
-  // address, which re-runs the generator resume prologue.
-  uint32_t bailoutResumePrologueOffset = 0;
-
-  // The offsets for the toggledJump instructions for profiler instrumentation.
-  uint32_t profilerEnterToggleOffset = 0;
-  uint32_t profilerExitToggleOffset = 0;
-
-  // Offset of the jump (tail call) to the debug trap handler trampoline code.
-  // When the debugger is enabled, NOPs are patched to calls to this location.
-  uint32_t debugTrapHandlerOffset = 0;
-
-  // The offsets of toggled jumps for debugger instrumentation.
-  CodeOffsetVector debugInstrumentationOffsets;
-
-  // Offsets of toggled calls to the DebugTrapHandler trampoline (for
-  // breakpoints and stepping).
-  CodeOffsetVector debugTrapOffsets;
-
-  // Offsets of toggled jumps for code coverage.
-  CodeOffsetVector codeCoverageOffsets;
-
-  // Offsets of IC calls for IsIonInlinableOp ops, for Ion bailouts.
-  ICReturnOffsetVector icReturnOffsets;
-
-  // Offsets of some callVMs for BaselineDebugModeOSR.
-  CallVMOffsets callVMOffsets;
-};
-
-// Borrows entry tables from the compiler, a cache entry or the embedded image.
-// The owner must outlive this view.
-struct BaselineScriptMetadata {
-  uint32_t warmUpCheckPrologueOffset = 0;
-  uint32_t profilerEnterToggleOffset = 0;
-  uint32_t profilerExitToggleOffset = 0;
-  uint8_t flags = 0;
-  uint8_t disableIon = 0;
-  uint8_t uninlineable = 0;
-
-  // Resume entries hold native offsets, not addresses.
-  mozilla::Span<const RetAddrEntry> retAddrEntries;
-  mozilla::Span<const BaselineScript::OSREntry> osrEntries;
-  mozilla::Span<const BaselineScript::DebugTrapEntry> debugTrapEntries;
-  mozilla::Span<const ResumeOffsetEntry> resumeOffsetEntries;
-  mozilla::Span<const SuperStubRegion> superStubRegions;
-};
-
-// The script state and warm-up thresholds a baseline function's code embeds
-// when it embeds no realm state.
-struct BaselineFunctionKey {
-  bool ionCompileable = false;
-  uint32_t immutableFlags = 0;
-  uint32_t functionFlags = 0;
-  uint32_t nargs = 0;
-  uint32_t nfixed = 0;
-  uint32_t nslots = 0;
-  uint32_t numICEntries = 0;
-  uint32_t scopeKind = 0;
-  bool hasNonSyntacticScope = false;
-  bool isFunction = false;
-  bool needsArgsObj = false;
-  bool argsObjAliasesFormals = false;
-  uint32_t callObjectSlotSpan = 0;
-  Vector<int32_t, 8, SystemAllocPolicy> warmUpThresholdDeltas;
-  Vector<uint8_t, 32, SystemAllocPolicy> gcThingKinds;
-  mozilla::Span<const uint8_t> immutableScriptData;
-};
-
-[[nodiscard]] bool InitBaselineFunctionKey(JSScript* script,
-                                           bool ionCompileable,
-                                           BaselineFunctionKey* key);
-
-// The warm-up threshold of a loop head or the script's start, relative to the
-// Ion threshold the code loads from the ICScript, in code shared by scripts
-// whose Ion threshold hints differ. It scales with the default threshold
-// rather than the script's, so the code and its key don't depend on the hint.
-int32_t SharedWarmUpThresholdDelta(JSScript* script, jsbytecode* pc);
-
-// Gives the script a baseline script running code compiled for another script
-// with the same key. Callers enter it at |entry|.
-[[nodiscard]] bool InstallBaselineScript(JSContext* cx, JS::HandleScript script,
-                                         JitCode* code, JitCode* entry,
-                                         const BaselineScriptMetadata& md,
-                                         uint32_t warmUpThreshold);
-
-// Baseline functions shared across the runtime. Their code lives in the atoms
-// zone, which keeps it for the runtime's lifetime, so entries are never removed
-// and the cache stops admitting code at its budget.
-class BaselineCache {
-  struct Entry {
-    BaselineFunctionKey key;
-    mozilla::HashNumber hash = 0;
-    Vector<uint8_t, 0, SystemAllocPolicy> immutableScriptData;
-    JitCode* code = nullptr;
-    BaselineScriptMetadata metadata;
-    Vector<RetAddrEntry, 0, SystemAllocPolicy> retAddrEntries;
-    Vector<BaselineScript::OSREntry, 0, SystemAllocPolicy> osrEntries;
-    ResumeOffsetEntryVector resumeOffsetEntries;
-    SuperStubRegionVector superStubRegions;
-  };
-
-  struct Lookup {
-    const BaselineFunctionKey& key;
-    mozilla::HashNumber hash;
-  };
-
-  struct Hasher {
-    using Lookup = BaselineCache::Lookup;
-    static mozilla::HashNumber hash(const Lookup& l) { return l.hash; }
-    static bool match(const UniquePtr<Entry>& entry, const Lookup& l);
-  };
-
-  HashSet<UniquePtr<Entry>, Hasher, SystemAllocPolicy> entries_;
-  size_t bytes_ = 0;
-
- public:
-  static constexpr size_t MaxBytes = 80 * 1024 * 1024;
-
-  bool hasRoom() const { return bytes_ < MaxBytes; }
-
-  // Installs the entry with the script's key, if any.
-  [[nodiscard]] bool install(JSContext* cx, JS::HandleScript script,
-                             bool* installed);
-
-  // Adds code compiled for the script unless an entry has its key. Failure
-  // leaves the cache unchanged.
-  void add(JSScript* script, JitCode* code, const BaselineScriptMetadata& md,
-           bool ionCompileable);
-
-  void toggleProfilerInstrumentation(bool enable);
-};
-
-// Class storing the generated Baseline Interpreter code for the runtime.
-class BaselineInterpreter {
+ private:
   // The interpreter code.
   JitCode* code_ = nullptr;
 
-  // Image code is entered through a preamble that supplies the RIT.
-  JitCode* aotPreamble_ = nullptr;
+  // Offset of the code to start interpreting a bytecode op.
+  uint32_t interpretOpOffset_ = 0;
 
-  BaselineInterpreterMetadata metadata_;
+  // Like interpretOpOffset_ but skips the debug trap for the current op.
+  uint32_t interpretOpNoDebugTrapOffset_ = 0;
+
+  // Early Ion bailouts will enter at this address. This is after frame
+  // construction and environment initialization.
+  uint32_t bailoutPrologueOffset_ = 0;
+
+  // Ion bailouts of a frame that is still mid-generator-resume enter at this
+  // address, which re-runs the generator resume prologue.
+  uint32_t bailoutResumePrologueOffset_ = 0;
+
+  // The offsets for the toggledJump instructions for profiler instrumentation.
+  uint32_t profilerEnterToggleOffset_ = 0;
+  uint32_t profilerExitToggleOffset_ = 0;
+
+  // Offset of the jump (tail call) to the debug trap handler trampoline code.
+  // When the debugger is enabled, NOPs are patched to calls to this location.
+  uint32_t debugTrapHandlerOffset_ = 0;
+
+  // The offsets of toggled jumps for debugger instrumentation.
+  using CodeOffsetVector = Vector<uint32_t, 0, SystemAllocPolicy>;
+  CodeOffsetVector debugInstrumentationOffsets_;
+
+  // Offsets of toggled calls to the DebugTrapHandler trampoline (for
+  // breakpoints and stepping).
+  CodeOffsetVector debugTrapOffsets_;
+
+  // Offsets of toggled jumps for code coverage.
+  CodeOffsetVector codeCoverageOffsets_;
+
+  // Offsets of IC calls for IsIonInlinableOp ops, for Ion bailouts.
+  ICReturnOffsetVector icReturnOffsets_;
+
+  // Offsets of some callVMs for BaselineDebugModeOSR.
+  CallVMOffsets callVMOffsets_;
 
   uint8_t* codeAtOffset(uint32_t offset) const {
     MOZ_ASSERT(offset > 0);
@@ -694,39 +574,43 @@ class BaselineInterpreter {
   BaselineInterpreter(const BaselineInterpreter&) = delete;
   void operator=(const BaselineInterpreter&) = delete;
 
-  void init(JitCode* code, BaselineInterpreterMetadata&& metadata);
-  void setAOTPreamble(JitCode* preamble) { aotPreamble_ = preamble; }
+  void init(JitCode* code, uint32_t interpretOpOffset,
+            uint32_t interpretOpNoDebugTrapOffset,
+            uint32_t bailoutPrologueOffset,
+            uint32_t bailoutResumePrologueOffset,
+            uint32_t profilerEnterToggleOffset,
+            uint32_t profilerExitToggleOffset, uint32_t debugTrapHandlerOffset,
+            CodeOffsetVector&& debugInstrumentationOffsets,
+            CodeOffsetVector&& debugTrapOffsets,
+            CodeOffsetVector&& codeCoverageOffsets,
+            ICReturnOffsetVector&& icReturnOffsets,
+            const CallVMOffsets& callVMOffsets);
 
   uint8_t* codeRaw() const { return code_->raw(); }
-  uint8_t* entryAddr() const {
-    return aotPreamble_ ? aotPreamble_->raw() : codeRaw();
-  }
-  JitCode* code() const { return code_; }
-  const BaselineInterpreterMetadata& metadata() const { return metadata_; }
 
   uint8_t* retAddrForDebugPrologueCallVM() const {
-    return codeAtOffset(metadata_.callVMOffsets.debugPrologueOffset);
+    return codeAtOffset(callVMOffsets_.debugPrologueOffset);
   }
   uint8_t* retAddrForDebugEpilogueCallVM() const {
-    return codeAtOffset(metadata_.callVMOffsets.debugEpilogueOffset);
+    return codeAtOffset(callVMOffsets_.debugEpilogueOffset);
   }
   uint8_t* retAddrForDebugAfterYieldCallVM() const {
-    return codeAtOffset(metadata_.callVMOffsets.debugAfterYieldOffset);
+    return codeAtOffset(callVMOffsets_.debugAfterYieldOffset);
   }
   uint8_t* bailoutPrologueEntryAddr() const {
-    return codeAtOffset(metadata_.bailoutPrologueOffset);
+    return codeAtOffset(bailoutPrologueOffset_);
   }
   uint8_t* bailoutResumePrologueEntryAddr() const {
-    return codeAtOffset(metadata_.bailoutResumePrologueOffset);
+    return codeAtOffset(bailoutResumePrologueOffset_);
   }
 
   uint8_t* retAddrForIC(JSOp op) const;
 
   TrampolinePtr interpretOpAddr() const {
-    return TrampolinePtr(codeAtOffset(metadata_.interpretOpOffset));
+    return TrampolinePtr(codeAtOffset(interpretOpOffset_));
   }
   TrampolinePtr interpretOpNoDebugTrapAddr() const {
-    return TrampolinePtr(codeAtOffset(metadata_.interpretOpNoDebugTrapOffset));
+    return TrampolinePtr(codeAtOffset(interpretOpNoDebugTrapOffset_));
   }
 
   void toggleProfilerInstrumentation(bool enable);
@@ -738,7 +622,6 @@ class BaselineInterpreter {
 
 [[nodiscard]] bool GenerateBaselineInterpreter(
     JSContext* cx, BaselineInterpreter& interpreter);
-
 
 inline bool IsBaselineJitEnabled(JSContext* cx) {
   if (MOZ_UNLIKELY(!IsBaselineInterpreterEnabled())) {
