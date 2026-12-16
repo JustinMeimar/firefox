@@ -425,6 +425,20 @@ bool jit::RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
   return true;
 }
 
+// Whether the region's first IC ran before the compile. One that didn't is
+// likely on a path the script rarely takes, where the SuperStub would cost
+// more than its runs save.
+static bool SuperStubRegionFirstICRan(JSScript* script, ICScript* icScript,
+                                      jsbytecode* start) {
+  BytecodeLocation loc(script, start);
+  while (!IsICForm(GetSuperStubForm(script, loc.toRawBytecode()))) {
+    loc = loc.next();
+  }
+  ICEntry& entry = icScript->icEntryFromPCOffset(loc.bytecodeToOffset(script));
+  return !entry.firstStub()->isFallback() ||
+         icScript->fallbackStubForICEntry(&entry)->enteredCount() > 0;
+}
+
 bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
                                SuperStubRegionVector& regions,
                                bool* recordsHint) {
@@ -461,6 +475,7 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
         if (isGeneric(startOffset) ||
             (eager &&
              !jitHints->mightHaveHotSuperStubRegion(script, startOffset)) ||
+            (!eager && !SuperStubRegionFirstICRan(script, icScript, start)) ||
             (jitHints && jitHints->mightHaveUnprofitableSuperStubRegion(
                              script, startOffset))) {
           return true;
