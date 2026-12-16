@@ -560,6 +560,9 @@ class MOZ_RAII SuperStubBuilder {
   bool wrote_ = false;
   // The ICs added so far.
   uint32_t numICs_ = 0;
+  // Whether the last IC exited on its comparison for the conditional jump
+  // after it.
+  bool testedComparison_ = false;
   SuperStubFieldSources sources_;
 
   void recordField(const SuperStubFieldSource& source) {
@@ -660,7 +663,8 @@ class MOZ_RAII SuperStubBuilder {
   void startIC(StackOperands& changed);
   void keepAlive(const StackOperands& changed);
 
-  void addIC(BytecodeLocation loc, SuperStubForm form, ICCacheIRStub* stub);
+  void addIC(BytecodeLocation loc, SuperStubForm form, ICCacheIRStub* stub,
+             bool jumpFollows);
 
   [[nodiscard]] bool succeeded() const;
 
@@ -682,8 +686,9 @@ class MOZ_RAII SuperStubBuilder {
     }
   }
 
-  // Adds the region's op, with the stub for its IC if it has one.
-  void add(BytecodeLocation loc, ICCacheIRStub* stub);
+  // Adds the region's op, with the stub for its IC if it has one, and
+  // whether the region's next op is a conditional jump.
+  void add(BytecodeLocation loc, ICCacheIRStub* stub, bool jumpFollows);
 
   // Writes the stack values the region changed to the frame. Returns false
   // on OOM.
@@ -718,8 +723,14 @@ void SuperStubBuilder::keepAlive(const StackOperands& changed) {
   }
 }
 
+// Whether the op leaves a comparison the stub's conditional jump after it can
+// branch on instead of a boolean result.
+static bool IsTestableComparison(CacheOp op) {
+  return op == CacheOp::CompareInt32Result || op == CacheOp::CompareDoubleResult;
+}
+
 void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
-                             ICCacheIRStub* stub) {
+                             ICCacheIRStub* stub, bool jumpFollows) {
   size_t numUses = StackUses(loc.getOp(), loc.toRawBytecode());
   size_t inputsStart = stack_.length() - numUses;
 
@@ -767,8 +778,19 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
   cloner.recordFieldOffsets(&offsets);
   CacheIRReader reader(stub->stubInfo());
   CacheOp lastOp;
+  bool testsComparison = false;
+  JSOp compareOp;
+  uint16_t lhs, rhs;
   do {
     lastOp = reader.readOp();
+    if (jumpFollows && !makesCalls && IsTestableComparison(lastOp)) {
+      compareOp = reader.jsop();
+      lhs = cloner.clonedOperandId(reader.valOperandId()).id();
+      rhs = cloner.clonedOperandId(reader.valOperandId()).id();
+      MOZ_ASSERT(!reader.more());
+      testsComparison = true;
+      break;
+    }
     cloner.cloneOp(lastOp, reader, writer_);
   } while (reader.more());
   ok_ &= cloner.recordedFieldOffsets();
@@ -782,6 +804,26 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
     forgetOperands();
     // The calls may have written the heap.
     wrote_ = true;
+  }
+
+  if (testsComparison) {
+    stack_.shrinkBy(numUses);
+    storeStack();
+    BytecodeLocation jump = loc.next();
+    uint32_t exit =
+        SuperStubSideExit(regionStart_, script_->pcToOffset(jump.toRawBytecode()));
+    bool exitIfTrue = jump.is(JSOp::JumpIfTrue);
+    if (lastOp == CacheOp::CompareInt32Result) {
+      writer_.superStubCompareInt32SideExit(compareOp, Int32OperandId(lhs),
+                                            Int32OperandId(rhs), exitIfTrue,
+                                            exit);
+    } else {
+      writer_.superStubCompareDoubleSideExit(compareOp, NumberOperandId(lhs),
+                                             NumberOperandId(rhs), exitIfTrue,
+                                             exit);
+    }
+    testedComparison_ = true;
+    return;
   }
 
   StackEntry pushed{None, None};
@@ -812,10 +854,11 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
   }
 }
 
-void SuperStubBuilder::add(BytecodeLocation loc, ICCacheIRStub* stub) {
+void SuperStubBuilder::add(BytecodeLocation loc, ICCacheIRStub* stub,
+                           bool jumpFollows) {
   SuperStubForm form = GetSuperStubForm(script_, loc.toRawBytecode());
   if (IsICForm(form)) {
-    addIC(loc, form, stub);
+    addIC(loc, form, stub, jumpFollows);
     return;
   }
   MOZ_ASSERT(!stub);
@@ -872,6 +915,10 @@ void SuperStubBuilder::add(BytecodeLocation loc, ICCacheIRStub* stub) {
       break;
     case JSOp::JumpIfFalse:
     case JSOp::JumpIfTrue: {
+      if (testedComparison_) {
+        testedComparison_ = false;
+        break;
+      }
       uint32_t cond = operandAt(stack_.length() - 1);
       stack_.popBack();
       storeStack();
@@ -1558,7 +1605,9 @@ static bool WriteSuperStub(JSScript* script, const SuperStubRegion& region,
       }
       part = parts[ic++];
     }
-    builder.add(loc, part);
+    builder.add(loc, part,
+                loc != last && (loc.next().is(JSOp::JumpIfFalse) ||
+                                loc.next().is(JSOp::JumpIfTrue)));
     if (loc == last) {
       MOZ_ASSERT(ic == region.numICs);
       ok = builder.finish();

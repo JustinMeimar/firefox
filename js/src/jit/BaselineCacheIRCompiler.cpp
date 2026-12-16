@@ -442,16 +442,62 @@ bool BaselineCacheIRCompiler::emitSuperStubIC(bool failsToNextStub) {
          superStubValuesStarts_.append(superStubValues_.length());
 }
 
+Label* BaselineCacheIRCompiler::addSuperStubSideExit(uint32_t exit) {
+  if (!superStubSideExits_.emplaceBack(allocator.stackPushed(), exit)) {
+    return nullptr;
+  }
+  return &superStubSideExits_.back().label;
+}
+
 bool BaselineCacheIRCompiler::emitSuperStubSideExit(BooleanOperandId condId,
                                                     bool exitIfTrue,
                                                     uint32_t exit) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
   Register cond = allocator.useRegister(masm, condId);
-  if (!superStubSideExits_.emplaceBack(allocator.stackPushed(), exit)) {
+  Label* label = addSuperStubSideExit(exit);
+  if (!label) {
     return false;
   }
   masm.branchTest32(exitIfTrue ? Assembler::NonZero : Assembler::Zero, cond,
-                    cond, &superStubSideExits_.back().label);
+                    cond, label);
+  return true;
+}
+
+bool BaselineCacheIRCompiler::emitSuperStubCompareInt32SideExit(
+    JSOp op, Int32OperandId lhsId, Int32OperandId rhsId, bool exitIfTrue,
+    uint32_t exit) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  Register lhs = allocator.useRegister(masm, lhsId);
+  Register rhs = allocator.useRegister(masm, rhsId);
+  Label* label = addSuperStubSideExit(exit);
+  if (!label) {
+    return false;
+  }
+  Assembler::Condition cond = JSOpToCondition(op, /* signed = */ true);
+  if (!exitIfTrue) {
+    cond = Assembler::InvertCondition(cond);
+  }
+  masm.branch32(cond, lhs, rhs, label);
+  return true;
+}
+
+bool BaselineCacheIRCompiler::emitSuperStubCompareDoubleSideExit(
+    JSOp op, NumberOperandId lhsId, NumberOperandId rhsId, bool exitIfTrue,
+    uint32_t exit) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  AutoAvailableFloatRegister floatScratch0(*this, FloatReg0);
+  AutoAvailableFloatRegister floatScratch1(*this, FloatReg1);
+  allocator.ensureDoubleRegister(masm, lhsId, floatScratch0);
+  allocator.ensureDoubleRegister(masm, rhsId, floatScratch1);
+  Label* label = addSuperStubSideExit(exit);
+  if (!label) {
+    return false;
+  }
+  Assembler::DoubleCondition cond = JSOpToDoubleCondition(op);
+  if (!exitIfTrue) {
+    cond = Assembler::InvertCondition(cond);
+  }
+  masm.branchDouble(cond, floatScratch0, floatScratch1, label);
   return true;
 }
 

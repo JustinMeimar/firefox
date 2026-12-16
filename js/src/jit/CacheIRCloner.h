@@ -55,6 +55,12 @@ class MOZ_RAII CacheIRCloner {
     operandIds_[from.id()] = to.id();
   }
 
+  // The writer's operand for an operand of the stub cloned so far.
+  template <typename T>
+  T clonedOperandId(T id) const {
+    return mapOperandId(id);
+  }
+
   using FieldOffsets = Vector<uint32_t, 16, SystemAllocPolicy>;
 
   // Records the offset in the stub of each field it clones, in the order it

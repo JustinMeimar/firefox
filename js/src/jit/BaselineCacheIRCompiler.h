@@ -117,6 +117,8 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
         : stackPushed(stackPushed), exit(exit) {}
   };
   Vector<SideExitPath, 2, SystemAllocPolicy> superStubSideExits_;
+  // The label of a new side exit, or nullptr on OOM.
+  Label* addSuperStubSideExit(uint32_t exit);
 
   Address superStubStackValueAddress(uint32_t belowPeak) const;
   BaseIndex aliasedVarAddress(uint32_t hops, bool isFixed,

@@ -4125,6 +4125,30 @@
     exitIfTrue: BoolImm
     exit: UInt32Imm
 
+# Exits the region to the target of the conditional jump that tests the
+# comparison of the last IC, when the comparison is exitIfTrue.
+- name: SuperStubCompareInt32SideExit
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    op: JSOpImm
+    lhs: Int32Id
+    rhs: Int32Id
+    exitIfTrue: BoolImm
+    exit: UInt32Imm
+
+- name: SuperStubCompareDoubleSideExit
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    op: JSOpImm
+    lhs: NumberId
+    rhs: NumberId
+    exitIfTrue: BoolImm
+    exit: UInt32Imm
+
 # The stack value at belowPeak is in val when the current IC fails.
 - name: SuperStubStackValue
   shared: false
