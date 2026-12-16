@@ -119,8 +119,9 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   Vector<SideExitPath, 2, SystemAllocPolicy> superStubSideExits_;
 
   Address superStubStackValueAddress(uint32_t belowPeak) const;
-  Address aliasedVarAddress(uint32_t hops, uint32_t slot, Register env,
-                            Register scratch);
+  BaseIndex aliasedVarAddress(uint32_t hops, bool isFixed,
+                              uint32_t offsetOffset, Register env,
+                              Register slots, Register offset);
   size_t superStubICOfFailure(size_t index) const;
   [[nodiscard]] bool emitSuperStubFailure(size_t index);
 #ifdef JS_CODEGEN_X64

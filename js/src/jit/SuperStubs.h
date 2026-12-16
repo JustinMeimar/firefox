@@ -98,12 +98,15 @@ class JitCode;
 // the failed code, the Baseline Interpreter discards it and compiles the script
 // again, leaving out the generic regions.
 //
-// The SuperStub of a region is the same for parts with the same CacheIR, but
-// for its fields, whose values the parts and the realm give. So the zone keeps
-// a template for each SuperStub it wrote: its code, and where each of its
-// fields comes from. A SuperFallback for the same ops and parts of the same
-// CacheIR, in any script of the zone, lays out the fields of the template from
-// its parts instead of writing the CacheIR again.
+// The SuperStub of a region is the same for the same ops and parts with the
+// same CacheIR, but for its fields, whose values the parts, the operands of the
+// ops and the realm give. The ops' locals and arguments are fields, so only
+// which of the ops use the same one matters, and the depths of the stack
+// values are counted from the region's peak, which its ops give. So the zone
+// keeps a template for each SuperStub it wrote: its code, and where each of
+// its fields comes from. A SuperFallback for the same ops and parts of the
+// same CacheIR, in any script of the zone and at any stack depth, lays out the
+// fields of the template from its parts instead of writing the CacheIR again.
 
 // The most SuperStubs the chain of a region's IC holds.
 static constexpr size_t SuperStubMaxChainLength = 6;
@@ -225,19 +228,16 @@ struct SuperStubPartField {
   uint32_t offset;
 };
 struct SuperStubGlobalLexicalEnvironment {};
-struct SuperStubScriptString {
+// The local, argument, aliased var, constant or string of an op.
+struct SuperStubOpOperand {
   // The offset of the op from the region's start.
   uint32_t pcDelta;
-};
-struct SuperStubConstant {
-  uint64_t value;
 };
 // The entry of the SuperStub's first IC, which those of its others follow.
 struct SuperStubICEntries {};
 using SuperStubFieldSource =
     mozilla::Variant<SuperStubPartField, SuperStubGlobalLexicalEnvironment,
-                     SuperStubScriptString, SuperStubConstant,
-                     SuperStubICEntries>;
+                     SuperStubOpOperand, SuperStubICEntries>;
 using SuperStubFieldSources =
     Vector<SuperStubFieldSource, 16, SystemAllocPolicy>;
 
@@ -250,9 +250,8 @@ class SuperStubTemplate {
         : stubInfo(stubInfo), code(code) {}
   };
 
-  Vector<jsbytecode, 64, SystemAllocPolicy> bytecode_;
-  uint32_t entryDepth_;
-  uint32_t peakDepth_;
+  // The region's ops, as SuperStubTemplate::Lookup has them.
+  Vector<uint32_t, 0, SystemAllocPolicy> ops_;
   uint32_t firstIC_;
   // The parts from the first IC on, whose code keeps their CacheIR alive.
   Vector<Part, 8, SystemAllocPolicy> parts_;
@@ -262,23 +261,25 @@ class SuperStubTemplate {
 
  public:
   struct Lookup {
-    mozilla::Span<const jsbytecode> bytecode;
-    uint32_t entryDepth;
-    uint32_t peakDepth;
+    // Each op of the region, followed by the operands its code depends on:
+    // for a local or argument the order in which the region first used it,
+    // for an aliased var its hops and whether its slot is fixed, and for a
+    // PopN its count.
+    Vector<uint32_t, 64, SystemAllocPolicy> ops;
     uint32_t firstIC;
     mozilla::Span<ICCacheIRStub* const> parts;
     HashNumber hash;
 
-    Lookup(JSScript* script, const SuperStubRegion& region, uint32_t firstIC,
-           mozilla::Span<ICCacheIRStub* const> parts);
+    Lookup(uint32_t firstIC, mozilla::Span<ICCacheIRStub* const> parts)
+        : firstIC(firstIC), parts(parts) {}
+
+    // Returns false on OOM.
+    [[nodiscard]] bool init(JSScript* script, const SuperStubRegion& region);
   };
 
-  SuperStubTemplate(uint32_t entryDepth, uint32_t peakDepth, uint32_t firstIC,
-                    CacheIRStubInfo* stubInfo, JitCode* code,
+  SuperStubTemplate(uint32_t firstIC, CacheIRStubInfo* stubInfo, JitCode* code,
                     SuperStubFieldSources&& sources)
-      : entryDepth_(entryDepth),
-        peakDepth_(peakDepth),
-        firstIC_(firstIC),
+      : firstIC_(firstIC),
         stubInfo_(stubInfo),
         code_(code),
         sources_(std::move(sources)) {}

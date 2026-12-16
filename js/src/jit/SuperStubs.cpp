@@ -487,6 +487,43 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
   return !makesEntries || icScript->initSuperStubEntries(cx, entryOffsets);
 }
 
+// The value of the field of a SuperStub for the operand of the op.
+static uint64_t OpOperandField(JSScript* script, BytecodeLocation loc) {
+  switch (loc.getOp()) {
+    case JSOp::GetLocal:
+    case JSOp::SetLocal:
+      return uint32_t(BaselineFrame::reverseOffsetOfLocal(loc.local()));
+    case JSOp::GetArg:
+    case JSOp::SetArg:
+      return uint32_t(JitFrameLayout::offsetOfActualArg(loc.arg()));
+    case JSOp::GetAliasedVar:
+    case JSOp::SetAliasedVar: {
+      EnvironmentCoordinate ec(loc.toRawBytecode());
+      if (EnvironmentObject::nonExtensibleIsFixedSlot(ec)) {
+        return NativeObject::getFixedSlotOffset(ec.slot());
+      }
+      return EnvironmentObject::nonExtensibleDynamicSlotIndex(ec) *
+             sizeof(Value);
+    }
+    case JSOp::Zero:
+      return 0;
+    case JSOp::One:
+      return 1;
+    case JSOp::Int8:
+      return uint32_t(loc.getInt8());
+    case JSOp::Uint16:
+      return loc.getUint16();
+    case JSOp::Uint24:
+      return loc.getUint24();
+    case JSOp::Int32:
+      return uint32_t(loc.getInt32());
+    case JSOp::String:
+      return uintptr_t(script->getString(loc.toRawBytecode()));
+    default:
+      MOZ_CRASH("Op without an operand field");
+  }
+}
+
 namespace {
 
 // Writes the CacheIR of a region's SuperStub from the stubs of its ICs. The
@@ -528,9 +565,18 @@ class MOZ_RAII SuperStubBuilder {
     ok_ &= sources_.append(source);
   }
 
-  void pushInt32(uint32_t value) {
-    push(writer_.loadInt32Constant(value).id());
-    recordField(mozilla::AsVariant(SuperStubConstant{value}));
+  void recordOperandField(BytecodeLocation loc) {
+    recordField(mozilla::AsVariant(SuperStubOpOperand{
+        uint32_t(script_->pcToOffset(loc.toRawBytecode())) - regionStart_}));
+  }
+
+  uint32_t operandField(BytecodeLocation loc) {
+    recordOperandField(loc);
+    return uint32_t(OpOperandField(script_, loc));
+  }
+
+  void pushInt32(BytecodeLocation loc) {
+    push(writer_.loadInt32Constant(operandField(loc)).id());
   }
 
   uint32_t belowPeak(uint32_t depth) const {
@@ -551,27 +597,21 @@ class MOZ_RAII SuperStubBuilder {
     ok_ &= stack_.append(StackEntry{None, operand});
   }
 
-  uint32_t loadSlot(uint32_t slot) {
+  uint32_t loadSlot(BytecodeLocation loc, uint32_t slot) {
     for (const SlotOperand& s : slots_) {
       if (s.slot == slot) {
         return s.operand;
       }
     }
-    uint32_t operand =
-        slot < nfixed_ ? writer_.loadBaselineLocal(slot).id()
-                       : writer_.loadBaselineArg(slot - nfixed_).id();
+    uint32_t operand = writer_.loadBaselineFrameSlot(operandField(loc)).id();
     ok_ &= slots_.append(SlotOperand{slot, operand});
     return operand;
   }
 
-  void storeSlot(uint32_t slot) {
+  void storeSlot(BytecodeLocation loc, uint32_t slot) {
     uint32_t operand = operandAt(stack_.length() - 1);
-    auto val = ValOperandId(uint16_t(operand));
-    if (slot < nfixed_) {
-      writer_.storeBaselineLocal(slot, val);
-    } else {
-      writer_.storeBaselineArg(slot - nfixed_, val);
-    }
+    writer_.storeBaselineFrameSlot(operandField(loc),
+                                   ValOperandId(uint16_t(operand)));
     wrote_ = true;
     for (SlotOperand& s : slots_) {
       if (s.slot == slot) {
@@ -593,8 +633,8 @@ class MOZ_RAII SuperStubBuilder {
     for (uint32_t depth = 0; depth < stack_.length(); depth++) {
       StackEntry& entry = stack_[depth];
       if (entry.frameDepth != depth) {
-        writer_.storeBaselineStackValue(
-            belowPeak(depth), ValOperandId(uint16_t(entry.operand)));
+        writer_.storeBaselineStackValue(belowPeak(depth),
+                                        ValOperandId(uint16_t(entry.operand)));
         wrote_ |= depth < entryDepth_;
         entry.frameDepth = depth;
       }
@@ -782,27 +822,32 @@ void SuperStubBuilder::add(BytecodeLocation loc, ICCacheIRStub* stub) {
   JSOp op = loc.getOp();
   switch (op) {
     case JSOp::GetLocal:
-      push(loadSlot(loc.local()));
+      push(loadSlot(loc, loc.local()));
       break;
     case JSOp::GetArg:
-      push(loadSlot(nfixed_ + loc.arg()));
+      push(loadSlot(loc, nfixed_ + loc.arg()));
       break;
     case JSOp::SetLocal:
-      storeSlot(loc.local());
+      storeSlot(loc, loc.local());
       break;
     case JSOp::SetArg:
-      storeSlot(nfixed_ + loc.arg());
+      storeSlot(loc, nfixed_ + loc.arg());
       break;
     case JSOp::GetAliasedVar: {
       EnvironmentCoordinate ec(loc.toRawBytecode());
-      push(writer_.loadBaselineAliasedVar(ec.hops(), ec.slot()).id());
+      push(writer_
+               .loadBaselineAliasedVar(
+                   ec.hops(), EnvironmentObject::nonExtensibleIsFixedSlot(ec),
+                   operandField(loc))
+               .id());
       break;
     }
     case JSOp::SetAliasedVar: {
       EnvironmentCoordinate ec(loc.toRawBytecode());
+      auto val = ValOperandId(uint16_t(operandAt(stack_.length() - 1)));
       writer_.storeBaselineAliasedVar(
-          ec.hops(), ec.slot(),
-          ValOperandId(uint16_t(operandAt(stack_.length() - 1))));
+          ec.hops(), EnvironmentObject::nonExtensibleIsFixedSlot(ec),
+          operandField(loc), val);
       wrote_ = true;
       break;
     }
@@ -853,26 +898,16 @@ void SuperStubBuilder::add(BytecodeLocation loc, ICCacheIRStub* stub) {
       break;
     case JSOp::Zero:
     case JSOp::One:
-      pushInt32(op == JSOp::One);
-      break;
     case JSOp::Int8:
-      pushInt32(uint32_t(loc.getInt8()));
-      break;
     case JSOp::Uint16:
-      pushInt32(loc.getUint16());
-      break;
     case JSOp::Uint24:
-      pushInt32(loc.getUint24());
-      break;
     case JSOp::Int32:
-      pushInt32(uint32_t(loc.getInt32()));
+      pushInt32(loc);
       break;
     case JSOp::String:
-      push(
-          writer_.loadConstantString(script_->getString(loc.toRawBytecode()))
-              .id());
-      recordField(mozilla::AsVariant(SuperStubScriptString{
-          uint32_t(script_->pcToOffset(loc.toRawBytecode())) - regionStart_}));
+      push(writer_.loadConstantString(script_->getString(loc.toRawBytecode()))
+               .id());
+      recordOperandField(loc);
       break;
     default:
       MOZ_CRASH("Unexpected op in a SuperStub region");
@@ -1351,33 +1386,70 @@ static void MakeSuperStubRegionGeneric(JSContext* cx, BaselineFrame* frame,
   }
 }
 
-SuperStubTemplate::Lookup::Lookup(JSScript* script,
-                                  const SuperStubRegion& region,
-                                  uint32_t firstIC,
-                                  mozilla::Span<ICCacheIRStub* const> parts)
-    : entryDepth(region.entryDepth),
-      peakDepth(region.peakDepth),
-      firstIC(firstIC),
-      parts(parts) {
-  jsbytecode* start = script->offsetToPC(region.startOffset);
-  jsbytecode* last = script->offsetToPC(region.lastOffset);
-  bytecode = mozilla::Span<const jsbytecode>(
-      start, last + GetBytecodeLength(last) - start);
-  hash = mozilla::HashBytes(bytecode.data(), bytecode.size());
-  hash = mozilla::AddToHash(hash, entryDepth, peakDepth, firstIC);
+bool SuperStubTemplate::Lookup::init(JSScript* script,
+                                     const SuperStubRegion& region) {
+  Vector<uint32_t, 8, SystemAllocPolicy> slots;
+  auto appendSlot = [&](uint32_t slot) {
+    size_t order = std::find(slots.begin(), slots.end(), slot) - slots.begin();
+    if (order == slots.length() && !slots.append(slot)) {
+      return false;
+    }
+    return ops.append(uint32_t(order));
+  };
+
+  BytecodeLocation last(script, script->offsetToPC(region.lastOffset));
+  for (BytecodeLocation loc(script, script->offsetToPC(region.startOffset));;
+       loc = loc.next()) {
+    JSOp op = loc.getOp();
+    if (!ops.append(uint32_t(op))) {
+      return false;
+    }
+    bool ok = true;
+    switch (op) {
+      case JSOp::GetLocal:
+      case JSOp::SetLocal:
+        ok = appendSlot(loc.local());
+        break;
+      case JSOp::GetArg:
+      case JSOp::SetArg:
+        ok = appendSlot(script->nfixed() + loc.arg());
+        break;
+      case JSOp::GetAliasedVar:
+      case JSOp::SetAliasedVar: {
+        EnvironmentCoordinate ec(loc.toRawBytecode());
+        ok = ops.append(ec.hops()) &&
+             ops.append(EnvironmentObject::nonExtensibleIsFixedSlot(ec));
+        break;
+      }
+      case JSOp::PopN:
+        ok = ops.append(loc.getPopCount());
+        break;
+      default:
+        break;
+    }
+    if (!ok) {
+      return false;
+    }
+    if (loc == last) {
+      break;
+    }
+  }
+
+  hash = mozilla::HashBytes(ops.begin(), ops.length() * sizeof(uint32_t));
+  hash = mozilla::AddToHash(hash, firstIC);
   for (ICCacheIRStub* part : parts) {
     hash = mozilla::AddToHash(hash, part->stubInfo());
   }
+  return true;
 }
 
 bool SuperStubTemplate::match(const UniquePtr<SuperStubTemplate>& entry,
                               const Lookup& lookup) {
   const SuperStubTemplate& tmpl = *entry;
-  if (tmpl.entryDepth_ != lookup.entryDepth ||
-      tmpl.peakDepth_ != lookup.peakDepth || tmpl.firstIC_ != lookup.firstIC ||
+  if (tmpl.firstIC_ != lookup.firstIC ||
       tmpl.parts_.length() != lookup.parts.size() ||
-      !std::equal(tmpl.bytecode_.begin(), tmpl.bytecode_.end(),
-                  lookup.bytecode.begin(), lookup.bytecode.end())) {
+      !std::equal(tmpl.ops_.begin(), tmpl.ops_.end(), lookup.ops.begin(),
+                  lookup.ops.end())) {
     return false;
   }
   for (size_t i = 0; i < lookup.parts.size(); i++) {
@@ -1391,11 +1463,9 @@ bool SuperStubTemplate::match(const UniquePtr<SuperStubTemplate>& entry,
 UniquePtr<SuperStubTemplate> SuperStubTemplate::create(
     const Lookup& lookup, CacheIRStubInfo* stubInfo, JitCode* code,
     SuperStubFieldSources&& sources) {
-  auto tmpl = js::MakeUnique<SuperStubTemplate>(lookup.entryDepth,
-                                            lookup.peakDepth, lookup.firstIC,
-                                            stubInfo, code, std::move(sources));
-  if (!tmpl ||
-      !tmpl->bytecode_.append(lookup.bytecode.data(), lookup.bytecode.size()) ||
+  auto tmpl = js::MakeUnique<SuperStubTemplate>(lookup.firstIC, stubInfo, code,
+                                                std::move(sources));
+  if (!tmpl || !tmpl->ops_.appendAll(lookup.ops) ||
       !tmpl->parts_.reserve(lookup.parts.size())) {
     return nullptr;
   }
@@ -1448,13 +1518,10 @@ static bool LayOutSuperStubFields(JSScript* script,
         [&](const SuperStubGlobalLexicalEnvironment&) -> uint64_t {
           return uintptr_t(&script->global().lexicalEnvironment());
         },
-        [&](const SuperStubScriptString& string) -> uint64_t {
+        [&](const SuperStubOpOperand& operand) -> uint64_t {
           jsbytecode* pc =
-              script->offsetToPC(region.startOffset + string.pcDelta);
-          return uintptr_t(script->getString(pc));
-        },
-        [&](const SuperStubConstant& constant) -> uint64_t {
-          return constant.value;
+              script->offsetToPC(region.startOffset + operand.pcDelta);
+          return OpOperandField(script, BytecodeLocation(script, pc));
         },
         [&](const SuperStubICEntries&) -> uint64_t {
           return uintptr_t(entries);
@@ -1578,7 +1645,10 @@ static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
   // same CacheIR, or else is written and becomes a template.
   mozilla::Span<ICCacheIRStub* const> taken =
       parts.Subspan(firstIC, endIC - firstIC);
-  SuperStubTemplate::Lookup lookup(script, region, firstIC, taken);
+  SuperStubTemplate::Lookup lookup(firstIC, taken);
+  if (!lookup.init(script, region)) {
+    return false;
+  }
   SuperStubTemplateSet& templates = cx->zone()->jitZone()->superStubTemplates();
   SuperStubTemplateSet::AddPtr tmpl = templates.lookupForAdd(lookup);
   CacheIRWriter writer(cx);

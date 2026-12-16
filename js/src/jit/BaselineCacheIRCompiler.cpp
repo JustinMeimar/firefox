@@ -475,51 +475,32 @@ bool BaselineCacheIRCompiler::emitSuperStubAfterCalls() {
   return true;
 }
 
-bool BaselineCacheIRCompiler::emitLoadBaselineLocal(ValOperandId resultId,
-                                                    uint32_t index) {
+bool BaselineCacheIRCompiler::emitLoadBaselineFrameSlot(ValOperandId resultId,
+                                                        uint32_t offsetOffset) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
   ValueOperand result = allocator.defineValueRegister(masm, resultId);
-  masm.loadValue(
-      Address(baselineFrameReg(), BaselineFrame::reverseOffsetOfLocal(index)),
-      result);
+  Register offset = result.scratchReg();
+  masm.load32SignExtendToPtr(stubAddress(offsetOffset), offset);
+  masm.loadValue(BaseIndex(baselineFrameReg(), offset, TimesOne), result);
   return true;
 }
 
-bool BaselineCacheIRCompiler::emitStoreBaselineLocal(uint32_t index,
-                                                     ValOperandId valId) {
+bool BaselineCacheIRCompiler::emitStoreBaselineFrameSlot(uint32_t offsetOffset,
+                                                         ValOperandId valId) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
   ConstantOrRegister val = allocator.useConstantOrRegister(masm, valId);
-  masm.storeConstantOrRegister(
-      val,
-      Address(baselineFrameReg(), BaselineFrame::reverseOffsetOfLocal(index)));
-  return true;
-}
-
-bool BaselineCacheIRCompiler::emitLoadBaselineArg(ValOperandId resultId,
-                                                  uint32_t index) {
-  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
-  ValueOperand result = allocator.defineValueRegister(masm, resultId);
-  masm.loadValue(
-      Address(baselineFrameReg(), JitFrameLayout::offsetOfActualArg(index)),
-      result);
-  return true;
-}
-
-bool BaselineCacheIRCompiler::emitStoreBaselineArg(uint32_t index,
-                                                   ValOperandId valId) {
-  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
-  ConstantOrRegister val = allocator.useConstantOrRegister(masm, valId);
-  masm.storeConstantOrRegister(
-      val,
-      Address(baselineFrameReg(), JitFrameLayout::offsetOfActualArg(index)));
+  AutoScratchRegister offset(allocator, masm);
+  masm.load32SignExtendToPtr(stubAddress(offsetOffset), offset);
+  masm.storeConstantOrRegister(val,
+                               BaseIndex(baselineFrameReg(), offset, TimesOne));
   return true;
 }
 
 // The address of an aliased var, which also loads its environment for the
-// post barrier of a store.
-Address BaselineCacheIRCompiler::aliasedVarAddress(uint32_t hops,
-                                                   uint32_t slot, Register env,
-                                                   Register scratch) {
+// post barrier of a store. The slots may be in the environment's register.
+BaseIndex BaselineCacheIRCompiler::aliasedVarAddress(
+    uint32_t hops, bool isFixed, uint32_t offsetOffset, Register env,
+    Register slots, Register offset) {
   masm.loadPtr(Address(baselineFrameReg(),
                        BaselineFrame::reverseOffsetOfEnvironmentChain()),
                env);
@@ -527,36 +508,37 @@ Address BaselineCacheIRCompiler::aliasedVarAddress(uint32_t hops,
     masm.unboxObject(
         Address(env, EnvironmentObject::offsetOfEnclosingEnvironment()), env);
   }
-
-  EnvironmentCoordinate ec;
-  ec.setSlot(slot);
-  if (EnvironmentObject::nonExtensibleIsFixedSlot(ec)) {
-    return Address(env, NativeObject::getFixedSlotOffset(slot));
+  masm.load32(stubAddress(offsetOffset), offset);
+  if (isFixed) {
+    return BaseIndex(env, offset, TimesOne);
   }
-  masm.loadPtr(Address(env, NativeObject::offsetOfSlots()), scratch);
-  return Address(scratch, EnvironmentObject::nonExtensibleDynamicSlotIndex(ec) *
-                              sizeof(Value));
+  masm.loadPtr(Address(env, NativeObject::offsetOfSlots()), slots);
+  return BaseIndex(slots, offset, TimesOne);
 }
 
-bool BaselineCacheIRCompiler::emitLoadBaselineAliasedVar(ValOperandId resultId,
-                                                         uint32_t hops,
-                                                         uint32_t slot) {
+bool BaselineCacheIRCompiler::emitLoadBaselineAliasedVar(
+    ValOperandId resultId, uint32_t hops, bool isFixed, uint32_t offsetOffset) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
   ValueOperand result = allocator.defineValueRegister(masm, resultId);
-  Register scratch = result.scratchReg();
-  masm.loadValue(aliasedVarAddress(hops, slot, scratch, scratch), result);
+  AutoScratchRegister offset(allocator, masm);
+  Register env = result.scratchReg();
+  masm.loadValue(
+      aliasedVarAddress(hops, isFixed, offsetOffset, env, env, offset), result);
   return true;
 }
 
 bool BaselineCacheIRCompiler::emitStoreBaselineAliasedVar(uint32_t hops,
-                                                          uint32_t slot,
+                                                          bool isFixed,
+                                                          uint32_t offsetOffset,
                                                           ValOperandId valId) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
   ValueOperand val = allocator.useValueRegister(masm, valId);
   AutoScratchRegister env(allocator, masm);
   AutoScratchRegister scratch(allocator, masm);
+  AutoScratchRegister offset(allocator, masm);
 
-  Address binding = aliasedVarAddress(hops, slot, env, scratch);
+  BaseIndex binding =
+      aliasedVarAddress(hops, isFixed, offsetOffset, env, scratch, offset);
   EmitPreBarrier(masm, binding, MIRType::Value);
   masm.storeValue(val, binding);
   emitPostBarrierSlot(env, val, scratch);

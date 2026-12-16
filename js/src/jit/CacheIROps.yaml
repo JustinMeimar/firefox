@@ -4038,40 +4038,25 @@
 
 # The ops below only appear in SuperStubs, which read and write the Baseline
 # frame of the region they run directly.
-- name: LoadBaselineLocal
+# A local or argument of the frame, at the offset from its frame pointer.
+- name: LoadBaselineFrameSlot
   shared: false
   transpile: false
   cost_estimate: 1
   args:
     result: ValId
-    index: UInt32Imm
+    offset: RawInt32Field
 
-- name: StoreBaselineLocal
+- name: StoreBaselineFrameSlot
   shared: false
   transpile: false
   cost_estimate: 1
   args:
-    index: UInt32Imm
+    offset: RawInt32Field
     val: ValId
 
-- name: LoadBaselineArg
-  shared: false
-  transpile: false
-  cost_estimate: 1
-  args:
-    result: ValId
-    index: UInt32Imm
-
-- name: StoreBaselineArg
-  shared: false
-  transpile: false
-  cost_estimate: 1
-  args:
-    index: UInt32Imm
-    val: ValId
-
-# The binding of an aliased var, in a slot of the environment hops up the
-# frame's environment chain.
+# The binding of an aliased var, in the environment hops up the frame's
+# environment chain, at the offset into its fixed or dynamic slots.
 - name: LoadBaselineAliasedVar
   shared: false
   transpile: false
@@ -4079,7 +4064,8 @@
   args:
     result: ValId
     hops: UInt32Imm
-    slot: UInt32Imm
+    isFixed: BoolImm
+    offset: RawInt32Field
 
 - name: StoreBaselineAliasedVar
   shared: false
@@ -4087,7 +4073,8 @@
   cost_estimate: 4
   args:
     hops: UInt32Imm
-    slot: UInt32Imm
+    isFixed: BoolImm
+    offset: RawInt32Field
     val: ValId
 
 # Stack values count their depth down from the region's peak, which the
