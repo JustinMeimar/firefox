@@ -63,12 +63,14 @@ class JitCode;
 // wherever a compile plans them. The chain of a region's IC runs the region
 // from that IC, the region's site calling that of its first.
 //
-// A SuperStub failing a guard of an IC before it wrote the frame or the heap
-// goes to the next stub of its chain, like any stub. One failing after a write
-// writes the stack values the region changed to the frame and jumps to the
-// chain of the IC, which takes the stack from the frame. Every SuperStub of
-// the region failing at the IC shares that chain, so the rest of the region
-// runs in the SuperStubs of the stubs it ran before.
+// A SuperStub failing a guard of its first IC before it wrote the frame or the
+// heap goes to the next stub of its chain, like any stub. One failing a later
+// IC, or after a write, writes the stack values the region changed to the
+// frame and jumps to the chain of the IC, which takes the stack from the
+// frame. Every SuperStub of the region failing at the IC shares that chain, so
+// the rest of the region runs in the SuperStubs of the stubs it ran before,
+// and the region's chains grow by the ICs whose stubs vary instead of by every
+// combination of them.
 //
 // The stub of an IC can make calls, which may collect garbage and clobber
 // every register. The SuperStub writes the stack values the region changed to

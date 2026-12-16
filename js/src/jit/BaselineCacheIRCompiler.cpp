@@ -281,8 +281,8 @@ JitCode* BaselineCacheIRCompiler::compile() {
   perfSpewer_.recordOffset(masm, "FailurePath");
 
   for (size_t i = 0; i < failurePaths.length(); i++) {
-    // Failures of a SuperStub after it wrote the frame or the heap can't go
-    // to the next stub, but enter the chain of their IC.
+    // Failures of a SuperStub past its first IC, or after it wrote the frame
+    // or the heap, enter the chain of their IC instead of the next stub.
     if (!superStubFailures_.empty() &&
         !superStubFailsToNextStub_[superStubICOfFailure(i)]) {
       if (!emitSuperStubFailure(i)) {

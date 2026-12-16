@@ -699,7 +699,7 @@ class MOZ_RAII SuperStubBuilder {
 }  // namespace
 
 void SuperStubBuilder::startIC(StackOperands& changed) {
-  writer_.superStubIC(!wrote_);
+  writer_.superStubIC(numICs_ == 0 && !wrote_);
   for (uint32_t depth = 0; depth < stack_.length(); depth++) {
     if (stack_[depth].frameDepth == depth) {
       continue;
