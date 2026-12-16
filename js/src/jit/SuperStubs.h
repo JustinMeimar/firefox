@@ -156,11 +156,12 @@ bool SuperStubsEnabled();
     mozilla::Span<const SuperStubRegion> regions);
 
 // The warm-up count at which the Baseline code of a script gives it a SuperStub
-// hint, a hundred warm-ups past those of a compile that wasn't eager.
+// hint, twice the runs by which a region is hot past those of a compile that
+// wasn't eager, so that a region running on every other warm-up is hot.
 uint32_t SuperStubHintWarmUpCount();
 
 // The runs by which a region is hot when its script gets a SuperStub hint.
-static constexpr uint32_t SuperStubHotRegionRuns = 50;
+static constexpr uint32_t SuperStubHotRegionRuns = 100;
 
 // Plans the regions of a Baseline compile of the script from its bytecode,
 // leaving out those its hints rule out. Sets recordsHint if the code should

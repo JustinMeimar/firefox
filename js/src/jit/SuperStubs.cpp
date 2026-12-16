@@ -401,7 +401,7 @@ static ICCacheIRStub* FirstTakeableStub(ICEntry& entry, jsbytecode* pc,
 }
 
 uint32_t jit::SuperStubHintWarmUpCount() {
-  return JitOptions.baselineJitWarmUpThreshold + 100;
+  return JitOptions.baselineJitWarmUpThreshold + 2 * SuperStubHotRegionRuns;
 }
 
 bool jit::RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
@@ -413,8 +413,16 @@ bool jit::RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
   script->baselineScript()->forEachSuperStubRegion(
       [&](const SuperStubRegion& region) {
         uint32_t entryIndex = icScript->superStubEntryIndex(region.startOffset);
-        ICEntry& entry = icScript->icEntry(entryIndex);
-        if (entry.firstStub()->enteredCount() >= SuperStubHotRegionRuns) {
+        // A run failing on to the next stub of the chain counts again.
+        uint32_t runs = 0;
+        for (ICStub* stub = icScript->icEntry(entryIndex).firstStub();;
+             stub = stub->toCacheIRStub()->next()) {
+          runs += stub->enteredCount();
+          if (stub->isFallback()) {
+            break;
+          }
+        }
+        if (runs >= SuperStubHotRegionRuns) {
           jitHints->setHotSuperStubRegion(script, region.startOffset);
         }
       });
