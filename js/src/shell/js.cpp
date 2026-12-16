@@ -13160,6 +13160,10 @@ bool InitOptionParser(OptionParser& op) {
       !op.addBoolOption('\0', "super-stubs",
                         "Call one stub for each region of Baseline ops with "
                         "several ICs (default: off)") ||
+      !op.addIntOption('\0', "super-stub-min-ics", "COUNT",
+                       "Give a SuperStub only to regions with at least COUNT "
+                       "ICs (default: 2)",
+                       -1) ||
       !op.addStringOption('\0', "ion-offthread-compile", "on/off",
                           "Compile Ion scripts offthread (default: on)") ||
       !op.addStringOption('\0', "ion-parallel-compile", "on/off",
@@ -14381,6 +14385,9 @@ bool SetContextJITOptions(JSContext* cx, const OptionParser& op) {
 
   if (op.getBoolOption("super-stubs")) {
     jit::JitOptions.superStubs = true;
+  }
+  if (int32_t minICs = op.getIntOption("super-stub-min-ics"); minICs >= 0) {
+    jit::JitOptions.superStubMinICs = minICs;
   }
 
   if (const char* str = op.getStringOption("baseline-batching")) {

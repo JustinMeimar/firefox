@@ -176,6 +176,9 @@ DefaultJitOptions::DefaultJitOptions() {
   // Whether Baseline code calls one stub for a region of ops with several ICs.
   SET_DEFAULT(superStubs, false);
 
+  // The fewest ICs a region of Baseline ops needs to get a SuperStub.
+  SET_DEFAULT(superStubMinICs, 2);
+
   // Whether Warp should use ICs instead of transpiling Baseline CacheIR.
   SET_DEFAULT(forceInlineCaches, false);
 

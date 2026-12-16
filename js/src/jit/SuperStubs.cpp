@@ -289,7 +289,8 @@ template <typename F>
   uint32_t numICs = 0;
   uint32_t numOps = 0;
   auto endRegion = [&]() {
-    bool ok = numICs < 2 || visit(start, last, numICs);
+    bool ok =
+        numICs < JitOptions.superStubMinICs || visit(start, last, numICs);
     start = nullptr;
     return ok;
   };
