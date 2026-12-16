@@ -825,6 +825,31 @@ class MOZ_RAII CacheIRCompiler {
   }
 
  private:
+  // The rarely run ends of barriers, which Baseline stubs emit after their
+  // failure paths so that the code they run stays dense.
+  struct ColdPreBarrier {
+    NonAssertingLabel entry;
+    NonAssertingLabel rejoin;
+    mozilla::Variant<Address, BaseIndex> address;
+    MIRType type;
+
+    ColdPreBarrier(const Address& address, MIRType type)
+        : address(mozilla::AsVariant(address)), type(type) {}
+    ColdPreBarrier(const BaseIndex& address, MIRType type)
+        : address(mozilla::AsVariant(address)), type(type) {}
+  };
+  struct ColdPostBarrier {
+    NonAssertingLabel entry;
+    NonAssertingLabel rejoin;
+    Register obj;
+    Register scratch;
+
+    ColdPostBarrier(Register obj, Register scratch)
+        : obj(obj), scratch(scratch) {}
+  };
+  Vector<ColdPreBarrier, 4, SystemAllocPolicy> coldPreBarriers_;
+  Vector<ColdPostBarrier, 4, SystemAllocPolicy> coldPostBarriers_;
+
   void emitPostBarrierShared(Register obj, const ConstantOrRegister& val,
                              Register scratch, Register maybeIndex);
 
@@ -834,6 +859,10 @@ class MOZ_RAII CacheIRCompiler {
   }
 
  protected:
+  template <typename T>
+  void emitPreBarrier(const T& address, MIRType type);
+  void emitColdBarriers();
+
   template <typename T>
   void emitPostBarrierSlot(Register obj, const T& val, Register scratch) {
     emitPostBarrierShared(obj, val, scratch, InvalidReg);

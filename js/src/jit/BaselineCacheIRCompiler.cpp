@@ -299,6 +299,8 @@ JitCode* BaselineCacheIRCompiler::compile() {
     EmitStubGuardFailure(masm);
   }
 
+  emitColdBarriers();
+
   perfSpewer_.endRecording();
 
   Linker linker(masm);
@@ -539,7 +541,7 @@ bool BaselineCacheIRCompiler::emitStoreBaselineAliasedVar(uint32_t hops,
 
   BaseIndex binding =
       aliasedVarAddress(hops, isFixed, offsetOffset, env, scratch, offset);
-  EmitPreBarrier(masm, binding, MIRType::Value);
+  emitPreBarrier(binding, MIRType::Value);
   masm.storeValue(val, binding);
   emitPostBarrierSlot(env, val, scratch);
   return true;
@@ -1245,12 +1247,12 @@ bool BaselineCacheIRCompiler::emitStoreSlotShared(bool isFixed,
 
   if (isFixed) {
     BaseIndex slot(obj, scratch1, TimesOne);
-    EmitPreBarrier(masm, slot, MIRType::Value);
+    emitPreBarrier(slot, MIRType::Value);
     masm.storeValue(val, slot);
   } else {
     masm.loadPtr(Address(obj, NativeObject::offsetOfSlots()), scratch2.ref());
     BaseIndex slot(scratch2.ref(), scratch1, TimesOne);
-    EmitPreBarrier(masm, slot, MIRType::Value);
+    emitPreBarrier(slot, MIRType::Value);
     masm.storeValue(val, slot);
   }
 

@@ -2707,7 +2707,7 @@ bool CacheIRCompiler::emitStoreFixedSlotFromOffset(ObjOperandId objId,
   ValueOperand val = allocator.useValueRegister(masm, rhsId);
 
   BaseIndex slot(obj, offset, TimesOne);
-  EmitPreBarrier(masm, slot, MIRType::Value);
+  emitPreBarrier(slot, MIRType::Value);
 
   masm.storeValue(val, slot);
 
@@ -2729,7 +2729,7 @@ bool CacheIRCompiler::emitStoreDynamicSlotFromOffset(ObjOperandId objId,
 
   masm.loadPtr(Address(obj, NativeObject::offsetOfSlots()), slots);
   BaseIndex slot(slots, offset, TimesOne);
-  EmitPreBarrier(masm, slot, MIRType::Value);
+  emitPreBarrier(slot, MIRType::Value);
   masm.storeValue(val, slot);
 
   emitPostBarrierSlot(obj, val, /*scratch=*/slots);
@@ -7400,7 +7400,7 @@ bool CacheIRCompiler::emitStoreDenseElement(ObjOperandId objId,
   }
 
   // Perform the store.
-  EmitPreBarrier(masm, element, MIRType::Value);
+  emitPreBarrier(element, MIRType::Value);
   EmitStoreDenseElement(masm, val, element);
 
   emitPostBarrierElement(obj, val, scratch, index);
@@ -7487,7 +7487,7 @@ bool CacheIRCompiler::emitStoreDenseElementHole(ObjOperandId objId,
     masm.spectreBoundsCheck32(index, initLength, spectreTemp, failure->label());
   }
 
-  EmitPreBarrier(masm, element, MIRType::Value);
+  emitPreBarrier(element, MIRType::Value);
 
   masm.bind(&storeSkipPreBarrier);
   EmitStoreDenseElement(masm, val, element);
@@ -8429,7 +8429,7 @@ bool CacheIRCompiler::emitStoreFixedSlotUndefinedResult(ObjOperandId objId,
   emitLoadStubField(offset, scratch);
 
   BaseIndex slot(obj, scratch, TimesOne);
-  EmitPreBarrier(masm, slot, MIRType::Value);
+  emitPreBarrier(slot, MIRType::Value);
   masm.storeValue(val, slot);
   emitPostBarrierSlot(obj, val, scratch);
 
@@ -9250,6 +9250,52 @@ bool CacheIRCompiler::emitBreakpoint() {
   return true;
 }
 
+template <typename T>
+void CacheIRCompiler::emitPreBarrier(const T& address, MIRType type) {
+#ifdef JS_CODEGEN_X64
+  if (isBaseline() && coldPreBarriers_.emplaceBack(address, type)) {
+    ColdPreBarrier& cold = coldPreBarriers_.back();
+    masm.branchTestNeedsMarkingBarrier(Assembler::NonZero, &cold.entry);
+    masm.bind(&cold.rejoin);
+    return;
+  }
+#endif
+  EmitPreBarrier(masm, address, type);
+}
+
+template void CacheIRCompiler::emitPreBarrier(const Address& address,
+                                              MIRType type);
+template void CacheIRCompiler::emitPreBarrier(const BaseIndex& address,
+                                              MIRType type);
+
+void CacheIRCompiler::emitColdBarriers() {
+#ifdef JS_CODEGEN_X64
+  for (ColdPreBarrier& cold : coldPreBarriers_) {
+    masm.bind(&cold.entry);
+    cold.address.match(
+        [&](const auto& address) {
+          masm.unguardedCallPreBarrier(address, cold.type);
+        });
+    masm.jump(&cold.rejoin);
+  }
+
+  auto* lastCellAddr = cx_->runtime()->gc.addressOfLastBufferedWholeCell();
+  for (ColdPostBarrier& cold : coldPostBarriers_) {
+    masm.bind(&cold.entry);
+    masm.branchPtrInNurseryChunk(Assembler::Equal, cold.obj, cold.scratch,
+                                 &cold.rejoin);
+    masm.branchPtr(Assembler::Equal, AbsoluteAddress(lastCellAddr), cold.obj,
+                   &cold.rejoin);
+    masm.push(cold.obj);
+    masm.call(cx_->runtime()->jitRuntime()->postBarrier());
+    masm.addToStackPtr(Imm32(sizeof(uintptr_t)));
+    masm.jump(&cold.rejoin);
+  }
+#else
+  MOZ_ASSERT(coldPreBarriers_.empty() && coldPostBarriers_.empty());
+#endif
+}
+
 void CacheIRCompiler::emitPostBarrierShared(Register obj,
                                             const ConstantOrRegister& val,
                                             Register scratch,
@@ -9266,6 +9312,22 @@ void CacheIRCompiler::emitPostBarrierShared(Register obj,
   if (reg.hasTyped() && !NeedsPostBarrier(reg.type())) {
     return;
   }
+
+#ifdef JS_CODEGEN_X64
+  if (maybeIndex == InvalidReg && isBaseline() &&
+      coldPostBarriers_.emplaceBack(obj, scratch)) {
+    ColdPostBarrier& cold = coldPostBarriers_.back();
+    if (reg.hasValue()) {
+      masm.branchValueIsNurseryCell(Assembler::Equal, reg.valueReg(), scratch,
+                                    &cold.entry);
+    } else {
+      masm.branchPtrInNurseryChunk(Assembler::Equal, reg.typedReg().gpr(),
+                                   scratch, &cold.entry);
+    }
+    masm.bind(&cold.rejoin);
+    return;
+  }
+#endif
 
   Label skipBarrier;
   if (reg.hasValue()) {
