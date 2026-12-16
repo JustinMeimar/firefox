@@ -428,9 +428,17 @@ void BaselineCacheIRCompiler::emitSuperStubStackValues(
   auto stackAddress = [&](uint32_t offset) {
     return Address(masm.getStackPointer(), stackPushed - offset);
   };
-  auto storeHighTag = [&](JSValueType type, const Address& dest) {
-    masm.store32(Imm32(int32_t(JSVAL_TYPE_TO_SHIFTED_TAG(type) >> 32)),
-                 Address(dest.base, dest.offset + sizeof(int32_t)));
+  auto highTag = [](JSValueType type) {
+    return Imm32(int32_t(JSVAL_TYPE_TO_SHIFTED_TAG(type) >> 32));
+  };
+  auto highWord = [](const Address& dest) {
+    return Address(dest.base, dest.offset + sizeof(int32_t));
+  };
+  // Boxing in place avoids materializing the tag in a register.
+  auto storeBoxed = [&](JSValueType type, Register payload,
+                        const Address& dest) {
+    masm.storePtr(payload, dest);
+    masm.or32(highTag(type), highWord(dest));
   };
   auto isInt32Sized = [](JSValueType type) {
     return type == JSVAL_TYPE_INT32 || type == JSVAL_TYPE_BOOLEAN;
@@ -449,9 +457,9 @@ void BaselineCacheIRCompiler::emitSuperStubStackValues(
       case OperandLocation::PayloadReg:
         if (isInt32Sized(loc.payloadType())) {
           masm.store32(loc.payloadReg(), dest);
-          storeHighTag(loc.payloadType(), dest);
+          masm.store32(highTag(loc.payloadType()), highWord(dest));
         } else {
-          masm.storeValue(loc.payloadType(), loc.payloadReg(), dest);
+          storeBoxed(loc.payloadType(), loc.payloadReg(), dest);
         }
         break;
       case OperandLocation::Constant:
@@ -478,10 +486,10 @@ void BaselineCacheIRCompiler::emitSuperStubStackValues(
         if (isInt32Sized(loc.payloadType())) {
           masm.load32(stackAddress(loc.payloadStack()), temp);
           masm.store32(temp, dest);
-          storeHighTag(loc.payloadType(), dest);
+          masm.store32(highTag(loc.payloadType()), highWord(dest));
         } else {
           masm.loadPtr(stackAddress(loc.payloadStack()), temp);
-          masm.storeValue(loc.payloadType(), temp, dest);
+          storeBoxed(loc.payloadType(), temp, dest);
         }
         break;
       case OperandLocation::ValueStack:
