@@ -180,12 +180,6 @@ class MOZ_STATIC_CLASS SuperStubFormTable {
     set(JSOp::Ge, SuperStubForm::Result);
     set(JSOp::GetProp, SuperStubForm::Result);
     set(JSOp::GetElem, SuperStubForm::Result);
-    set(JSOp::In, SuperStubForm::Result);
-    set(JSOp::HasOwn, SuperStubForm::Result);
-    set(JSOp::Instanceof, SuperStubForm::Result);
-    set(JSOp::Typeof, SuperStubForm::Result);
-    set(JSOp::TypeofExpr, SuperStubForm::Result);
-    set(JSOp::TypeofEq, SuperStubForm::Result);
     set(JSOp::GetGName, SuperStubForm::GlobalResult);
     set(JSOp::SetProp, SuperStubForm::StoreLast);
     set(JSOp::StrictSetProp, SuperStubForm::StoreLast);
@@ -228,9 +222,6 @@ bool jit::SuperStubOpPushesBoolean(JSOp op) {
     case JSOp::Le:
     case JSOp::Gt:
     case JSOp::Ge:
-    case JSOp::In:
-    case JSOp::HasOwn:
-    case JSOp::Instanceof:
       return true;
     default:
       return false;
@@ -1194,35 +1185,6 @@ static bool RunSuperStubOp(JSContext* cx, BaselineFrame* frame,
       rhs = slot(-1);
       ok = DoGetElemFallback(cx, frame, stub, lhs, rhs, &result);
       numPopped = 2;
-      break;
-    case JSOp::In:
-      lhs = slot(-2);
-      rhs = slot(-1);
-      ok = DoInFallback(cx, frame, stub, lhs, rhs, &result);
-      numPopped = 2;
-      break;
-    case JSOp::HasOwn:
-      lhs = slot(-2);
-      rhs = slot(-1);
-      ok = DoHasOwnFallback(cx, frame, stub, lhs, rhs, &result);
-      numPopped = 2;
-      break;
-    case JSOp::Instanceof:
-      lhs = slot(-2);
-      rhs = slot(-1);
-      ok = DoInstanceOfFallback(cx, frame, stub, lhs, rhs, &result);
-      numPopped = 2;
-      break;
-    case JSOp::Typeof:
-    case JSOp::TypeofExpr:
-      lhs = slot(-1);
-      ok = DoTypeOfFallback(cx, frame, stub, lhs, &result);
-      numPopped = 1;
-      break;
-    case JSOp::TypeofEq:
-      lhs = slot(-1);
-      ok = DoTypeOfEqFallback(cx, frame, stub, lhs, &result);
-      numPopped = 1;
       break;
     case JSOp::GetGName: {
       RootedObject env(cx, &script->global().lexicalEnvironment());
