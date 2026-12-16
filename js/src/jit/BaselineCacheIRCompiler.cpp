@@ -337,7 +337,9 @@ bool BaselineCacheIRCompiler::emitSuperStubFailure(size_t index) {
   masm.bind(failure.label());
 #ifdef JS_CODEGEN_X64
   emitSuperStubStackValues(failure, valuesStart, valuesEnd);
-  masm.addToStackPtr(Imm32(failure.stackPushed()));
+  if (failure.stackPushed()) {
+    masm.addToStackPtr(Imm32(failure.stackPushed()));
+  }
   masm.loadPtr(stubAddress(*superStubICEntriesOffset_), ICStubReg);
   masm.loadPtr(Address(ICStubReg, ic * sizeof(ICEntry) +
                                       ICEntry::offsetOfFirstStub()),
