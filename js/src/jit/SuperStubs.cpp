@@ -109,8 +109,8 @@ bool jit::InitSuperStubRegions(JSContext* cx, JSScript* script,
 
 // The most ICs and ops of a region, so that its SuperStub likely fits in the
 // operand ids and stub data a stub can have.
-static constexpr uint32_t SuperStubMaxICs = 8;
-static constexpr uint32_t SuperStubMaxOps = 48;
+static constexpr uint32_t SuperStubMaxICs = 32;
+static constexpr uint32_t SuperStubMaxOps = 96;
 
 class MOZ_STATIC_CLASS SuperStubFormTable {
   SuperStubForm table_[JSOP_LIMIT] = {};
