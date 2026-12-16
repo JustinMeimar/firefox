@@ -517,6 +517,14 @@ bool BaselineCacheIRCompiler::emitSuperStubUnfilledIC() {
   return true;
 }
 
+bool BaselineCacheIRCompiler::emitSuperStubCallingOp(uint32_t pcDelta) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  masm.storePtr(ImmWord(pcDelta),
+                Address(baselineFrameReg(),
+                        BaselineFrame::reverseOffsetOfSuperStubPcDelta()));
+  return true;
+}
+
 bool BaselineCacheIRCompiler::emitSuperStubAfterCalls() {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
   allocator.discardOperands(masm, BaselineICAvailableGeneralRegs(0));

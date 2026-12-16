@@ -741,6 +741,8 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
   if (makesCalls) {
     storeStack();
     forgetOperands();
+    writer_.superStubCallingOp(
+        uint32_t(script_->pcToOffset(loc.toRawBytecode())) - regionStart_);
   }
 
   StackOperands changed;
@@ -1873,6 +1875,8 @@ bool jit::DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
         opStub = icScript->fallbackStubForICEntry(opEntry);
       }
       ICCacheIRStub* part = nullptr;
+      frame->setSuperStubPcDelta(loc.bytecodeToOffset(script) -
+                                 region.startOffset);
       if (!RunSuperStubOp(cx, frame, loc, opStub, &depth, &part, &exited)) {
         return false;
       }

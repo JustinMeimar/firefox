@@ -151,9 +151,18 @@ void JSJitFrameIter::baselineScriptAndPc(JSScript** scriptRes,
   // There must be a BaselineScript with a RetAddrEntry for the current return
   // address.
   uint8_t* retAddr = resumePCinCurrentFrame();
+  BaselineScript* baselineScript = script->baselineScript();
   const RetAddrEntry& entry =
-      script->baselineScript()->retAddrEntryFromReturnAddress(retAddr);
+      baselineScript->retAddrEntryFromReturnAddress(retAddr);
   *pcRes = entry.pc(script);
+
+  // The IC of a SuperStub site runs every op of its region.
+  if (entry.kind() == RetAddrEntry::Kind::IC &&
+      baselineScript->hasSuperStubSiteAt(entry.pcOffset())) {
+    MOZ_ASSERT(entry.pcOffset() + baselineFrame()->superStubPcDelta() <=
+               baselineScript->superStubRegion(entry.pcOffset()).lastOffset);
+    *pcRes += baselineFrame()->superStubPcDelta();
+  }
 }
 
 Value* JSJitFrameIter::actualArgs() const { return jsFrame()->actualArgs(); }

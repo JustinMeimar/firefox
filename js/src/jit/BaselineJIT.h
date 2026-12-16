@@ -312,6 +312,10 @@ class alignas(uintptr_t) BaselineScript final
   [[nodiscard]] bool initSuperStubRegions(
       mozilla::Span<const SuperStubRegion> regions);
   const SuperStubRegion& superStubRegion(uint32_t pcOffset) const;
+  bool hasSuperStubSiteAt(uint32_t startOffset) const {
+    SuperStubSite* site = maybeSuperStubSite(startOffset);
+    return site && site->region.startOffset == startOffset;
+  }
   template <typename F>
   void forEachSuperStubRegion(F f) const {
     for (const SuperStubSite& site : superStubSites_) {

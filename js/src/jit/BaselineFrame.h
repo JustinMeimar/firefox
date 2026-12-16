@@ -63,7 +63,12 @@ class BaselineFrame {
   // isRealmIndependent().
   JSScript* interpreterScript_;
   // The fields below are only valid if RUNNING_IN_INTERPRETER.
-  jsbytecode* interpreterPC_;
+  union {
+    jsbytecode* interpreterPC_;
+    // Otherwise, at a SuperStub site, the offset from the region's start of
+    // the last op to make calls.
+    uintptr_t superStubPcDelta_;
+  };
   ICEntry* interpreterICEntry_;
 
   JSObject* envChain_;        // Environment chain (always initialized).
@@ -268,6 +273,15 @@ class BaselineFrame {
     return interpreterPC_;
   }
 
+  uint32_t superStubPcDelta() const {
+    MOZ_ASSERT(!runningInInterpreter());
+    return uint32_t(superStubPcDelta_);
+  }
+  void setSuperStubPcDelta(uint32_t delta) {
+    MOZ_ASSERT(!runningInInterpreter());
+    superStubPcDelta_ = delta;
+  }
+
   ICEntry* interpreterICEntry() const {
     MOZ_ASSERT(runningInInterpreter());
     return interpreterICEntry_;
@@ -408,6 +422,9 @@ class BaselineFrame {
   }
   static int reverseOffsetOfInterpreterPC() {
     return -int(Size()) + offsetof(BaselineFrame, interpreterPC_);
+  }
+  static int reverseOffsetOfSuperStubPcDelta() {
+    return -int(Size()) + offsetof(BaselineFrame, superStubPcDelta_);
   }
   static int reverseOffsetOfInterpreterICEntry() {
     return -int(Size()) + offsetof(BaselineFrame, interpreterICEntry_);

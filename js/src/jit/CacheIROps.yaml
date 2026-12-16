@@ -4166,6 +4166,15 @@
   cost_estimate: 0
   args:
 
+# Precedes the ops of an IC that may make calls, whose op is pcDelta past the
+# region's start, so the frame gives that op as its pc.
+- name: SuperStubCallingOp
+  shared: false
+  transpile: false
+  cost_estimate: 1
+  args:
+    pcDelta: UInt32Imm
+
 # Follows the ops of an IC that may have made calls, which clobber every
 # register. No operand lives past it, so all the registers are free again.
 - name: SuperStubAfterCalls

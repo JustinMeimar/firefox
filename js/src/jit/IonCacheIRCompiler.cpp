@@ -2508,6 +2508,10 @@ bool IonCacheIRCompiler::emitSuperStubUnfilledIC() {
   MOZ_CRASH("SuperStubs are Baseline only");
 }
 
+bool IonCacheIRCompiler::emitSuperStubCallingOp(uint32_t pcDelta) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
 bool IonCacheIRCompiler::emitSuperStubAfterCalls() {
   MOZ_CRASH("SuperStubs are Baseline only");
 }
