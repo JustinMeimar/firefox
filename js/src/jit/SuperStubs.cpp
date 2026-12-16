@@ -1744,6 +1744,12 @@ static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
       cx->recoverFromOutOfMemory();
       return false;
     }
+    if (writer.tooLarge()) {
+      // The region's SuperStubs need more operand ids or stub data than a
+      // stub can have.
+      MakeSuperStubRegionGeneric(cx, frame, region, 4);
+      return false;
+    }
     prepared = CompileSuperStub(cx, writer, &stubInfo, &code);
     if (prepared == ICAttachResult::Attached) {
       fields = writer.stubFields();
