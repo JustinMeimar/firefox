@@ -433,18 +433,39 @@ bool jit::RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
   return true;
 }
 
-// Whether the region's first IC ran before the compile. One that didn't is
-// likely on a path the script rarely takes, where the SuperStub would cost
-// more than its runs save.
-static bool SuperStubRegionFirstICRan(JSScript* script, ICScript* icScript,
-                                      jsbytecode* start) {
+static bool ICRan(ICScript* icScript, ICEntry& entry) {
+  return !entry.firstStub()->isFallback() ||
+         icScript->fallbackStubForICEntry(&entry)->enteredCount() > 0;
+}
+
+// The offset of the last IC of the script that ran before the compile, or
+// zero if none did.
+static uint32_t LastRanICOffset(ICScript* icScript) {
+  for (uint32_t i = icScript->numICEntries(); i > 0; i--) {
+    if (ICRan(icScript, icScript->icEntry(i - 1))) {
+      return icScript->fallbackStub(i - 1)->pcOffset();
+    }
+  }
+  return 0;
+}
+
+// Whether the region's first IC was passed over before the compile: it didn't
+// run, but an IC past the region did. Such a region is likely on a path the
+// script rarely takes, where the SuperStub would cost more than its runs save,
+// while one no IC past ran is likely code the script hasn't reached yet, such
+// as a loop after the one a compile on entering a loop came from.
+static bool SuperStubRegionPassedOver(JSScript* script, ICScript* icScript,
+                                      jsbytecode* start, jsbytecode* last,
+                                      uint32_t lastRanOffset) {
+  if (script->pcToOffset(last) >= lastRanOffset) {
+    return false;
+  }
   BytecodeLocation loc(script, start);
   while (!IsICForm(GetSuperStubForm(script, loc.toRawBytecode()))) {
     loc = loc.next();
   }
-  ICEntry& entry = icScript->icEntryFromPCOffset(loc.bytecodeToOffset(script));
-  return !entry.firstStub()->isFallback() ||
-         icScript->fallbackStubForICEntry(&entry)->enteredCount() > 0;
+  return !ICRan(icScript,
+                icScript->icEntryFromPCOffset(loc.bytecodeToOffset(script)));
 }
 
 bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
@@ -472,6 +493,7 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
                    .mode() == ICState::Mode::Generic;
   };
   bool makesEntries = !icScript->superStubEntries();
+  uint32_t lastRanOffset = eager ? 0 : LastRanICOffset(icScript);
   SuperStubEntryOffsets entryOffsets;
   bool ok = ForEachSuperStubRegion(
       script, [&](jsbytecode* start, jsbytecode* last, uint32_t numICs) {
@@ -483,7 +505,8 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
         if (isGeneric(startOffset) ||
             (eager &&
              !jitHints->mightHaveHotSuperStubRegion(script, startOffset)) ||
-            (!eager && !SuperStubRegionFirstICRan(script, icScript, start)) ||
+            (!eager && SuperStubRegionPassedOver(script, icScript, start, last,
+                                                 lastRanOffset)) ||
             (jitHints && jitHints->mightHaveUnprofitableSuperStubRegion(
                              script, startOffset))) {
           return true;
