@@ -196,6 +196,12 @@ bool JitRuntime::generateTrampolines(JSContext* cx) {
       generatePreBarrier(cx, masm, MIRType::WasmAnyRef);
   rangeRecorder.recordOffset("Trampoline: PreBarrier WasmAnyRef");
 
+#ifdef JS_CODEGEN_X64
+  JitSpew(JitSpew_Codegen, "# Emitting Post Barrier");
+  postBarrierOffset_ = generatePostBarrier(cx, masm);
+  rangeRecorder.recordOffset("Trampoline: PostBarrier");
+#endif
+
   JitSpew(JitSpew_Codegen, "# Emitting lazy link stub");
   generateLazyLinkStub(masm);
   rangeRecorder.recordOffset("Trampoline: LazyLinkStub");

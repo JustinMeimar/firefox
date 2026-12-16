@@ -9282,6 +9282,16 @@ void CacheIRCompiler::emitPostBarrierShared(Register obj,
   masm.branchPtr(Assembler::Equal, AbsoluteAddress(lastCellAddr), obj,
                  &skipBarrier);
 
+#ifdef JS_CODEGEN_X64
+  if (maybeIndex == InvalidReg) {
+    masm.push(obj);
+    masm.call(cx_->runtime()->jitRuntime()->postBarrier());
+    masm.addToStackPtr(Imm32(sizeof(uintptr_t)));
+    masm.bind(&skipBarrier);
+    return;
+  }
+#endif
+
   // Call one of these, depending on maybeIndex:
   //
   //   void PostWriteBarrier(JSRuntime* rt, JSObject* obj);

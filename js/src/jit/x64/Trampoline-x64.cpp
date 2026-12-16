@@ -573,6 +573,34 @@ uint32_t JitRuntime::generatePreBarrier(JSContext* cx, MacroAssembler& masm,
   return offset;
 }
 
+uint32_t JitRuntime::generatePostBarrier(JSContext* cx, MacroAssembler& masm) {
+  AutoCreatedBy acb(masm, "JitRuntime::generatePostBarrier");
+
+  uint32_t offset = startTrampolineCode(masm);
+
+  LiveRegisterSet regs =
+      LiveRegisterSet(GeneralRegisterSet(Registers::VolatileMask),
+                      FloatRegisterSet(FloatRegisters::VolatileMask));
+  masm.PushRegsInMask(regs);
+
+  // The object is above the return address.
+  masm.loadPtr(Address(rsp, MacroAssembler::PushRegsInMaskSizeInBytes(regs) +
+                                sizeof(uintptr_t)),
+               rdx);
+  masm.mov(ImmPtr(cx->runtime()), rcx);
+
+  masm.setupUnalignedABICall(rax);
+  masm.passABIArg(rcx);
+  masm.passABIArg(rdx);
+  using Fn = void (*)(JSRuntime* rt, js::gc::Cell* cell);
+  masm.callWithABI<Fn, PostWriteBarrier>();
+
+  masm.PopRegsInMask(regs);
+  masm.ret();
+
+  return offset;
+}
+
 void JitRuntime::generateBailoutTailStub(MacroAssembler& masm,
                                          Label* bailoutTail) {
   AutoCreatedBy acb(masm, "JitRuntime::generateBailoutTailStub");
