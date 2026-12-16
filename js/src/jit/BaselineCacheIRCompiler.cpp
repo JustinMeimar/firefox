@@ -285,9 +285,11 @@ JitCode* BaselineCacheIRCompiler::compile() {
     // or the heap, enter the chain of their IC instead of the next stub.
     if (!superStubFailures_.empty() &&
         !superStubFailsToNextStub_[superStubICOfFailure(i)]) {
-      if (!emitSuperStubFailure(i)) {
+      size_t ic = superStubICOfFailure(i);
+      if (!emitSuperStubFailures(ic)) {
         return nullptr;
       }
+      i = superStubFailuresEnd(ic) - 1;
       continue;
     }
     if (!emitFailurePath(i)) {
@@ -324,27 +326,86 @@ size_t BaselineCacheIRCompiler::superStubICOfFailure(size_t index) const {
   return ic;
 }
 
+size_t BaselineCacheIRCompiler::superStubFailuresEnd(size_t ic) const {
+  return ic + 1 < superStubFailures_.length() ? superStubFailures_[ic + 1]
+                                              : failurePaths.length();
+}
+
 // Writes the stack values the region changed to the frame and jumps to the
-// chain of the IC, with the stack as the SuperStub was entered.
-bool BaselineCacheIRCompiler::emitSuperStubFailure(size_t index) {
-  FailurePath& failure = failurePaths[index];
-  size_t ic = superStubICOfFailure(index);
+// chain of the IC, with the stack as the SuperStub was entered. Failures of
+// the IC with the same stack share a tail storing the values they hold in the
+// same place.
+bool BaselineCacheIRCompiler::emitSuperStubFailures(size_t ic) {
+#ifdef JS_CODEGEN_X64
+  size_t failuresStart = superStubFailures_[ic];
+  size_t failuresEnd = superStubFailuresEnd(ic);
   size_t valuesStart = superStubValuesStarts_[ic];
   size_t valuesEnd = ic + 1 < superStubValuesStarts_.length()
                          ? superStubValuesStarts_[ic + 1]
                          : superStubValues_.length();
+  size_t numValues = valuesEnd - valuesStart;
+  Register temp = BaselineICAvailableGeneralRegs(0).getAny();
 
-  masm.bind(failure.label());
-#ifdef JS_CODEGEN_X64
-  emitSuperStubStackValues(failure, valuesStart, valuesEnd);
-  if (failure.stackPushed()) {
-    masm.addToStackPtr(Imm32(failure.stackPushed()));
+  Vector<bool, 16, SystemAllocPolicy> emitted;
+  SuperStubValueSet shared;
+  if (!emitted.appendN(false, failuresEnd - failuresStart) ||
+      !shared.appendN(false, numValues)) {
+    return false;
   }
-  masm.loadPtr(stubAddress(*superStubICEntriesOffset_), ICStubReg);
-  masm.loadPtr(Address(ICStubReg, ic * sizeof(ICEntry) +
-                                      ICEntry::offsetOfFirstStub()),
-               ICStubReg);
-  masm.jump(Address(ICStubReg, ICStub::offsetOfStubCode()));
+
+  for (size_t first = failuresStart; first < failuresEnd; first++) {
+    if (emitted[first - failuresStart]) {
+      continue;
+    }
+    const FailurePath& firstFailure = failurePaths[first];
+    uint32_t stackPushed = firstFailure.stackPushed();
+
+    bool alone = true;
+    for (size_t v = 0; v < numValues; v++) {
+      shared[v] = !firstFailure.input(v).aliasesReg(temp);
+    }
+    for (size_t i = first + 1; i < failuresEnd; i++) {
+      const FailurePath& failure = failurePaths[i];
+      if (failure.stackPushed() != stackPushed) {
+        continue;
+      }
+      alone = false;
+      for (size_t v = 0; v < numValues; v++) {
+        shared[v] = shared[v] && failure.input(v) == firstFailure.input(v);
+      }
+    }
+    if (alone) {
+      std::fill(shared.begin(), shared.end(), false);
+    }
+
+    NonAssertingLabel tail;
+    for (size_t i = first; i < failuresEnd; i++) {
+      FailurePath& failure = failurePaths[i];
+      if (failure.stackPushed() != stackPushed) {
+        continue;
+      }
+      emitted[i - failuresStart] = true;
+      masm.bind(failure.label());
+      if (alone) {
+        break;
+      }
+      emitSuperStubStackValues(failure, valuesStart, valuesEnd, shared,
+                               /* storeShared = */ false);
+      masm.jump(&tail);
+    }
+
+    masm.bind(&tail);
+    emitSuperStubStackValues(firstFailure, valuesStart, valuesEnd, shared,
+                             /* storeShared = */ !alone);
+    if (stackPushed) {
+      masm.addToStackPtr(Imm32(stackPushed));
+    }
+    masm.loadPtr(stubAddress(*superStubICEntriesOffset_), ICStubReg);
+    masm.loadPtr(Address(ICStubReg, ic * sizeof(ICEntry) +
+                                        ICEntry::offsetOfFirstStub()),
+                 ICStubReg);
+    masm.jump(Address(ICStubReg, ICStub::offsetOfStubCode()));
+  }
   return true;
 #else
   MOZ_CRASH("SuperStubs are x64 only");
@@ -355,7 +416,8 @@ bool BaselineCacheIRCompiler::emitSuperStubFailure(size_t index) {
 // Writes the stack values the region changed to the frame, those in registers
 // first so that the others can use any register.
 void BaselineCacheIRCompiler::emitSuperStubStackValues(
-    const FailurePath& failure, size_t valuesStart, size_t valuesEnd) {
+    const FailurePath& failure, size_t valuesStart, size_t valuesEnd,
+    const SuperStubValueSet& shared, bool storeShared) {
   uint32_t stackPushed = failure.stackPushed();
   auto frameAddress = [&](uint32_t belowPeak) {
     MOZ_ASSERT(belowPeak > 0);
@@ -375,6 +437,9 @@ void BaselineCacheIRCompiler::emitSuperStubStackValues(
   };
 
   for (size_t i = valuesStart; i < valuesEnd; i++) {
+    if (shared[i - valuesStart] != storeShared) {
+      continue;
+    }
     const OperandLocation& loc = failure.input(i - valuesStart);
     Address dest = frameAddress(superStubValues_[i]);
     switch (loc.kind()) {
@@ -401,9 +466,11 @@ void BaselineCacheIRCompiler::emitSuperStubStackValues(
     }
   }
 
-  AllocatableGeneralRegisterSet regs = BaselineICAvailableGeneralRegs(0);
-  Register temp = regs.takeAny();
+  Register temp = BaselineICAvailableGeneralRegs(0).getAny();
   for (size_t i = valuesStart; i < valuesEnd; i++) {
+    if (shared[i - valuesStart] != storeShared) {
+      continue;
+    }
     const OperandLocation& loc = failure.input(i - valuesStart);
     Address dest = frameAddress(superStubValues_[i]);
     switch (loc.kind()) {

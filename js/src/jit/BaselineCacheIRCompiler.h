@@ -125,10 +125,14 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
                               uint32_t offsetOffset, Register env,
                               Register slots, Register offset);
   size_t superStubICOfFailure(size_t index) const;
-  [[nodiscard]] bool emitSuperStubFailure(size_t index);
+  size_t superStubFailuresEnd(size_t ic) const;
+  [[nodiscard]] bool emitSuperStubFailures(size_t ic);
 #ifdef JS_CODEGEN_X64
+  using SuperStubValueSet = Vector<bool, 16, SystemAllocPolicy>;
   void emitSuperStubStackValues(const FailurePath& failure,
-                                size_t valuesStart, size_t valuesEnd);
+                                size_t valuesStart, size_t valuesEnd,
+                                const SuperStubValueSet& shared,
+                                bool storeShared);
 #endif
 
   // This register points to the baseline frame of the caller. It should only
