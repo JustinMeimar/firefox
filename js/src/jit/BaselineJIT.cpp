@@ -897,18 +897,47 @@ void BaselineScript::Destroy(JS::GCContext* gcx, BaselineScript* script) {
 }
 
 bool BaselineScript::initSuperStubRegions(
-    mozilla::Span<const SuperStubRegion> regions) {
+    mozilla::Span<const SuperStubRegion> regions,
+    mozilla::Span<const SuperStubNativeOffset> icCalls,
+    mozilla::Span<const SuperStubNativeOffset> sideExitTargets) {
   MOZ_ASSERT(superStubSites_.empty());
-  if (!superStubSites_.reserve(regions.size())) {
+  if (!superStubSites_.reserve(regions.size()) ||
+      !superStubICCalls_.append(icCalls.data(), icCalls.size()) ||
+      !superStubSideExitTargets_.append(sideExitTargets.data(),
+                                        sideExitTargets.size())) {
     return false;
   }
   for (const SuperStubRegion& region : regions) {
-    superStubSites_.infallibleAppend(SuperStubSite{region});
+    superStubSites_.infallibleEmplaceBack(region);
   }
   return true;
 }
 
-BaselineScript::SuperStubSite* BaselineScript::maybeSuperStubSite(
+static uint32_t SuperStubNativeOffsetAt(const SuperStubNativeOffsets& offsets,
+                                        uint32_t pcOffset) {
+  size_t loc;
+  bool found = mozilla::BinarySearchIf(
+      offsets, 0, offsets.length(),
+      [pcOffset](const SuperStubNativeOffset& offset) {
+        return pcOffset < offset.pcOffset   ? -1
+               : pcOffset > offset.pcOffset ? 1
+                                            : 0;
+      },
+      &loc);
+  MOZ_RELEASE_ASSERT(found);
+  return offsets[loc].nativeOffset;
+}
+
+uint8_t* BaselineScript::superStubICCall(uint32_t pcOffset) const {
+  return method()->raw() + SuperStubNativeOffsetAt(superStubICCalls_, pcOffset);
+}
+
+uint8_t* BaselineScript::superStubSideExitTarget(uint32_t jumpOffset) const {
+  return method()->raw() +
+         SuperStubNativeOffsetAt(superStubSideExitTargets_, jumpOffset);
+}
+
+SuperStubSite* BaselineScript::maybeSuperStubSite(
     uint32_t pcOffset) const {
   size_t loc;
   bool found = mozilla::BinarySearchIf(
@@ -924,9 +953,13 @@ BaselineScript::SuperStubSite* BaselineScript::maybeSuperStubSite(
 
 const SuperStubRegion& BaselineScript::superStubRegion(
     uint32_t pcOffset) const {
+  return superStubSite(pcOffset).region;
+}
+
+SuperStubSite& BaselineScript::superStubSite(uint32_t pcOffset) const {
   SuperStubSite* site = maybeSuperStubSite(pcOffset);
   MOZ_RELEASE_ASSERT(site);
-  return site->region;
+  return *site;
 }
 
 uint32_t& BaselineScript::superStubEvictions(uint32_t startOffset) {

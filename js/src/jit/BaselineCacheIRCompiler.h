@@ -107,14 +107,38 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   // The field holding the entry of the SuperStub's first IC.
   mozilla::Maybe<uint32_t> superStubICEntriesOffset_;
 
-  // The side exits of a SuperStub, which leave the stack as it was entered.
+  // With promotion, how the code calls the region's ICs, and the entry of the
+  // SuperStub, whose return address is that of the out-of-line call of the
+  // region's first IC. See SuperStubICCall in CacheIROps.yaml.
+  struct SuperStubICCall {
+    JSOp op;
+    uint32_t base;
+    uint32_t callOffset;
+    uint32_t returnAddressOffset;
+  };
+  mozilla::Maybe<SuperStubICCall> superStubEntry_;
+  Vector<SuperStubICCall, 8, SystemAllocPolicy> superStubICCalls_;
+  struct SuperStubTarget {
+    uint32_t depth;
+    uint32_t targetOffset;
+  };
+  mozilla::Maybe<SuperStubTarget> nextSideExitTarget_;
+  // Whether the SuperStub left the result of its last IC in R0, and whether
+  // it stored the return address of an IC making calls as its own.
+  bool superStubResultInR0_ = false;
+  bool superStubMakesCalls_ = false;
+
+  // The side exits of a SuperStub, which leave the stack as it was entered,
+  // or with promotion return to the code at their target.
   struct SideExitPath {
     NonAssertingLabel label;
     uint32_t stackPushed;
     uint32_t exit;
+    mozilla::Maybe<SuperStubTarget> target;
 
-    SideExitPath(uint32_t stackPushed, uint32_t exit)
-        : stackPushed(stackPushed), exit(exit) {}
+    SideExitPath(uint32_t stackPushed, uint32_t exit,
+                 const mozilla::Maybe<SuperStubTarget>& target)
+        : stackPushed(stackPushed), exit(exit), target(target) {}
   };
   Vector<SideExitPath, 2, SystemAllocPolicy> superStubSideExits_;
   // The label of a new side exit, or nullptr on OOM.
@@ -128,6 +152,13 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   size_t superStubFailuresEnd(size_t ic) const;
   [[nodiscard]] bool emitSuperStubFailures(size_t ic);
 #ifdef JS_CODEGEN_X64
+  Address superStubSlotAddress(uint32_t belowPeak) const;
+  uint32_t superStubCallDepth(const SuperStubICCall& call) const;
+  void emitSuperStubToCallStack(const SuperStubICCall& call);
+  void emitSuperStubLowerStack(uint32_t belowPeak);
+  void emitSuperStubContinueAt(uint32_t targetOffset, uint32_t belowPeak);
+  void emitSuperStubReturn();
+  void emitSuperStubSideExitReturn(SideExitPath& exit);
   using SuperStubValueSet = Vector<bool, 16, SystemAllocPolicy>;
   void emitSuperStubStackValues(const FailurePath& failure,
                                 size_t valuesStart, size_t valuesEnd,

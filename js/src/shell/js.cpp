@@ -13164,6 +13164,15 @@ bool InitOptionParser(OptionParser& op) {
                        "Give a SuperStub only to regions with at least COUNT "
                        "ICs (default: 2)",
                        -1) ||
+      !op.addIntOption('\0', "super-stub-promotion-warmup", "COUNT",
+                       "Promote the first IC of each hot SuperStub region "
+                       "COUNT warm-ups past the Baseline threshold, or give "
+                       "regions no code of their own if 0 (default: 400)",
+                       -1) ||
+      !op.addIntOption('\0', "super-stub-promotion-runs", "COUNT",
+                       "Promote a SuperStub region once its first IC ran "
+                       "COUNT times (default: 250)",
+                       -1) ||
       !op.addStringOption('\0', "ion-offthread-compile", "on/off",
                           "Compile Ion scripts offthread (default: on)") ||
       !op.addStringOption('\0', "ion-parallel-compile", "on/off",
@@ -14388,6 +14397,13 @@ bool SetContextJITOptions(JSContext* cx, const OptionParser& op) {
   }
   if (int32_t minICs = op.getIntOption("super-stub-min-ics"); minICs >= 0) {
     jit::JitOptions.superStubMinICs = minICs;
+  }
+  if (int32_t warmUp = op.getIntOption("super-stub-promotion-warmup");
+      warmUp >= 0) {
+    jit::JitOptions.superStubPromotionWarmUp = warmUp;
+  }
+  if (int32_t runs = op.getIntOption("super-stub-promotion-runs"); runs >= 0) {
+    jit::JitOptions.superStubPromotionRuns = runs;
   }
 
   if (const char* str = op.getStringOption("baseline-batching")) {

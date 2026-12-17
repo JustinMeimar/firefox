@@ -2516,6 +2516,32 @@ bool IonCacheIRCompiler::emitSuperStubAfterCalls() {
   MOZ_CRASH("SuperStubs are Baseline only");
 }
 
+bool IonCacheIRCompiler::emitSuperStubEnter(JSOp op, uint32_t base,
+                                            bool makesCalls,
+                                            uint32_t returnAddressOffset) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitSuperStubResult(ValOperandId valId) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitLoadSuperStubInput(ValOperandId resultId,
+                                                uint32_t index) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitSuperStubICCall(JSOp op, uint32_t base,
+                                             uint32_t callOffset,
+                                             uint32_t returnAddressOffset) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitSuperStubSideExitTarget(uint32_t depth,
+                                                     uint32_t targetOffset) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
 bool IonCacheIRCompiler::emitLoadResultValue(ValOperandId resultId) {
   MOZ_CRASH("SuperStubs are Baseline only");
 }

@@ -261,20 +261,30 @@ JitCode* BaselineCacheIRCompiler::compile() {
   if (JitOptions.enableICFramePointers) {
     PopICFrameRegs(masm);
   }
-  // A SuperStub starting past the region's side exits returns to the same
-  // site, which reads the exit taken.
-  if (!superStubFailures_.empty()) {
-    masm.move32(Imm32(0), R0.scratchReg());
-  }
-  EmitReturnFromIC(masm);
-
-  for (SideExitPath& exit : superStubSideExits_) {
-    masm.bind(&exit.label);
-    if (exit.stackPushed) {
-      masm.addToStackPtr(Imm32(exit.stackPushed));
+#ifdef JS_CODEGEN_X64
+  if (superStubEntry_) {
+    emitSuperStubReturn();
+    for (SideExitPath& exit : superStubSideExits_) {
+      emitSuperStubSideExitReturn(exit);
     }
-    masm.move32(Imm32(exit.exit), R0.scratchReg());
+  } else
+#endif
+  {
+    // A SuperStub starting past the region's side exits returns to the same
+    // site, which reads the exit taken.
+    if (!superStubFailures_.empty()) {
+      masm.move32(Imm32(0), R0.scratchReg());
+    }
     EmitReturnFromIC(masm);
+
+    for (SideExitPath& exit : superStubSideExits_) {
+      masm.bind(&exit.label);
+      if (exit.stackPushed) {
+        masm.addToStackPtr(Imm32(exit.stackPushed));
+      }
+      masm.move32(Imm32(exit.exit), R0.scratchReg());
+      EmitReturnFromIC(masm);
+    }
   }
 
   // Done emitting the main IC code. Now emit the failure paths.
@@ -298,6 +308,14 @@ JitCode* BaselineCacheIRCompiler::compile() {
     if (JitOptions.enableICFramePointers) {
       PopICFrameRegs(masm);
     }
+#ifdef JS_CODEGEN_X64
+    // The next stub of a promoted SuperStub's chain takes the stack and the
+    // registers the code passed.
+    if (superStubEntry_) {
+      emitSuperStubToCallStack(*superStubEntry_);
+      emitSuperStubLowerStack(superStubCallDepth(*superStubEntry_));
+    }
+#endif
     EmitStubGuardFailure(masm);
   }
 
@@ -400,6 +418,13 @@ bool BaselineCacheIRCompiler::emitSuperStubFailures(size_t ic) {
     if (stackPushed) {
       masm.addToStackPtr(Imm32(stackPushed));
     }
+    if (superStubEntry_) {
+      // The code of the rest of the region continues at the call of the IC.
+      const SuperStubICCall& call = superStubICCalls_[ic];
+      emitSuperStubToCallStack(call);
+      emitSuperStubContinueAt(call.callOffset, superStubCallDepth(call));
+      continue;
+    }
     masm.loadPtr(stubAddress(*superStubICEntriesOffset_), ICStubReg);
     masm.loadPtr(Address(ICStubReg, ic * sizeof(ICEntry) +
                                         ICEntry::offsetOfFirstStub()),
@@ -501,7 +526,243 @@ void BaselineCacheIRCompiler::emitSuperStubStackValues(
     }
   }
 }
+
+// How the Baseline code calls the IC of an op a region takes in: the inputs
+// the op takes off the stack, those of them in R0 and R1, and those the frame
+// holds from the inputs' base, which the stack's top is past when the call
+// returns.
+struct SuperStubCallConvention {
+  uint32_t numInputs;
+  uint32_t numInRegs;
+  uint32_t numFrameInputs;
+  uint32_t frameInputs[2];
+  bool passesEnvironment;
+  bool returnsResult;
+};
+
+static SuperStubCallConvention SuperStubCallConventionFor(JSOp op) {
+  switch (op) {
+    case JSOp::Pos:
+    case JSOp::Neg:
+    case JSOp::BitNot:
+    case JSOp::Inc:
+    case JSOp::Dec:
+    case JSOp::ToNumeric:
+    case JSOp::GetProp:
+      return {1, 1, 0, {}, false, true};
+    case JSOp::Add:
+    case JSOp::Sub:
+    case JSOp::Mul:
+    case JSOp::Div:
+    case JSOp::Mod:
+    case JSOp::Pow:
+    case JSOp::BitOr:
+    case JSOp::BitXor:
+    case JSOp::BitAnd:
+    case JSOp::Lsh:
+    case JSOp::Rsh:
+    case JSOp::Ursh:
+    case JSOp::Eq:
+    case JSOp::Ne:
+    case JSOp::StrictEq:
+    case JSOp::StrictNe:
+    case JSOp::Lt:
+    case JSOp::Le:
+    case JSOp::Gt:
+    case JSOp::Ge:
+    case JSOp::GetElem:
+      return {2, 2, 0, {}, false, true};
+    case JSOp::GetGName:
+      return {0, 0, 0, {}, true, true};
+    case JSOp::SetProp:
+    case JSOp::StrictSetProp:
+      return {2, 2, 1, {1}, false, false};
+    case JSOp::SetElem:
+    case JSOp::StrictSetElem:
+      return {3, 2, 1, {2}, false, false};
+    case JSOp::InitProp:
+    case JSOp::InitHiddenProp:
+    case JSOp::InitLockedProp:
+      return {2, 2, 2, {0, 1}, false, false};
+    case JSOp::InitElem:
+    case JSOp::InitHiddenElem:
+    case JSOp::InitLockedElem:
+      return {3, 2, 2, {0, 2}, false, false};
+    default:
+      MOZ_CRASH("Unexpected op of a promoted SuperStub's IC");
+  }
+}
+
+// The stack value belowPeak below the region's peak, or with belowPeak zero
+// the return address of the SuperStub's call, with nothing pushed above it.
+Address BaselineCacheIRCompiler::superStubSlotAddress(
+    uint32_t belowPeak) const {
+  return Address(StackPointer, belowPeak * sizeof(Value));
+}
+
+// The depth below the region's peak of the stack's top as the code calls the
+// IC, and as the call returns.
+uint32_t BaselineCacheIRCompiler::superStubCallDepth(
+    const SuperStubICCall& call) const {
+  return call.base - SuperStubCallConventionFor(call.op).numFrameInputs;
+}
+
+// Takes the stack values of the IC's op, with every stack value of the region
+// in the frame, to the frame and registers the code calls the IC with.
+void BaselineCacheIRCompiler::emitSuperStubToCallStack(
+    const SuperStubICCall& call) {
+  SuperStubCallConvention conv = SuperStubCallConventionFor(call.op);
+  Register temp = R2.scratchReg();
+  mozilla::Maybe<uint32_t> moved;
+  for (uint32_t i = 0; i < conv.numFrameInputs; i++) {
+    if (conv.frameInputs[i] != i) {
+      MOZ_ASSERT(moved.isNothing());
+      moved = mozilla::Some(i);
+      masm.loadPtr(superStubSlotAddress(call.base - conv.frameInputs[i]), temp);
+    }
+  }
+  if (conv.numInRegs > 0) {
+    masm.loadValue(superStubSlotAddress(call.base), R0);
+  }
+  if (conv.numInRegs > 1) {
+    masm.loadValue(superStubSlotAddress(call.base - 1), R1);
+  }
+  if (moved) {
+    masm.storePtr(temp, superStubSlotAddress(call.base - *moved));
+  }
+  if (conv.passesEnvironment) {
+    masm.loadGlobalObjectData(R0.scratchReg());
+    masm.loadPtr(
+        Address(R0.scratchReg(), GlobalObjectData::offsetOfLexicalEnvironment()),
+        R0.scratchReg());
+  }
+}
+
+// Raises the stack from the region's peak to belowPeak below it, the return
+// address of the SuperStub's call being above the stack's top.
+void BaselineCacheIRCompiler::emitSuperStubLowerStack(uint32_t belowPeak) {
+  // The return address stays above the peak unless an IC making calls
+  // replaced it.
+  if (!belowPeak && !superStubMakesCalls_) {
+    return;
+  }
+  masm.loadPtr(stubAddress(superStubEntry_->returnAddressOffset),
+               R2.scratchReg());
+  if (belowPeak) {
+    masm.addToStackPtr(Imm32(belowPeak * sizeof(Value)));
+  }
+  masm.storePtr(R2.scratchReg(), Address(StackPointer, 0));
+}
+
+// Returns from the SuperStub's call to the out-of-line code of the region,
+// which continues at the code at the address in the field, with the stack's
+// top belowPeak below the region's peak. The return goes where the call
+// returns, as the processor predicts.
+void BaselineCacheIRCompiler::emitSuperStubContinueAt(uint32_t targetOffset,
+                                                      uint32_t belowPeak) {
+  emitSuperStubLowerStack(belowPeak);
+  masm.loadPtr(stubAddress(targetOffset), ICTailCallReg);
+  EmitReturnFromIC(masm);
+}
+
+// Continues where the code's call of the region's last IC returns, with the
+// stack and R0 that IC leaves.
+void BaselineCacheIRCompiler::emitSuperStubReturn() {
+  const SuperStubICCall& last = superStubICCalls_.back();
+  if (SuperStubCallConventionFor(last.op).returnsResult &&
+      !superStubResultInR0_) {
+    masm.loadValue(superStubSlotAddress(last.base), R0);
+  }
+  emitSuperStubContinueAt(last.returnAddressOffset, superStubCallDepth(last));
+}
+
+void BaselineCacheIRCompiler::emitSuperStubSideExitReturn(
+    SideExitPath& exit) {
+  masm.bind(&exit.label);
+  if (exit.stackPushed) {
+    masm.addToStackPtr(Imm32(exit.stackPushed));
+  }
+  emitSuperStubContinueAt(exit.target->targetOffset, exit.target->depth);
+}
 #endif
+
+bool BaselineCacheIRCompiler::emitSuperStubEnter(JSOp op, uint32_t base,
+                                                 bool makesCalls,
+                                                 uint32_t returnAddressOffset) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+#ifdef JS_CODEGEN_X64
+  MOZ_ASSERT(allocator.stackPushed() == 0);
+  superStubEntry_ =
+      mozilla::Some(SuperStubICCall{op, base, 0, returnAddressOffset});
+
+  SuperStubCallConvention conv = SuperStubCallConventionFor(op);
+  Register temp = R2.scratchReg();
+  uint32_t lowered = base - conv.numFrameInputs;
+  if (lowered) {
+    masm.loadPtr(Address(StackPointer, 0), ICTailCallReg);
+    masm.subFromStackPtr(Imm32(lowered * sizeof(Value)));
+    masm.storePtr(ICTailCallReg, Address(StackPointer, 0));
+  }
+  mozilla::Maybe<uint32_t> moved;
+  for (uint32_t i = 0; i < conv.numFrameInputs; i++) {
+    if (conv.frameInputs[i] >= conv.numInRegs) {
+      moved = mozilla::Some(conv.frameInputs[i]);
+      masm.loadPtr(superStubSlotAddress(base - i), temp);
+    }
+  }
+  if (conv.numInRegs > 0) {
+    masm.storeValue(R0, superStubSlotAddress(base));
+  }
+  if (conv.numInRegs > 1) {
+    masm.storeValue(R1, superStubSlotAddress(base - 1));
+  }
+  if (moved) {
+    masm.storePtr(temp, superStubSlotAddress(base - *moved));
+  }
+  // The stack values above the op's that the GC traces through the calls
+  // of the region.
+  if (makesCalls) {
+    for (uint32_t belowPeak = base - conv.numInputs; belowPeak > 0;
+         belowPeak--) {
+      masm.storeValue(UndefinedValue(), superStubSlotAddress(belowPeak));
+    }
+  }
+  return true;
+#else
+  MOZ_CRASH("SuperStubs are x64 only");
+#endif
+}
+
+bool BaselineCacheIRCompiler::emitSuperStubResult(ValOperandId valId) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  ValueOperand val = allocator.useValueRegister(masm, valId);
+  masm.moveValue(val, R0);
+  superStubResultInR0_ = true;
+  return true;
+}
+
+bool BaselineCacheIRCompiler::emitLoadSuperStubInput(ValOperandId resultId,
+                                                     uint32_t index) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  MOZ_ASSERT(index < 2);
+  allocator.defineFixedValueRegister(masm, resultId, index == 0 ? R0 : R1);
+  return true;
+}
+
+bool BaselineCacheIRCompiler::emitSuperStubICCall(JSOp op, uint32_t base,
+                                                  uint32_t callOffset,
+                                                  uint32_t returnAddressOffset) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  return superStubICCalls_.append(
+      SuperStubICCall{op, base, callOffset, returnAddressOffset});
+}
+
+bool BaselineCacheIRCompiler::emitSuperStubSideExitTarget(
+    uint32_t depth, uint32_t targetOffset) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  nextSideExitTarget_ = mozilla::Some(SuperStubTarget{depth, targetOffset});
+  return true;
+}
 
 bool BaselineCacheIRCompiler::emitSuperStubICEntries(
     uint32_t entriesOffset) {
@@ -520,9 +781,12 @@ bool BaselineCacheIRCompiler::emitSuperStubIC(bool failsToNextStub) {
 }
 
 Label* BaselineCacheIRCompiler::addSuperStubSideExit(uint32_t exit) {
-  if (!superStubSideExits_.emplaceBack(allocator.stackPushed(), exit)) {
+  MOZ_ASSERT(superStubEntry_.isSome() == nextSideExitTarget_.isSome());
+  if (!superStubSideExits_.emplaceBack(allocator.stackPushed(), exit,
+                                       nextSideExitTarget_)) {
     return nullptr;
   }
+  nextSideExitTarget_.reset();
   return &superStubSideExits_.back().label;
 }
 
@@ -596,6 +860,16 @@ bool BaselineCacheIRCompiler::emitSuperStubUnfilledIC() {
 
 bool BaselineCacheIRCompiler::emitSuperStubCallingOp(uint32_t pcDelta) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  if (superStubEntry_) {
+    superStubMakesCalls_ = true;
+    // The stub frame's return address is that of the code's call of the IC.
+    AutoScratchRegister scratch(allocator, masm);
+    masm.loadPtr(stubAddress(superStubICCalls_.back().returnAddressOffset),
+                 scratch);
+    masm.storePtr(scratch, Address(masm.getStackPointer(),
+                                   allocator.stackPushed()));
+    return true;
+  }
   masm.storePtr(ImmWord(pcDelta),
                 Address(baselineFrameReg(),
                         BaselineFrame::reverseOffsetOfSuperStubPcDelta()));

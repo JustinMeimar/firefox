@@ -34,6 +34,7 @@ class BaselineScript;
 class CacheIRStubInfo;
 class ICCacheIRStub;
 class ICFallbackStub;
+class ICStub;
 class ICScript;
 class JitCode;
 
@@ -130,6 +131,43 @@ struct SuperStubRegion {
   uint32_t entryDepth;
   uint32_t peakDepth;
   uint32_t numICs;
+  // With promotion, the toggled jump of the code of the region's first IC to
+  // its out-of-line code, and where the out-of-line call of the region's chain
+  // returns.
+  uint32_t promotionToggleOffset = 0;
+  uint32_t outOfLineReturnOffset = 0;
+};
+
+// With promotion, the code at an op of a region: the call of an IC, or the
+// target of a conditional jump.
+struct SuperStubNativeOffset {
+  uint32_t pcOffset;
+  uint32_t nativeOffset;
+};
+using SuperStubNativeOffsets =
+    Vector<SuperStubNativeOffset, 0, SystemAllocPolicy>;
+
+// The region of a Baseline script's code, and how its SuperStubs fared.
+struct SuperStubSite {
+  SuperStubRegion region;
+  uint32_t numEvictions = 0;
+  // With promotion, whether the chain of the region's first IC has a
+  // SuperStub, and the SuperStubs transpiled for the region.
+  bool promoted = false;
+  uint32_t numTranspiles = 0;
+  // The entries of the chain's fallback at the last transpile, every
+  // SuperStub of the chain having failed the guards of the region's first IC.
+  uint32_t missesAtTranspile = 0;
+  // The successes of the stubs of the region's ICs at the last transpile,
+  // which later transpiles leave out to see what the code of the region's ops
+  // ran since.
+  struct StubHits {
+    const ICStub* stub;
+    uint32_t hits;
+  };
+  Vector<StubHits, 0, SystemAllocPolicy> hitsAtPromotion;
+
+  explicit SuperStubSite(const SuperStubRegion& region) : region(region) {}
 };
 
 using SuperStubRegionVector = Vector<SuperStubRegion, 0, SystemAllocPolicy>;
@@ -144,6 +182,45 @@ inline uint32_t SuperStubSideExit(uint32_t regionStart, uint32_t jumpOffset) {
 
 bool SuperStubsEnabled();
 
+// [SMDOC] IC Kind promotion
+//
+// With promotion, a region is a layer over the Baseline code of a script,
+// which has the code of every op as it would without SuperStubs. The compile
+// adds only a toggled jump before the call of each region's first IC, off
+// until the region is promoted, and out-of-line code past the script's ops
+// that the jump goes to, and records the region's stack depths, where the code
+// calls the region's ICs and the code at the targets of its conditional jumps.
+// Once the script warms up superStubPromotionWarmUp past the Baseline
+// threshold, its hot regions are promoted: as Warp transpiles the stubs of an
+// IC to MIR, the stubs the region's ICs ran most are transpiled to a
+// SuperStub, which becomes the first stub of the region's own chain, and the
+// region's jump is turned on, with no other change to the code.
+//
+// The out-of-line code calls the region's chain with the inputs of the first
+// IC's op in R0 and R1 and the rest of the stack in the frame. The SuperStub
+// stores the inputs to the frame and lowers the stack to the region's peak.
+// Every exit of the SuperStub returns to the out-of-line call, so that return
+// predictions hold, with ICTailCallReg holding where the code goes on:
+//
+// - past the call of the region's last IC, with the stack and R0 as that IC
+//   leaves them, so the code of the region's ops doesn't run;
+// - the target of the side exit the SuperStub took;
+// - the call of the IC whose guards the SuperStub failed, past the first,
+//   having written the stack values the region changed to the frame, so the
+//   code of the rest of the region runs as though it had run all along;
+// - the call of the first IC, null in ICTailCallReg, when every SuperStub of
+//   the chain failed its first IC's guards and the chain's fallback counted
+//   the miss.
+//
+// There is no SuperFallback and no replay: the code of the ops attaches the
+// stubs of their ICs, and later transpiles take them in. A stub frame of the
+// SuperStub stores the return address of the call of the IC it runs as that
+// of its own call, so the frame's pc is that of the IC's op. The SuperStub
+// holds the addresses of the code it returns to, so a new compile of the
+// script discards its SuperStubs. The Baseline Interpreter has no jumps to
+// turn on and never runs them.
+bool SuperStubsPromoted();
+
 // The offsets of the ICs of the script's regions, which its SuperStub entries
 // are for.
 [[nodiscard]] bool CollectSuperStubEntryOffsets(
@@ -153,7 +230,9 @@ bool SuperStubsEnabled();
 // of an earlier compile's, which may have other extents.
 [[nodiscard]] bool InitSuperStubRegions(
     JSContext* cx, JSScript* script, BaselineScript* baselineScript,
-    mozilla::Span<const SuperStubRegion> regions);
+    mozilla::Span<const SuperStubRegion> regions,
+    mozilla::Span<const SuperStubNativeOffset> icCalls,
+    mozilla::Span<const SuperStubNativeOffset> sideExitTargets);
 
 // The warm-up count at which the Baseline code of a script gives it a SuperStub
 // hint, twice the runs by which a region is hot past those of a compile that
@@ -174,6 +253,18 @@ static constexpr uint32_t SuperStubHotRegionRuns = 100;
 // check of its code that called this.
 bool RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
                          uint32_t toggleOffset);
+
+// The warm-up count from which the Baseline code of a script promotes its hot
+// regions, and how often past it the code tries again for the regions that
+// weren't hot yet.
+uint32_t SuperStubPromotionWarmUpCount();
+static constexpr uint32_t SuperStubPromotionRetryMask = 63;
+
+// Promotes the hot regions of the frame's code, transpiles SuperStubs again
+// for those whose ICs ran other stubs since, and turns off the warm-up check
+// that called this once the script warmed up past the promotion window.
+bool PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
+                             uint32_t toggleOffset);
 
 bool DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
                          ICFallbackStub* stub, JS::MutableHandleValue res);
@@ -238,9 +329,24 @@ struct SuperStubOpOperand {
 };
 // The entry of the SuperStub's first IC, which those of its others follow.
 struct SuperStubICEntries {};
+// With promotion, the code of the region: where its out-of-line call of the
+// region's chain returns, where the code calls the IC of an op and where that
+// call returns, and the target of a conditional jump.
+struct SuperStubOutOfLineReturnAddress {};
+struct SuperStubICCallAddress {
+  uint32_t pcDelta;
+};
+struct SuperStubICReturnAddress {
+  uint32_t pcDelta;
+};
+struct SuperStubSideExitAddress {
+  uint32_t pcDelta;
+};
 using SuperStubFieldSource =
     mozilla::Variant<SuperStubPartField, SuperStubGlobalLexicalEnvironment,
-                     SuperStubOpOperand, SuperStubICEntries>;
+                     SuperStubOpOperand, SuperStubICEntries,
+                     SuperStubOutOfLineReturnAddress, SuperStubICCallAddress,
+                     SuperStubICReturnAddress, SuperStubSideExitAddress>;
 using SuperStubFieldSources =
     Vector<SuperStubFieldSource, 16, SystemAllocPolicy>;
 

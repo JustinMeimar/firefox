@@ -210,6 +210,7 @@ class BaselineCodeGen {
   [[nodiscard]] bool emitInterruptCheck();
   [[nodiscard]] bool emitWarmUpCounterIncrement();
   [[nodiscard]] bool emitSuperStubHintWarmUpCheck();
+  [[nodiscard]] bool emitSuperStubICCall(uint32_t pcOffset);
 
 #define EMIT_OP(op, ...) bool emit_##op();
   FOR_EACH_OPCODE(EMIT_OP)
@@ -314,6 +315,15 @@ using AllocSiteIndexVector = js::Vector<uint32_t, 16, SystemAllocPolicy>;
 
 // Interface used by BaselineCodeGen for BaselineCompiler.
 class BaselineCompilerHandler {
+ public:
+  // With promotion, the conditional jumps of the regions, whose targets the
+  // SuperStubs taking their side exits return to.
+  struct SuperStubSideExitJump {
+    uint32_t jumpOffset;
+    jsbytecode* target;
+  };
+
+ private:
   CompilerFrameInfo frame_;
   TempAllocator& alloc_;
   BytecodeAnalysis analysis_;
@@ -338,6 +348,18 @@ class BaselineCompilerHandler {
   size_t nextSuperStubRegion_ = 0;
   // Those regions with their stack depths.
   SuperStubRegionVector compiledSuperStubRegions_;
+
+  Vector<SuperStubSideExitJump, 0, SystemAllocPolicy> superStubSideExitJumps_;
+  // With promotion, the code of the calls of the regions' ICs, and for each
+  // region the out-of-line code of its first IC and the call of that IC,
+  // which the out-of-line code continues at when the region's chain misses.
+  SuperStubNativeOffsets superStubICCalls_;
+  struct SuperStubPromotionLabels {
+    NonAssertingLabel outOfLine;
+    NonAssertingLabel firstICCall;
+  };
+  Vector<SuperStubPromotionLabels, 0, SystemAllocPolicy>
+      superStubPromotionLabels_;
 
   size_t nargs_;
 
@@ -442,6 +464,18 @@ class BaselineCompilerHandler {
   SuperStubRegionVector& compiledSuperStubRegions() {
     return compiledSuperStubRegions_;
   }
+  bool hasSuperStubRegions() const { return !superStubRegions_.empty(); }
+  size_t superStubRegionCapacity() const { return superStubRegions_.length(); }
+
+  Vector<SuperStubSideExitJump, 0, SystemAllocPolicy>&
+  superStubSideExitJumps() {
+    return superStubSideExitJumps_;
+  }
+  SuperStubNativeOffsets& superStubICCalls() { return superStubICCalls_; }
+  Vector<SuperStubPromotionLabels, 0, SystemAllocPolicy>&
+  superStubPromotionLabels() {
+    return superStubPromotionLabels_;
+  }
   void setPC(jsbytecode* pc) { pc_ = pc; }
 
   BytecodeAnalysis& analysis() { return analysis_; }
@@ -539,6 +573,8 @@ class BaselineCompiler final : private BaselineCompilerCodeGen {
 
   bool emitBody();
   [[nodiscard]] bool emitSuperStubSite(SuperStubRegion& region);
+  [[nodiscard]] bool planSuperStubRegion(SuperStubRegion& region);
+  [[nodiscard]] bool emitSuperStubOutOfLineCode();
 
   [[nodiscard]] bool emitDebugTrap();
 };

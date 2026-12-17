@@ -297,6 +297,7 @@ namespace jit {
   _(ProxyGetProperty, js::ProxyGetProperty)                                    \
   _(ProxyGetPropertyByValue, js::ProxyGetPropertyByValue)                      \
   _(ProxyHas, js::ProxyHas)                                                    \
+  _(PromoteSuperStubRegions, js::jit::PromoteSuperStubRegions)                 \
   _(ProxyHasOwn, js::ProxyHasOwn)                                              \
   _(ProxySetProperty, js::ProxySetProperty)                                    \
   _(ProxySetPropertyByValue, js::ProxySetPropertyByValue)                      \

@@ -156,8 +156,10 @@ void JSJitFrameIter::baselineScriptAndPc(JSScript** scriptRes,
       baselineScript->retAddrEntryFromReturnAddress(retAddr);
   *pcRes = entry.pc(script);
 
-  // The IC of a SuperStub site runs every op of its region.
-  if (entry.kind() == RetAddrEntry::Kind::IC &&
+  // The IC of a SuperStub site runs every op of its region. With promotion,
+  // the region has no site, and its SuperStubs give their stub frames the
+  // return address of the IC they run.
+  if (entry.kind() == RetAddrEntry::Kind::IC && !SuperStubsPromoted() &&
       baselineScript->hasSuperStubSiteAt(entry.pcOffset())) {
     MOZ_ASSERT(entry.pcOffset() + baselineFrame()->superStubPcDelta() <=
                baselineScript->superStubRegion(entry.pcOffset()).lastOffset);

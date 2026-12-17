@@ -218,13 +218,12 @@ class alignas(uintptr_t) BaselineScript final
   // See `Flag` type below.
   uint8_t flags_ = 0;
 
-  // The regions of SuperStubs, in bytecode order, with the number of
-  // SuperStubs each evicted.
-  struct SuperStubSite {
-    SuperStubRegion region;
-    uint32_t numEvictions = 0;
-  };
+  // The regions of SuperStubs, in bytecode order.
   Vector<SuperStubSite, 0, SystemAllocPolicy> superStubSites_;
+  // With promotion, the code of the calls of the regions' ICs and at the
+  // targets of their conditional jumps, in bytecode order.
+  SuperStubNativeOffsets superStubICCalls_;
+  SuperStubNativeOffsets superStubSideExitTargets_;
 
   // The site of the region with the op at the offset.
   SuperStubSite* maybeSuperStubSite(uint32_t pcOffset) const;
@@ -310,18 +309,26 @@ class alignas(uintptr_t) BaselineScript final
   static void Destroy(JS::GCContext* gcx, BaselineScript* script);
 
   [[nodiscard]] bool initSuperStubRegions(
-      mozilla::Span<const SuperStubRegion> regions);
+      mozilla::Span<const SuperStubRegion> regions,
+      mozilla::Span<const SuperStubNativeOffset> icCalls,
+      mozilla::Span<const SuperStubNativeOffset> sideExitTargets);
   const SuperStubRegion& superStubRegion(uint32_t pcOffset) const;
+  SuperStubSite& superStubSite(uint32_t pcOffset) const;
   bool hasSuperStubSiteAt(uint32_t startOffset) const {
     SuperStubSite* site = maybeSuperStubSite(startOffset);
     return site && site->region.startOffset == startOffset;
   }
+  // The code of the call of the IC of a region's op, and at the target of a
+  // region's conditional jump.
+  uint8_t* superStubICCall(uint32_t pcOffset) const;
+  uint8_t* superStubSideExitTarget(uint32_t jumpOffset) const;
   template <typename F>
   void forEachSuperStubRegion(F f) const {
     for (const SuperStubSite& site : superStubSites_) {
       f(site.region);
     }
   }
+  mozilla::Span<SuperStubSite> superStubSites() { return superStubSites_; }
   uint32_t& superStubEvictions(uint32_t startOffset);
 
   void trace(JSTracer* trc);

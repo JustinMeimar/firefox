@@ -318,6 +318,10 @@ bool BaselineCompiler::compileImpl() {
   perfSpewer_.recordOffset(masm, "OOLPostBarrierSlot");
   emitOutOfLinePostBarrierSlot();
 
+  if (SuperStubsPromoted() && !emitSuperStubOutOfLineCode()) {
+    return false;
+  }
+
   perfSpewer_.endRecording();
 
   if (handler.monoStats()) {
@@ -380,8 +384,18 @@ bool BaselineCompiler::finishCompile(JSContext* cx) {
   baselineScript->copyOSREntries(handler.osrEntries().begin());
   baselineScript->copyDebugTrapEntries(debugTrapEntries_.begin());
 
+  SuperStubNativeOffsets sideExitTargets;
+  for (const auto& jump : handler.superStubSideExitJumps()) {
+    if (!sideExitTargets.append(SuperStubNativeOffset{
+            jump.jumpOffset,
+            uint32_t(handler.labelOf(jump.target)->offset())})) {
+      ReportOutOfMemory(cx);
+      return false;
+    }
+  }
   if (!InitSuperStubRegions(cx, script, baselineScript.get(),
-                            handler.compiledSuperStubRegions())) {
+                            handler.compiledSuperStubRegions(),
+                            handler.superStubICCalls(), sideExitTargets)) {
     return false;
   }
 
@@ -748,6 +762,9 @@ void BaselineCompilerHandler::createAllocSites() {
 }
 
 template <>
+bool BaselineCompilerCodeGen::emitSuperStubICCall(uint32_t pcOffset);
+
+template <>
 bool BaselineCompilerCodeGen::emitNextIC() {
   AutoCreatedBy acb(masm, "emitNextIC");
 
@@ -773,6 +790,10 @@ bool BaselineCompilerCodeGen::emitNextIC() {
 
   if (BytecodeOpCanHaveAllocSite(JSOp(*handler.pc())) &&
       !handler.addAllocSiteIndex(entryIndex)) {
+    return false;
+  }
+
+  if (!emitSuperStubICCall(pcOffset)) {
     return false;
   }
 
@@ -1646,10 +1667,39 @@ bool BaselineCodeGen<Handler>::emitInterruptCheck() {
   return true;
 }
 
+// With promotion, the code of the ICs of a region records where it calls
+// them, and that of the region's first IC jumps to its out-of-line code once
+// the region is promoted.
+template <>
+bool BaselineCompilerCodeGen::emitSuperStubICCall(uint32_t pcOffset) {
+  SuperStubRegionVector& regions = handler.compiledSuperStubRegions();
+  if (!SuperStubsPromoted() || regions.empty() ||
+      pcOffset > regions.back().lastOffset ||
+      GetSuperStubForm(handler.script(), handler.pc()) ==
+          SuperStubForm::Cheap) {
+    return true;
+  }
+  SuperStubRegion& region = regions.back();
+  if (pcOffset == region.startOffset) {
+    auto& labels = handler.superStubPromotionLabels().back();
+    {
+      AutoForbidNopsForToggledJump afn(&masm);
+      region.promotionToggleOffset =
+          masm.toggledJump(&labels.outOfLine).offset();
+    }
+    masm.bind(&labels.firstICCall);
+  }
+  return handler.superStubICCalls().append(
+      SuperStubNativeOffset{pcOffset, masm.currentOffset()});
+}
+
 // Code that gives the script a SuperStub hint counts warm-ups until it does,
-// then turns the count off, so code that stays hot doesn't pay for it.
+// then turns the count off, so code that stays hot doesn't pay for it. With
+// promotion, the code counts warm-ups until it promotes its regions instead,
+// trying again every few warm-ups for those that weren't hot yet.
 template <>
 bool BaselineCompilerCodeGen::emitSuperStubHintWarmUpCheck() {
+  bool promotes = SuperStubsPromoted();
   Label countWarmUp, done;
   CodeOffset toggleOffset;
   {
@@ -1670,15 +1720,25 @@ bool BaselineCompilerCodeGen::emitSuperStubHintWarmUpCheck() {
     masm.add32(Imm32(1), countReg);
     masm.store32(countReg, warmUpCounterAddr);
   }
-  masm.branch32(Assembler::Below, countReg, Imm32(SuperStubHintWarmUpCount()),
+  masm.branch32(Assembler::Below, countReg,
+                Imm32(promotes ? SuperStubPromotionWarmUpCount()
+                               : SuperStubHintWarmUpCount()),
                 &done);
+  if (promotes) {
+    masm.branchTest32(Assembler::NonZero, countReg,
+                      Imm32(SuperStubPromotionRetryMask), &done);
+  }
 
   prepareVMCall();
   pushArg(Imm32(toggleOffset.offset()));
   masm.PushBaselineFramePtr(FramePointer, R1.scratchReg());
 
   using Fn = bool (*)(JSContext*, BaselineFrame*, uint32_t);
-  if (!callVMNonOp<Fn, RecordSuperStubHint>()) {
+  if (promotes) {
+    if (!callVMNonOp<Fn, PromoteSuperStubRegions>()) {
+      return false;
+    }
+  } else if (!callVMNonOp<Fn, RecordSuperStubHint>()) {
     return false;
   }
   masm.bind(&done);
@@ -1703,7 +1763,9 @@ bool BaselineCompilerCodeGen::emitWarmUpCounterIncrement() {
     }
   }
 
-  if (handler.recordsSuperStubHint() && !emitSuperStubHintWarmUpCheck()) {
+  if ((handler.recordsSuperStubHint() ||
+       (SuperStubsPromoted() && handler.hasSuperStubRegions())) &&
+      !emitSuperStubHintWarmUpCheck()) {
     return false;
   }
 
@@ -7170,16 +7232,22 @@ bool BaselineCompiler::emitBody() {
 
     if (SuperStubRegion* region =
             handler.superStubRegionAt(script->pcToOffset(handler.pc()))) {
-      if (!emitSuperStubSite(*region)) {
-        return false;
+      if (SuperStubsPromoted()) {
+        if (!planSuperStubRegion(*region)) {
+          return false;
+        }
+      } else {
+        if (!emitSuperStubSite(*region)) {
+          return false;
+        }
+        handler.setPC(script->offsetToPC(region->lastOffset));
+        handler.moveToNextPC();
+        if (handler.pc() >= script->codeEnd()) {
+          break;
+        }
+        prevpc = handler.pc();
+        continue;
       }
-      handler.setPC(script->offsetToPC(region->lastOffset));
-      handler.moveToNextPC();
-      if (handler.pc() >= script->codeEnd()) {
-        break;
-      }
-      prevpc = handler.pc();
-      continue;
     }
 
     // If the script has a resume offset for this pc we need to keep track of
@@ -7336,6 +7404,64 @@ bool BaselineCompiler::emitSuperStubSite(SuperStubRegion& region) {
   if (SuperStubOpPushesBoolean(JSOp(*last))) {
     frame.popValue(R0);
     frame.push(R0, JSVAL_TYPE_BOOLEAN);
+  }
+  return true;
+}
+
+// With promotion, the code of the region's ops is that of any op, and the
+// region only gets its stack depths and the targets of its side exits, which
+// its SuperStubs return to.
+bool BaselineCompiler::planSuperStubRegion(SuperStubRegion& region) {
+  JSScript* script = handler.script();
+  uint32_t depth = frame.stackDepth();
+  region.entryDepth = depth;
+  region.peakDepth = depth;
+  jsbytecode* last = script->offsetToPC(region.lastOffset);
+  for (jsbytecode* pc = handler.pc();; pc += GetBytecodeLength(pc)) {
+    JSOp op = JSOp(*pc);
+    depth = depth - StackUses(op, pc) + StackDefs(op);
+    region.peakDepth = std::max(region.peakDepth, depth);
+    if ((op == JSOp::JumpIfFalse || op == JSOp::JumpIfTrue) &&
+        !handler.superStubSideExitJumps().append(
+            BaselineCompilerHandler::SuperStubSideExitJump{
+                uint32_t(script->pcToOffset(pc)), pc + GET_JUMP_OFFSET(pc)})) {
+      return false;
+    }
+    if (pc == last) {
+      break;
+    }
+  }
+  if (handler.superStubPromotionLabels().empty() &&
+      !handler.superStubPromotionLabels().reserve(
+          handler.superStubRegionCapacity())) {
+    return false;
+  }
+  handler.superStubPromotionLabels().infallibleEmplaceBack();
+  return handler.compiledSuperStubRegions().append(region);
+}
+
+// Calls the region's chain, which returns where the code continues, or null
+// for the code of the region's first IC.
+bool BaselineCompiler::emitSuperStubOutOfLineCode() {
+  JSScript* script = handler.script();
+  ICScript* icScript = script->jitScript()->icScript();
+  SuperStubRegionVector& regions = handler.compiledSuperStubRegions();
+  for (size_t i = 0; i < regions.length(); i++) {
+    SuperStubRegion& region = regions[i];
+    auto& labels = handler.superStubPromotionLabels()[i];
+    masm.bind(&labels.outOfLine);
+    // The region's chain is that of the script's ICs, whichever ICs the
+    // frame runs.
+    ICEntry& entry =
+        icScript->icEntry(icScript->superStubEntryIndex(region.startOffset));
+    masm.movePtr(ImmPtr(&entry), ICStubReg);
+    masm.loadPtr(Address(ICStubReg, ICEntry::offsetOfFirstStub()), ICStubReg);
+    CodeOffset returnOffset;
+    EmitCallIC(masm, &returnOffset);
+    region.outOfLineReturnOffset = returnOffset.offset();
+    masm.branchTestPtr(Assembler::Zero, ICTailCallReg, ICTailCallReg,
+                       &labels.firstICCall);
+    masm.jump(ICTailCallReg);
   }
   return true;
 }

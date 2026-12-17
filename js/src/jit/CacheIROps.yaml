@@ -4183,6 +4183,67 @@
   cost_estimate: 0
   args:
 
+# With promotion, starts the SuperStub, which the out-of-line code of the
+# region's first IC calls with the inputs of its op in R0 and R1, as the code
+# of the op calls the IC. The op takes its inputs off the stack from the depth
+# base below the peak. Stores the inputs to the frame and lowers the stack to
+# the region's peak, filling the stack values past the op's for the GC if the
+# region makes calls. The SuperStub returns to returnAddress, with the code to
+# continue at in ICTailCallReg.
+- name: SuperStubEnter
+  shared: false
+  transpile: false
+  cost_estimate: 2
+  args:
+    op: JSOpImm
+    base: UInt32Imm
+    makesCalls: BoolImm
+    returnAddress: RawPointerField
+
+# With promotion, the input of the SuperStub's first IC in R0 or R1.
+- name: LoadSuperStubInput
+  shared: false
+  transpile: false
+  cost_estimate: 0
+  args:
+    result: ValId
+    index: UInt32Imm
+
+# With promotion, precedes the ops of the next IC of the region, whose op
+# takes its inputs off the stack from the depth base below the peak, whose
+# code calls the IC at call, and whose call returns to returnAddress. A
+# failure of the IC continues at the call, with the stack and the registers
+# the code calls it with. The SuperStub continues at the return address of its
+# last IC.
+- name: SuperStubICCall
+  shared: false
+  transpile: false
+  cost_estimate: 0
+  args:
+    op: JSOpImm
+    base: UInt32Imm
+    call: RawPointerField
+    returnAddress: RawPointerField
+
+# With promotion, the result of the region's last IC, which the SuperStub
+# leaves in R0 as the IC does.
+- name: SuperStubResult
+  shared: false
+  transpile: false
+  cost_estimate: 0
+  args:
+    val: ValId
+
+# With promotion, precedes the next side exit, which continues at the code at
+# target with the stack's top at depth below the peak.
+- name: SuperStubSideExitTarget
+  shared: false
+  transpile: false
+  cost_estimate: 0
+  args:
+    depth: UInt32Imm
+    target: RawPointerField
+
 # The result the last IC left in the output register.
 - name: LoadResultValue
   shared: false

@@ -2792,6 +2792,15 @@ bool FallbackICCodeCompiler::emit_GetImport() {
 }
 
 bool FallbackICCodeCompiler::emit_SuperStub() {
+  // With promotion, the out-of-line code of the region's first IC continues
+  // at the code of the IC, which a null ICTailCallReg tells it.
+  if (SuperStubsPromoted()) {
+    masm.add32(Imm32(1), Address(ICStubReg, ICStub::offsetOfEnteredCount()));
+    masm.movePtr(ImmWord(0), ICTailCallReg);
+    EmitReturnFromIC(masm);
+    return true;
+  }
+
   // Frames reaching a generic region continue in the Baseline Interpreter.
   Label notGeneric;
   masm.push(ICStubReg);
