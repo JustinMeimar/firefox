@@ -4105,8 +4105,9 @@
     entries: RawPointerField
 
 # Starts the ops of the next IC of the region. Its failures go to the next
-# stub when it is the SuperStub's first IC and the ops before it changed
-# nothing outside the stub, and otherwise enter the chain of the IC.
+# stub when the ops before it changed nothing outside the stub, and it is the
+# SuperStub's first IC or the region is promoted, and otherwise enter the
+# chain of the IC.
 - name: SuperStubIC
   shared: false
   transpile: false

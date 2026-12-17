@@ -262,6 +262,9 @@ class ICFallbackStub final : public ICStub {
 
   void trackNotAttached();
 
+  // Switches the fallback to the code of another kind taking the same inputs.
+  void setStubCode(TrampolinePtr stubCode) { stubCode_ = stubCode.value; }
+
   void unlinkStub(Zone* zone, ICEntry* icEntry, ICCacheIRStub* prev,
                   ICCacheIRStub* stub);
   void unlinkStubUnbarriered(ICEntry* icEntry, ICCacheIRStub* prev,

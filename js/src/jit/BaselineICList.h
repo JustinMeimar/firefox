@@ -44,7 +44,8 @@ namespace jit {
   _(CloseIter)                                 \
   _(OptimizeGetIterator)                       \
   _(GetImport)                                 \
-  _(SuperStub)
+  _(SuperStub)                                 \
+  _(SuperStubTrace)
 
 }  // namespace jit
 }  // namespace js

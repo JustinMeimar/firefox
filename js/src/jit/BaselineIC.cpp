@@ -2823,6 +2823,28 @@ bool FallbackICCodeCompiler::emit_SuperStub() {
   return tailCallVM<Fn, DoSuperStubFallback>(masm);
 }
 
+// The fallback of a promoted region tracing the stubs its ICs run, which is
+// that of the region otherwise.
+bool FallbackICCodeCompiler::emit_SuperStubTrace() {
+  masm.add32(Imm32(1), Address(ICStubReg, ICStub::offsetOfEnteredCount()));
+  masm.pushValue(R0);
+  masm.pushValue(R1);
+  masm.push(ICStubReg);
+  Register scratch = R0.scratchReg();
+  using Fn = void (*)(BaselineFrame*, ICFallbackStub*);
+  masm.setupUnalignedABICall(scratch);
+  masm.loadBaselineFramePtr(FramePointer, scratch);
+  masm.passABIArg(scratch);
+  masm.passABIArg(ICStubReg);
+  masm.callWithABI<Fn, TraceSuperStubRegion>();
+  masm.pop(ICStubReg);
+  masm.popValue(R1);
+  masm.popValue(R0);
+  masm.movePtr(ImmWord(0), ICTailCallReg);
+  EmitReturnFromIC(masm);
+  return true;
+}
+
 bool JitRuntime::generateBaselineICFallbackCode(JSContext* cx) {
   TempAllocator temp(&cx->tempLifoAlloc());
   StackMacroAssembler masm(cx, temp);

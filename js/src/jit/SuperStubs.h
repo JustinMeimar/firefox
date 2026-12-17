@@ -157,8 +157,10 @@ struct SuperStubSite {
   // SuperStub, and the SuperStubs transpiled for the region.
   bool promoted = false;
   uint32_t numTranspiles = 0;
-  // The entries of the chain's fallback at the last transpile, every
-  // SuperStub of the chain having failed the guards of the region's first IC.
+  // The entries of the chain's first stub and of its fallback at the last
+  // transpile, the fallback's being those on which every SuperStub of the
+  // chain failed the guards of the region's first IC.
+  uint32_t entriesAtTranspile = 0;
   uint32_t missesAtTranspile = 0;
   // The successes of the stubs of the region's ICs at the last transpile,
   // which later transpiles leave out to see what the code of the region's ops
@@ -168,6 +170,14 @@ struct SuperStubSite {
     uint32_t hits;
   };
   Vector<StubHits, 0, SystemAllocPolicy> hitsAtPromotion;
+  // Whether the region's fallback traces the stubs its ICs run, which it
+  // does once its SuperStubs missed, until it saw one run of the region's ops
+  // from a miss. The trace holds the stub each IC ran then, up to the last IC
+  // run, and the snapshot the successes of the stubs of the region's ICs and
+  // the entries of their fallbacks at the last miss.
+  bool tracing = false;
+  Vector<StubHits, 0, SystemAllocPolicy> traceSnapshot;
+  Vector<const ICStub*, 0, SystemAllocPolicy> trace;
 
   explicit SuperStubSite(const SuperStubRegion& region) : region(region) {}
 };
@@ -274,6 +284,11 @@ bool DoSuperStubFallback(JSContext* cx, BaselineFrame* frame,
 // Whether the SuperFallback's region is generic, so frames reaching it
 // continue in the Baseline Interpreter.
 bool SuperStubRegionIsGeneric(ICFallbackStub* stub);
+
+// Called by the fallback of a promoted region tracing the stubs its ICs run
+// on each miss of its SuperStubs. Records the stubs of one run of the region's
+// ops from a miss, then switches the fallback back to that of the region.
+void TraceSuperStubRegion(BaselineFrame* frame, ICFallbackStub* fallback);
 
 // Called by the exit of a generic region with the registers it saved, the
 // stack the region's site called the chain with following them. Switches the
