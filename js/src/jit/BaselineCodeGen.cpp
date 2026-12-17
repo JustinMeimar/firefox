@@ -321,6 +321,9 @@ bool BaselineCompiler::compileImpl() {
   if (SuperStubsPromoted() && !emitSuperStubOutOfLineCode()) {
     return false;
   }
+  if (!emitSuperStubWarmUpChecks()) {
+    return false;
+  }
 
   perfSpewer_.endRecording();
 
@@ -1696,53 +1699,26 @@ bool BaselineCompilerCodeGen::emitSuperStubICCall(uint32_t pcOffset) {
 // Code that gives the script a SuperStub hint counts warm-ups until it does,
 // then turns the count off, so code that stays hot doesn't pay for it. With
 // promotion, the code counts warm-ups until it promotes its regions instead,
-// trying again every few warm-ups for those that weren't hot yet.
+// trying again every few warm-ups for those that weren't hot yet. The count is
+// out of line, so that a check turned off is a compare falling through, and
+// its call of the VM returns to the check.
 template <>
 bool BaselineCompilerCodeGen::emitSuperStubHintWarmUpCheck() {
-  bool promotes = SuperStubsPromoted();
-  Label countWarmUp, done;
-  CodeOffset toggleOffset;
-  {
-    AutoForbidNopsForToggledJump afn(&masm);
-    toggleOffset = masm.toggledJump(&countWarmUp);
-  }
-  masm.jump(&done);
-
-  masm.bind(&countWarmUp);
-  Register scriptReg = R2.scratchReg();
-  Register countReg = R0.scratchReg();
-  masm.loadPtr(frame.addressOfICScript(), scriptReg);
-  Address warmUpCounterAddr(scriptReg, ICScript::offsetOfWarmUpCount());
-  masm.load32(warmUpCounterAddr, countReg);
-
-  // Ion-compileable code bumps the count after this.
-  if (!handler.maybeIonCompileable()) {
-    masm.add32(Imm32(1), countReg);
-    masm.store32(countReg, warmUpCounterAddr);
-  }
-  masm.branch32(Assembler::Below, countReg,
-                Imm32(promotes ? SuperStubPromotionWarmUpCount()
-                               : SuperStubHintWarmUpCount()),
-                &done);
-  if (promotes) {
-    masm.branchTest32(Assembler::NonZero, countReg,
-                      Imm32(SuperStubPromotionRetryMask), &done);
-  }
-
-  prepareVMCall();
-  pushArg(Imm32(toggleOffset.offset()));
-  masm.PushBaselineFramePtr(FramePointer, R1.scratchReg());
-
-  using Fn = bool (*)(JSContext*, BaselineFrame*, uint32_t);
-  if (promotes) {
-    if (!callVMNonOp<Fn, PromoteSuperStubRegions>()) {
-      return false;
-    }
-  } else if (!callVMNonOp<Fn, RecordSuperStubHint>()) {
+  auto& checks = handler.superStubWarmUpChecks();
+  if (!checks.emplaceBack()) {
     return false;
   }
-  masm.bind(&done);
-  return true;
+  auto& check = checks.back();
+  {
+    AutoForbidNopsForToggledJump afn(&masm);
+    check.toggleOffset = masm.toggledJump(&check.outOfLine).offset();
+  }
+  check.returnOffset = masm.currentOffset();
+#ifdef DEBUG
+  check.frameSize = frame.frameSize();
+#endif
+  return handler.recordCallRetAddr(RetAddrEntry::Kind::NonOpCallVM,
+                                   check.returnOffset);
 }
 
 template <>
@@ -7464,6 +7440,62 @@ bool BaselineCompiler::emitSuperStubOutOfLineCode() {
     masm.jump(ICTailCallReg);
   }
   return true;
+}
+
+bool BaselineCompiler::emitSuperStubWarmUpChecks() {
+  auto& checks = handler.superStubWarmUpChecks();
+  if (checks.empty()) {
+    return true;
+  }
+#ifdef JS_CODEGEN_X64
+  bool promotes = SuperStubsPromoted();
+  using Fn = bool (*)(JSContext*, BaselineFrame*, uint32_t);
+  VMFunctionId id = promotes ? VMFunctionToId<Fn, PromoteSuperStubRegions>::id
+                             : VMFunctionToId<Fn, RecordSuperStubHint>::id;
+  TrampolinePtr wrapper = runtime->jitRuntime()->getVMWrapper(id);
+  uint32_t argSize = GetVMFunctionArgSize(GetVMFunction(id));
+  for (auto& check : checks) {
+    masm.bind(&check.outOfLine);
+    Label returnToCheck;
+    returnToCheck.bind(check.returnOffset);
+
+    Register scriptReg = R2.scratchReg();
+    Register countReg = R0.scratchReg();
+    masm.loadPtr(frame.addressOfICScript(), scriptReg);
+    Address warmUpCounterAddr(scriptReg, ICScript::offsetOfWarmUpCount());
+    masm.load32(warmUpCounterAddr, countReg);
+    // Ion-compileable code bumps the count past the check.
+    if (!handler.maybeIonCompileable()) {
+      masm.add32(Imm32(1), countReg);
+      masm.store32(countReg, warmUpCounterAddr);
+    }
+    masm.branch32(Assembler::Below, countReg,
+                  Imm32(promotes ? SuperStubPromotionWarmUpCount()
+                                 : SuperStubHintWarmUpCount()),
+                  &returnToCheck);
+    if (promotes) {
+      masm.branchTest32(Assembler::NonZero, countReg,
+                        Imm32(SuperStubPromotionRetryMask), &returnToCheck);
+    }
+
+    pushArg(Imm32(check.toggleOffset));
+    masm.PushBaselineFramePtr(FramePointer, R1.scratchReg());
+#  ifdef DEBUG
+    masm.store32(Imm32(check.frameSize), frame.addressOfDebugFrameSize());
+#  endif
+    masm.push(FrameDescriptor(FrameType::BaselineJS));
+    CodeLabel returnAddress;
+    masm.mov(&returnAddress, R0.scratchReg());
+    masm.push(R0.scratchReg());
+    masm.jump(wrapper);
+    returnAddress.target()->bind(check.returnOffset);
+    masm.addCodeLabel(returnAddress);
+    masm.implicitPop(argSize);
+  }
+  return true;
+#else
+  MOZ_CRASH("SuperStubs are x64 only");
+#endif
 }
 
 bool BaselineInterpreterGenerator::emitDebugTrap() {

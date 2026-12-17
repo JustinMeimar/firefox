@@ -150,6 +150,8 @@ using SuperStubNativeOffsets =
 // The region of a Baseline script's code, and how its SuperStubs fared.
 struct SuperStubSite {
   SuperStubRegion region;
+  // The index of the entry of the region's first IC.
+  uint32_t firstICEntry = 0;
   uint32_t numEvictions = 0;
   // With promotion, whether the chain of the region's first IC has a
   // SuperStub, and the SuperStubs transpiled for the region.

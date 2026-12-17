@@ -24,6 +24,7 @@
 #include "jit/JitSpewer.h"
 #include "jit/JSJitFrameIter.h"
 #include "jit/MonoStats.h"
+#include "jit/StubFolding.h"
 #include "js/HashTable.h"
 #include "js/Printf.h"
 #include "util/GetPidProvider.h"
@@ -106,6 +107,10 @@ bool jit::InitSuperStubRegions(
                                             sideExitTargets)) {
     ReportOutOfMemory(cx);
     return false;
+  }
+  for (SuperStubSite& site : baselineScript->superStubSites()) {
+    site.firstICEntry = icScript->icEntryIndex(icScript->fallbackStubForICEntry(
+        &icScript->icEntryFromPCOffset(site.region.startOffset)));
   }
   // The code of a region's first IC calls the IC until the region is
   // promoted.
@@ -2132,10 +2137,11 @@ static uint32_t HitsSinceTranspile(const SuperStubSite& site,
 // Calls f with the entry of each IC of the region and its op.
 template <typename F>
 static void ForEachRegionIC(JSScript* script, ICScript* icScript,
-                            const SuperStubRegion& region, F f) {
+                            const SuperStubSite& site, F f) {
   // The entries of the ops' ICs are in the order of the ops.
+  const SuperStubRegion& region = site.region;
   BytecodeLocation last(script, script->offsetToPC(region.lastOffset));
-  ICEntry* entry = &icScript->icEntryFromPCOffset(region.startOffset);
+  ICEntry* entry = &icScript->icEntry(site.firstICEntry);
   for (BytecodeLocation loc(script, script->offsetToPC(region.startOffset));;
        loc = loc.next()) {
     if (IsICForm(GetSuperStubForm(script, loc.toRawBytecode()))) {
@@ -2178,7 +2184,7 @@ static uint32_t RegionMissesSinceTranspile(JSScript* script,
                                            ICScript* icScript,
                                            const SuperStubSite& site) {
   uint32_t misses = 0;
-  ForEachRegionIC(script, icScript, site.region,
+  ForEachRegionIC(script, icScript, site,
                   [&](ICEntry& entry, BytecodeLocation) {
                     for (ICStub* iter = entry.firstStub(); !iter->isFallback();
                          iter = iter->toCacheIRStub()->next()) {
@@ -2201,7 +2207,7 @@ static void RecordHitsAtTranspile(JSScript* script, ICScript* icScript,
   site.missesAtTranspile =
       RegionFallback(icScript, site.region)->enteredCount();
   site.hitsAtPromotion.clear();
-  ForEachRegionIC(script, icScript, site.region,
+  ForEachRegionIC(script, icScript, site,
                   [&](ICEntry& entry, BytecodeLocation) {
                     for (ICStub* iter = entry.firstStub(); !iter->isFallback();
                          iter = iter->toCacheIRStub()->next()) {
@@ -2235,10 +2241,24 @@ static void ToggleSuperStubPromotion(JSScript* script,
 static bool TranspileSuperStub(JSContext* cx, JSScript* script,
                                ICScript* icScript, SuperStubSite& site) {
   const SuperStubRegion& region = site.region;
+  // As before Warp transpiles them, the stubs of an IC that differ only in
+  // their shapes become one, which a SuperStub takes in whole.
+  bool folded = true;
+  ForEachRegionIC(script, icScript, site,
+                  [&](ICEntry& entry, BytecodeLocation) {
+                    folded = folded &&
+                             TryFoldingStubs(
+                                 cx, icScript->fallbackStubForICEntry(&entry),
+                                 script, icScript);
+                  });
+  if (!folded) {
+    cx->recoverFromOutOfMemory();
+  }
+
   Vector<ICCacheIRStub*, 8, SystemAllocPolicy> parts;
   uint32_t endIC = 0;
   bool ended = false;
-  ForEachRegionIC(script, icScript, region,
+  ForEachRegionIC(script, icScript, site,
                   [&](ICEntry& entry, BytecodeLocation loc) {
                     if (ended) {
                       return;
@@ -2368,7 +2388,7 @@ bool jit::PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
       if (site.numTranspiles == SuperStubMaxTranspiles) {
         continue;
       }
-      ICEntry& entry = icScript->icEntryFromPCOffset(region.startOffset);
+      ICEntry& entry = icScript->icEntry(site.firstICEntry);
       if (site.promoted
               ? RegionMissesSinceTranspile(script, icScript, site) <
                     SuperStubTranspileMisses

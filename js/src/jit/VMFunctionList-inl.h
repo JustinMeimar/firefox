@@ -294,10 +294,10 @@ namespace jit {
   _(ObjectKeys, js::jit::ObjectKeys)                                           \
   _(ObjectWithProtoOperation, js::ObjectWithProtoOperation)                    \
   _(OnDebuggerStatement, js::jit::OnDebuggerStatement)                         \
+  _(PromoteSuperStubRegions, js::jit::PromoteSuperStubRegions)                 \
   _(ProxyGetProperty, js::ProxyGetProperty)                                    \
   _(ProxyGetPropertyByValue, js::ProxyGetPropertyByValue)                      \
   _(ProxyHas, js::ProxyHas)                                                    \
-  _(PromoteSuperStubRegions, js::jit::PromoteSuperStubRegions)                 \
   _(ProxyHasOwn, js::ProxyHasOwn)                                              \
   _(ProxySetProperty, js::ProxySetProperty)                                    \
   _(ProxySetPropertyByValue, js::ProxySetPropertyByValue)                      \

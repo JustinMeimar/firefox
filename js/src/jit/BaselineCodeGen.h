@@ -360,6 +360,17 @@ class BaselineCompilerHandler {
   };
   Vector<SuperStubPromotionLabels, 0, SystemAllocPolicy>
       superStubPromotionLabels_;
+  // The SuperStub warm-up checks, whose counts are out of line, and the code
+  // of each check that their VM calls return to.
+  struct SuperStubWarmUpCheck {
+    NonAssertingLabel outOfLine;
+    uint32_t toggleOffset = 0;
+    uint32_t returnOffset = 0;
+#ifdef DEBUG
+    uint32_t frameSize = 0;
+#endif
+  };
+  Vector<SuperStubWarmUpCheck, 0, SystemAllocPolicy> superStubWarmUpChecks_;
 
   size_t nargs_;
 
@@ -476,6 +487,9 @@ class BaselineCompilerHandler {
   superStubPromotionLabels() {
     return superStubPromotionLabels_;
   }
+  Vector<SuperStubWarmUpCheck, 0, SystemAllocPolicy>& superStubWarmUpChecks() {
+    return superStubWarmUpChecks_;
+  }
   void setPC(jsbytecode* pc) { pc_ = pc; }
 
   BytecodeAnalysis& analysis() { return analysis_; }
@@ -575,6 +589,7 @@ class BaselineCompiler final : private BaselineCompilerCodeGen {
   [[nodiscard]] bool emitSuperStubSite(SuperStubRegion& region);
   [[nodiscard]] bool planSuperStubRegion(SuperStubRegion& region);
   [[nodiscard]] bool emitSuperStubOutOfLineCode();
+  [[nodiscard]] bool emitSuperStubWarmUpChecks();
 
   [[nodiscard]] bool emitDebugTrap();
 };
