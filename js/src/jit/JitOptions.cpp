@@ -187,7 +187,7 @@ DefaultJitOptions::DefaultJitOptions() {
   SET_DEFAULT(superStubPromotionWarmUp, 400);
 
   // The runs of a region's first IC by which promotion takes it as hot.
-  SET_DEFAULT(superStubPromotionRuns, 250);
+  SET_DEFAULT(superStubPromotionRuns, 500);
 
   // Whether Warp should use ICs instead of transpiling Baseline CacheIR.
   SET_DEFAULT(forceInlineCaches, false);

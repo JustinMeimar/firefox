@@ -13171,7 +13171,7 @@ bool InitOptionParser(OptionParser& op) {
                        -1) ||
       !op.addIntOption('\0', "super-stub-promotion-runs", "COUNT",
                        "Promote a SuperStub region once its first IC ran "
-                       "COUNT times (default: 250)",
+                       "COUNT times (default: 500)",
                        -1) ||
       !op.addStringOption('\0', "ion-offthread-compile", "on/off",
                           "Compile Ion scripts offthread (default: on)") ||
