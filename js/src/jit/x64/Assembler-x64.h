@@ -757,6 +757,13 @@ class Assembler : public AssemblerX86Shared {
     masm.addq_i32r(imm.value, dest.encoding());
     return CodeOffset(masm.currentOffset());
   }
+  CodeOffset cmplWithPatch(Imm32 imm, const Address& lhs) {
+    masm.cmpl_i32m(imm.value, lhs.offset, lhs.base.encoding());
+    return CodeOffset(masm.currentOffset());
+  }
+  static void PatchCmplImm32(CodeLocationLabel label, Imm32 imm) {
+    X86Encoding::SetInt32(label.raw(), imm.value);
+  }
   void addq(Imm32 imm, const Operand& dest) {
     switch (dest.kind()) {
       case Operand::REG:

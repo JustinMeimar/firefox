@@ -184,6 +184,7 @@ namespace jit {
   _(js::jit::StringTrimStartIndex)                                             \
   _(js::jit::SuperStubExit)                                                    \
   _(js::jit::SuperStubRegionIsGeneric)                                         \
+  _(js::jit::RequestSuperStubPromotion)                                        \
   _(js::jit::TraceSuperStubRegion)                                             \
   _(js::jit::TypeOfNameObject)                                                 \
   _(js::jit::TypeOfEqObject)                                                   \

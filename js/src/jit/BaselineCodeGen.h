@@ -211,6 +211,7 @@ class BaselineCodeGen {
   [[nodiscard]] bool emitWarmUpCounterIncrement();
   [[nodiscard]] bool emitSuperStubHintWarmUpCheck();
   [[nodiscard]] bool emitSuperStubICCall(uint32_t pcOffset);
+  void emitSuperStubPromotionCheck(uint32_t pcOffset);
 
 #define EMIT_OP(op, ...) bool emit_##op();
   FOR_EACH_OPCODE(EMIT_OP)
@@ -349,16 +350,20 @@ class BaselineCompilerHandler {
   // Those regions with their stack depths.
   SuperStubRegionVector compiledSuperStubRegions_;
 
-  Vector<SuperStubSideExitJump, 0, SystemAllocPolicy> superStubSideExitJumps_;
+  Vector<SuperStubSideExitJump, 8, SystemAllocPolicy> superStubSideExitJumps_;
   // With promotion, the code of the calls of the regions' ICs, and for each
   // region the out-of-line code of its first IC and the call of that IC,
-  // which the out-of-line code continues at when the region's chain misses.
+  // which the out-of-line code continues at when the region's chain misses,
+  // and the out-of-line request of the region's promotion and the code its
+  // compare continues at.
   SuperStubNativeOffsets superStubICCalls_;
   struct SuperStubPromotionLabels {
     NonAssertingLabel outOfLine;
     NonAssertingLabel firstICCall;
+    NonAssertingLabel promotionRequest;
+    NonAssertingLabel promotionChecked;
   };
-  Vector<SuperStubPromotionLabels, 0, SystemAllocPolicy>
+  Vector<SuperStubPromotionLabels, 8, SystemAllocPolicy>
       superStubPromotionLabels_;
   // The SuperStub warm-up checks, whose counts are out of line, and the code
   // of each check that their VM calls return to.
@@ -370,7 +375,7 @@ class BaselineCompilerHandler {
     uint32_t frameSize = 0;
 #endif
   };
-  Vector<SuperStubWarmUpCheck, 0, SystemAllocPolicy> superStubWarmUpChecks_;
+  Vector<SuperStubWarmUpCheck, 4, SystemAllocPolicy> superStubWarmUpChecks_;
 
   size_t nargs_;
 
@@ -478,16 +483,16 @@ class BaselineCompilerHandler {
   bool hasSuperStubRegions() const { return !superStubRegions_.empty(); }
   size_t superStubRegionCapacity() const { return superStubRegions_.length(); }
 
-  Vector<SuperStubSideExitJump, 0, SystemAllocPolicy>&
+  Vector<SuperStubSideExitJump, 8, SystemAllocPolicy>&
   superStubSideExitJumps() {
     return superStubSideExitJumps_;
   }
   SuperStubNativeOffsets& superStubICCalls() { return superStubICCalls_; }
-  Vector<SuperStubPromotionLabels, 0, SystemAllocPolicy>&
+  Vector<SuperStubPromotionLabels, 8, SystemAllocPolicy>&
   superStubPromotionLabels() {
     return superStubPromotionLabels_;
   }
-  Vector<SuperStubWarmUpCheck, 0, SystemAllocPolicy>& superStubWarmUpChecks() {
+  Vector<SuperStubWarmUpCheck, 4, SystemAllocPolicy>& superStubWarmUpChecks() {
     return superStubWarmUpChecks_;
   }
   void setPC(jsbytecode* pc) { pc_ = pc; }

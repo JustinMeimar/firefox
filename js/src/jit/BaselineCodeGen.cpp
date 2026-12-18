@@ -396,9 +396,16 @@ bool BaselineCompiler::finishCompile(JSContext* cx) {
       return false;
     }
   }
-  if (!InitSuperStubRegions(cx, script, baselineScript.get(),
-                            handler.compiledSuperStubRegions(),
-                            handler.superStubICCalls(), sideExitTargets)) {
+  Vector<uint32_t, 4, SystemAllocPolicy> warmUpChecks;
+  for (const auto& check : handler.superStubWarmUpChecks()) {
+    if (!warmUpChecks.append(check.toggleOffset)) {
+      ReportOutOfMemory(cx);
+      return false;
+    }
+  }
+  if (!InitSuperStubRegions(
+          cx, script, baselineScript.get(), handler.compiledSuperStubRegions(),
+          handler.superStubICCalls(), sideExitTargets, warmUpChecks)) {
     return false;
   }
 
@@ -766,6 +773,8 @@ void BaselineCompilerHandler::createAllocSites() {
 
 template <>
 bool BaselineCompilerCodeGen::emitSuperStubICCall(uint32_t pcOffset);
+template <>
+void BaselineCompilerCodeGen::emitSuperStubPromotionCheck(uint32_t pcOffset);
 
 template <>
 bool BaselineCompilerCodeGen::emitNextIC() {
@@ -807,6 +816,7 @@ bool BaselineCompilerCodeGen::emitNextIC() {
   masm.loadPtr(frame.addressOfICScript(), ICStubReg);
   size_t firstStubOffset = ICScript::offsetOfFirstStub(entryIndex);
   masm.loadPtr(Address(ICStubReg, firstStubOffset), ICStubReg);
+  emitSuperStubPromotionCheck(pcOffset);
 
   CodeOffset returnOffset;
   EmitCallIC(masm, &returnOffset);
@@ -1699,12 +1709,38 @@ bool BaselineCompilerCodeGen::emitSuperStubICCall(uint32_t pcOffset) {
       SuperStubNativeOffset{pcOffset, masm.currentOffset()});
 }
 
+// With promotion, the code of a region's first IC requests the region's
+// promotion once the IC's first stub ran SuperStubPromotionRuns, which the
+// request turns off.
+template <>
+void BaselineCompilerCodeGen::emitSuperStubPromotionCheck(uint32_t pcOffset) {
+  SuperStubRegionVector& regions = handler.compiledSuperStubRegions();
+  if (!SuperStubsPromoted() || regions.empty() ||
+      regions.back().startOffset != pcOffset) {
+    return;
+  }
+  SuperStubRegion& region = regions.back();
+  auto& labels = handler.superStubPromotionLabels().back();
+#ifdef JS_CODEGEN_X64
+  region.promotionCheckOffset =
+      masm.cmplWithPatch(Imm32(int32_t(SuperStubPromotionRuns(region))),
+                         Address(ICStubReg, ICStub::offsetOfEnteredCount()))
+          .offset();
+  masm.j(Assembler::AboveOrEqual, &labels.promotionRequest);
+  masm.bind(&labels.promotionChecked);
+#else
+  MOZ_CRASH("SuperStubs are x64 only");
+#endif
+}
+
 // Code that gives the script a SuperStub hint counts warm-ups until it does,
 // then turns the count off, so code that stays hot doesn't pay for it. With
-// promotion, the code counts warm-ups until it promotes its regions instead,
-// trying again every few warm-ups for those that weren't hot yet. The count is
-// out of line, so that a check turned off is a compare falling through, and
-// its call of the VM returns to the check.
+// promotion, the checks are off until a region requests its promotion, unless
+// profiling, then count warm-ups until past the window from the last request,
+// promoting the regions that requested it and transpiling the promoted ones
+// again every few warm-ups. The count is out of line, so that a check turned
+// off is a compare falling through, and its call of the VM returns to the
+// check.
 template <>
 bool BaselineCompilerCodeGen::emitSuperStubHintWarmUpCheck() {
   auto& checks = handler.superStubWarmUpChecks();
@@ -1712,7 +1748,14 @@ bool BaselineCompilerCodeGen::emitSuperStubHintWarmUpCheck() {
     return false;
   }
   auto& check = checks.back();
-  {
+  if (SuperStubsPromoted() && !SuperStubsProfiled()) {
+#ifdef JS_CODEGEN_X64
+    check.toggleOffset = masm.currentOffset();
+    masm.cmpEAX(&check.outOfLine);
+#else
+    MOZ_CRASH("SuperStubs are x64 only");
+#endif
+  } else {
     AutoForbidNopsForToggledJump afn(&masm);
     check.toggleOffset = masm.toggledJump(&check.outOfLine).offset();
   }
@@ -7422,25 +7465,37 @@ bool BaselineCompiler::planSuperStubRegion(SuperStubRegion& region) {
 // Calls the region's chain, which returns where the code continues, or null
 // for the code of the region's first IC.
 bool BaselineCompiler::emitSuperStubOutOfLineCode() {
-  JSScript* script = handler.script();
-  ICScript* icScript = script->jitScript()->icScript();
+  ICScript* icScript = handler.script()->jitScript()->icScript();
+  TrampolinePtr promotionRequest =
+      runtime->jitRuntime()->superStubPromotionRequest();
   SuperStubRegionVector& regions = handler.compiledSuperStubRegions();
+  // The script's SuperStub entries are those of the ICs of each region in
+  // turn, which it makes once it promotes a region.
+  uint32_t firstEntry = 0;
   for (size_t i = 0; i < regions.length(); i++) {
     SuperStubRegion& region = regions[i];
     auto& labels = handler.superStubPromotionLabels()[i];
     masm.bind(&labels.outOfLine);
     // The region's chain is that of the script's ICs, whichever ICs the
     // frame runs.
-    ICEntry& entry =
-        icScript->icEntry(icScript->superStubEntryIndex(region.startOffset));
-    masm.movePtr(ImmPtr(&entry), ICStubReg);
-    masm.loadPtr(Address(ICStubReg, ICEntry::offsetOfFirstStub()), ICStubReg);
+    masm.movePtr(ImmPtr(icScript), ICStubReg);
+    masm.loadPtr(Address(ICStubReg, ICScript::offsetOfSuperStubEntries()),
+                 ICStubReg);
+    masm.loadPtr(
+        Address(ICStubReg, SuperStubEntries::offsetOfFirstStub(firstEntry)),
+        ICStubReg);
     CodeOffset returnOffset;
     EmitCallIC(masm, &returnOffset);
     region.outOfLineReturnOffset = returnOffset.offset();
     masm.branchTestPtr(Assembler::Zero, ICTailCallReg, ICTailCallReg,
                        &labels.firstICCall);
     masm.jump(ICTailCallReg);
+
+    masm.bind(&labels.promotionRequest);
+    masm.move32(Imm32(region.startOffset), ICTailCallReg);
+    masm.call(promotionRequest);
+    masm.jump(&labels.promotionChecked);
+    firstEntry += region.numICs;
   }
   return true;
 }
@@ -7472,13 +7527,12 @@ bool BaselineCompiler::emitSuperStubWarmUpChecks() {
       masm.add32(Imm32(1), countReg);
       masm.store32(countReg, warmUpCounterAddr);
     }
-    masm.branch32(Assembler::Below, countReg,
-                  Imm32(promotes ? SuperStubPromotionWarmUpCount()
-                                 : SuperStubHintWarmUpCount()),
-                  &returnToCheck);
     if (promotes) {
       masm.branchTest32(Assembler::NonZero, countReg,
                         Imm32(SuperStubPromotionRetryMask), &returnToCheck);
+    } else {
+      masm.branch32(Assembler::Below, countReg,
+                    Imm32(SuperStubHintWarmUpCount()), &returnToCheck);
     }
 
     pushArg(Imm32(check.toggleOffset));

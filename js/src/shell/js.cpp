@@ -13165,8 +13165,8 @@ bool InitOptionParser(OptionParser& op) {
                        "ICs (default: 3)",
                        -1) ||
       !op.addIntOption('\0', "super-stub-promotion-warmup", "COUNT",
-                       "Promote the first IC of each hot SuperStub region "
-                       "COUNT warm-ups past the Baseline threshold, or give "
+                       "Promote no SuperStub region before its first IC ran "
+                       "COUNT times since it last attached a stub, or give "
                        "regions no code of their own if 0 (default: 400)",
                        -1) ||
       !op.addIntOption('\0', "super-stub-promotion-calls-saved", "COUNT",

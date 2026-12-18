@@ -133,10 +133,12 @@ struct SuperStubRegion {
   uint32_t peakDepth;
   uint32_t numICs;
   // With promotion, the toggled jump of the code of the region's first IC to
-  // its out-of-line code, and where the out-of-line call of the region's chain
-  // returns.
+  // its out-of-line code, where the out-of-line call of the region's chain
+  // returns, and the end of the code's compare of the runs of the first stub
+  // of the region's first IC to those from which the region is promoted.
   uint32_t promotionToggleOffset = 0;
   uint32_t outOfLineReturnOffset = 0;
+  uint32_t promotionCheckOffset = 0;
 };
 
 // With promotion, the code at an op of a region: the call of an IC, or the
@@ -146,7 +148,7 @@ struct SuperStubNativeOffset {
   uint32_t nativeOffset;
 };
 using SuperStubNativeOffsets =
-    Vector<SuperStubNativeOffset, 0, SystemAllocPolicy>;
+    Vector<SuperStubNativeOffset, 16, SystemAllocPolicy>;
 
 // The region of a Baseline script's code, and how its SuperStubs fared.
 struct SuperStubSite {
@@ -155,14 +157,12 @@ struct SuperStubSite {
   uint32_t firstICEntry = 0;
   uint32_t numEvictions = 0;
   // With promotion, whether the chain of the region's first IC has a
-  // SuperStub, and the SuperStubs transpiled for the region.
+  // SuperStub, whether the region's first IC ran enough for the next warm-up
+  // check to consider promoting it, and the SuperStubs transpiled for the
+  // region.
   bool promoted = false;
+  bool promotionRequested = false;
   uint32_t numTranspiles = 0;
-  // The entries of the chain's first stub and of its fallback at the last
-  // transpile, the fallback's being those on which every SuperStub of the
-  // chain failed the guards of the region's first IC.
-  uint32_t entriesAtTranspile = 0;
-  uint32_t missesAtTranspile = 0;
   // The successes of the stubs of the region's ICs at the last transpile,
   // which later transpiles leave out to see what the code of the region's ops
   // ran since.
@@ -170,15 +170,24 @@ struct SuperStubSite {
     const ICStub* stub;
     uint32_t hits;
   };
-  Vector<StubHits, 0, SystemAllocPolicy> hitsAtPromotion;
-  // Whether the region's fallback traces the stubs its ICs run, which it
-  // does once its SuperStubs missed, until it saw one run of the region's ops
-  // from a miss. The trace holds the stub each IC ran then, up to the last IC
-  // run, and the snapshot the successes of the stubs of the region's ICs and
-  // the entries of their fallbacks at the last miss.
-  bool tracing = false;
-  Vector<StubHits, 0, SystemAllocPolicy> traceSnapshot;
-  Vector<const ICStub*, 0, SystemAllocPolicy> trace;
+  // What the region's transpiles saw, from its first.
+  struct Transpiles {
+    // The entries of the chain's first stub and of its fallback at the last
+    // transpile, the fallback's being those on which every SuperStub of the
+    // chain failed the guards of the region's first IC.
+    uint32_t entriesAtTranspile = 0;
+    uint32_t missesAtTranspile = 0;
+    Vector<StubHits, 0, SystemAllocPolicy> hitsAtPromotion;
+    // Whether the region's fallback traces the stubs its ICs run, which it
+    // does once its SuperStubs missed, until it saw one run of the region's
+    // ops from a miss. The trace holds the stub each IC ran then, up to the
+    // last IC run, and the snapshot the successes of the stubs of the region's
+    // ICs and the entries of their fallbacks at the last miss.
+    bool tracing = false;
+    Vector<StubHits, 0, SystemAllocPolicy> traceSnapshot;
+    Vector<const ICStub*, 0, SystemAllocPolicy> trace;
+  };
+  UniquePtr<Transpiles> transpiles;
   // With profiling, the runs and fallback entries of the chain of each of the
   // region's ICs, then of the chain of its SuperStubs, that resets of their
   // entered counts left out, and the milestones of the region's runs the
@@ -191,9 +200,80 @@ struct SuperStubSite {
   uint32_t profiledMilestones = 0;
 
   explicit SuperStubSite(const SuperStubRegion& region) : region(region) {}
+
+  bool tracing() const { return transpiles && transpiles->tracing; }
 };
 
-using SuperStubRegionVector = Vector<SuperStubRegion, 0, SystemAllocPolicy>;
+// The sites of a Baseline script's code, in bytecode order, followed by where
+// the code calls their ICs and the code at the targets of their conditional
+// jumps, in bytecode order, and the toggled jumps of the code's warm-up checks,
+// in one allocation.
+class SuperStubSites {
+  uint32_t numSites_;
+  uint32_t numICCalls_;
+  uint32_t numSideExitTargets_;
+  uint32_t numWarmUpChecks_;
+  // The warm-up count below which the warm-up checks keep transpiling the
+  // promoted regions again, from the last request to promote one, and whether
+  // the checks are on. With profiling, they are on from the compile, and only
+  // profile while this is off.
+  uint32_t promotionWindowEnd_ = 0;
+  bool warmUpChecksOn_ = false;
+
+  SuperStubSites(uint32_t numSites, uint32_t numICCalls,
+                 uint32_t numSideExitTargets, uint32_t numWarmUpChecks)
+      : numSites_(numSites),
+        numICCalls_(numICCalls),
+        numSideExitTargets_(numSideExitTargets),
+        numWarmUpChecks_(numWarmUpChecks) {}
+
+  SuperStubSite* sitesBegin() const {
+    return reinterpret_cast<SuperStubSite*>(
+        reinterpret_cast<uint8_t*>(const_cast<SuperStubSites*>(this)) +
+        HeaderSize);
+  }
+  SuperStubNativeOffset* icCallsBegin() const {
+    return reinterpret_cast<SuperStubNativeOffset*>(sitesBegin() + numSites_);
+  }
+  SuperStubNativeOffset* sideExitTargetsBegin() const {
+    return icCallsBegin() + numICCalls_;
+  }
+  uint32_t* warmUpChecksBegin() const {
+    return reinterpret_cast<uint32_t*>(sideExitTargetsBegin() +
+                                       numSideExitTargets_);
+  }
+
+ public:
+  static constexpr size_t HeaderSize = 24;
+
+  static UniquePtr<SuperStubSites> New(
+      mozilla::Span<const SuperStubRegion> regions,
+      mozilla::Span<const SuperStubNativeOffset> icCalls,
+      mozilla::Span<const SuperStubNativeOffset> sideExitTargets,
+      mozilla::Span<const uint32_t> warmUpChecks);
+  ~SuperStubSites();
+
+  mozilla::Span<SuperStubSite> sites() const {
+    return {sitesBegin(), numSites_};
+  }
+  mozilla::Span<const SuperStubNativeOffset> icCalls() const {
+    return {icCallsBegin(), numICCalls_};
+  }
+  mozilla::Span<const SuperStubNativeOffset> sideExitTargets() const {
+    return {sideExitTargetsBegin(), numSideExitTargets_};
+  }
+  mozilla::Span<const uint32_t> warmUpChecks() const {
+    return {warmUpChecksBegin(), numWarmUpChecks_};
+  }
+  uint32_t promotionWindowEnd() const { return promotionWindowEnd_; }
+  void setPromotionWindowEnd(uint32_t end) { promotionWindowEnd_ = end; }
+  bool warmUpChecksOn() const { return warmUpChecksOn_; }
+
+  // Turns the code's warm-up checks on or off, unless profiling.
+  void toggleWarmUpChecks(JitCode* code, bool on);
+};
+
+using SuperStubRegionVector = Vector<SuperStubRegion, 8, SystemAllocPolicy>;
 using SuperStubEntryOffsets = Vector<uint32_t, 16, SystemAllocPolicy>;
 
 // A region can continue past its conditional jumps, each of which exits the
@@ -210,14 +290,22 @@ bool SuperStubsEnabled();
 // With promotion, a region is a layer over the Baseline code of a script,
 // which has the code of every op as it would without SuperStubs. The compile
 // adds only a toggled jump before the call of each region's first IC, off
-// until the region is promoted, and out-of-line code past the script's ops
-// that the jump goes to, and records the region's stack depths, where the code
-// calls the region's ICs and the code at the targets of its conditional jumps.
-// Once the script warms up superStubPromotionWarmUp past the Baseline
-// threshold, its hot regions are promoted: as Warp transpiles the stubs of an
-// IC to MIR, the stubs the region's ICs ran most are transpiled to a
-// SuperStub, which becomes the first stub of the region's own chain, and the
-// region's jump is turned on, with no other change to the code.
+// until the region is promoted, a compare of the entered count of the IC's
+// first stub to the runs from which the region pays for its promotion, and
+// out-of-line code past the script's ops that the jump and the compare go to,
+// and records the region's stack depths, where the code calls the region's
+// ICs and the code at the targets of its conditional jumps. The compare
+// costs the code of the region a load and a branch, and nothing else of the
+// code counts anything until a region is promoted, as most code never warms
+// up enough to promote one.
+//
+// Once the compare sees the runs, the region requests its promotion, which
+// turns on the code's warm-up checks. The next of them promotes the region: as
+// Warp transpiles the stubs of an IC to MIR, the stubs the region's ICs ran
+// most are transpiled to a SuperStub, which becomes the first stub of the
+// region's own chain, and the region's jump is turned on, with no other change
+// to the code. The script's SuperStub entries are made then too, as most
+// scripts never promote a region.
 //
 // The out-of-line code calls the region's chain with the inputs of the first
 // IC's op in R0 and R1 and the rest of the stack in the frame. The SuperStub
@@ -244,6 +332,10 @@ bool SuperStubsEnabled();
 // turn on and never runs them.
 bool SuperStubsPromoted();
 
+// Whether JS_SUPERSTUB_PROFILE names a file, whose profile code with
+// promotion keeps its warm-up checks on for.
+bool SuperStubsProfiled();
+
 // The offsets of the ICs of the script's regions, which its SuperStub entries
 // are for.
 [[nodiscard]] bool CollectSuperStubEntryOffsets(
@@ -255,7 +347,8 @@ bool SuperStubsPromoted();
     JSContext* cx, JSScript* script, BaselineScript* baselineScript,
     mozilla::Span<const SuperStubRegion> regions,
     mozilla::Span<const SuperStubNativeOffset> icCalls,
-    mozilla::Span<const SuperStubNativeOffset> sideExitTargets);
+    mozilla::Span<const SuperStubNativeOffset> sideExitTargets,
+    mozilla::Span<const uint32_t> warmUpChecks);
 
 // The warm-up count at which the Baseline code of a script gives it a SuperStub
 // hint, twice the runs by which a region is hot past those of a compile that
@@ -282,15 +375,23 @@ bool RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
 void ProfileSuperStubChainReset(JSScript* script, ICScript* icScript,
                                 ICEntry* entry);
 
-// The warm-up count from which the Baseline code of a script promotes its hot
-// regions, and how often past it the code tries again for the regions that
-// weren't hot yet.
-uint32_t SuperStubPromotionWarmUpCount();
+// The runs of the first stub of a region's first IC, since its IC last
+// attached a stub, from which the region pays for its promotion.
+uint32_t SuperStubPromotionRuns(const SuperStubRegion& region);
+
+// Called by the code of a region's first IC once its first stub ran
+// SuperStubPromotionRuns. Has the next warm-up check of the code consider
+// promoting the region, turning the checks on, and turns the compare off.
+void RequestSuperStubPromotion(BaselineFrame* frame, uint32_t startOffset);
+
+// How often the warm-up checks of code with promotion call
+// PromoteSuperStubRegions.
 static constexpr uint32_t SuperStubPromotionRetryMask = 63;
 
-// Promotes the hot regions of the frame's code, transpiles SuperStubs again
-// for those whose ICs ran other stubs since, and turns off the warm-up check
-// that called this once the script warmed up past the promotion window.
+// Promotes the regions of the frame's code that requested it, transpiles
+// SuperStubs again for those whose ICs ran other stubs since, and turns off
+// the code's warm-up checks once the script warmed up past the window from the
+// last request.
 bool PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
                              uint32_t toggleOffset);
 

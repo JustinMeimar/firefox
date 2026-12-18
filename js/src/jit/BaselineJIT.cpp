@@ -896,28 +896,11 @@ void BaselineScript::Destroy(JS::GCContext* gcx, BaselineScript* script) {
   gcx->deleteUntracked(script);
 }
 
-bool BaselineScript::initSuperStubRegions(
-    mozilla::Span<const SuperStubRegion> regions,
-    mozilla::Span<const SuperStubNativeOffset> icCalls,
-    mozilla::Span<const SuperStubNativeOffset> sideExitTargets) {
-  MOZ_ASSERT(superStubSites_.empty());
-  if (!superStubSites_.reserve(regions.size()) ||
-      !superStubICCalls_.append(icCalls.data(), icCalls.size()) ||
-      !superStubSideExitTargets_.append(sideExitTargets.data(),
-                                        sideExitTargets.size())) {
-    return false;
-  }
-  for (const SuperStubRegion& region : regions) {
-    superStubSites_.infallibleEmplaceBack(region);
-  }
-  return true;
-}
-
-static uint32_t SuperStubNativeOffsetAt(const SuperStubNativeOffsets& offsets,
-                                        uint32_t pcOffset) {
+static uint32_t SuperStubNativeOffsetAt(
+    mozilla::Span<const SuperStubNativeOffset> offsets, uint32_t pcOffset) {
   size_t loc;
   bool found = mozilla::BinarySearchIf(
-      offsets, 0, offsets.length(),
+      offsets, 0, offsets.size(),
       [pcOffset](const SuperStubNativeOffset& offset) {
         return pcOffset < offset.pcOffset   ? -1
                : pcOffset > offset.pcOffset ? 1
@@ -929,26 +912,28 @@ static uint32_t SuperStubNativeOffsetAt(const SuperStubNativeOffsets& offsets,
 }
 
 uint8_t* BaselineScript::superStubICCall(uint32_t pcOffset) const {
-  return method()->raw() + SuperStubNativeOffsetAt(superStubICCalls_, pcOffset);
+  return method()->raw() +
+         SuperStubNativeOffsetAt(superStubSites_->icCalls(), pcOffset);
 }
 
 uint8_t* BaselineScript::superStubSideExitTarget(uint32_t jumpOffset) const {
-  return method()->raw() +
-         SuperStubNativeOffsetAt(superStubSideExitTargets_, jumpOffset);
+  return method()->raw() + SuperStubNativeOffsetAt(
+                               superStubSites_->sideExitTargets(), jumpOffset);
 }
 
 SuperStubSite* BaselineScript::maybeSuperStubSite(
     uint32_t pcOffset) const {
+  mozilla::Span<SuperStubSite> sites = superStubSites();
   size_t loc;
   bool found = mozilla::BinarySearchIf(
-      superStubSites_, 0, superStubSites_.length(),
+      sites, 0, sites.size(),
       [pcOffset](const SuperStubSite& site) {
         return pcOffset < site.region.startOffset  ? -1
                : pcOffset > site.region.lastOffset ? 1
                                                    : 0;
       },
       &loc);
-  return found ? const_cast<SuperStubSite*>(&superStubSites_[loc]) : nullptr;
+  return found ? &sites[loc] : nullptr;
 }
 
 const SuperStubRegion& BaselineScript::superStubRegion(

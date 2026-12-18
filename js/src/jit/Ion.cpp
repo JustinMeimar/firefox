@@ -226,6 +226,7 @@ bool JitRuntime::generateTrampolines(JSContext* cx) {
 
   JitSpew(JitSpew_Codegen, "# Emitting SuperStub exit stub");
   generateSuperStubExitStub(masm);
+  generateSuperStubPromotionRequestStub(masm);
   rangeRecorder.recordOffset("Trampoline: SuperStubExit");
 
   JitSpew(JitSpew_Codegen, "# Emitting exception tail stub");

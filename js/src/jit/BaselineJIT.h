@@ -218,15 +218,8 @@ class alignas(uintptr_t) BaselineScript final
   // See `Flag` type below.
   uint8_t flags_ = 0;
 
-  // The regions of SuperStubs, in bytecode order.
-  Vector<SuperStubSite, 0, SystemAllocPolicy> superStubSites_;
-  // With promotion, the code of the calls of the regions' ICs and at the
-  // targets of their conditional jumps, in bytecode order.
-  SuperStubNativeOffsets superStubICCalls_;
-  SuperStubNativeOffsets superStubSideExitTargets_;
-  // With SuperStub profiling, the toggle offsets of the warm-up checks that
-  // stayed on past the point where they would have been turned off.
-  Vector<uint32_t, 0, SystemAllocPolicy> retiredSuperStubChecks_;
+  // The regions of SuperStubs, if the code has any.
+  UniquePtr<SuperStubSites> superStubSites_;
 
 
   // End of fields.
@@ -309,10 +302,11 @@ class alignas(uintptr_t) BaselineScript final
 
   static void Destroy(JS::GCContext* gcx, BaselineScript* script);
 
-  [[nodiscard]] bool initSuperStubRegions(
-      mozilla::Span<const SuperStubRegion> regions,
-      mozilla::Span<const SuperStubNativeOffset> icCalls,
-      mozilla::Span<const SuperStubNativeOffset> sideExitTargets);
+  void initSuperStubSites(UniquePtr<SuperStubSites> sites) {
+    MOZ_ASSERT(!superStubSites_);
+    superStubSites_ = std::move(sites);
+  }
+  SuperStubSites* superStubSiteTable() const { return superStubSites_.get(); }
   const SuperStubRegion& superStubRegion(uint32_t pcOffset) const;
   // The site of the region with the op at the offset.
   SuperStubSite* maybeSuperStubSite(uint32_t pcOffset) const;
@@ -327,13 +321,13 @@ class alignas(uintptr_t) BaselineScript final
   uint8_t* superStubSideExitTarget(uint32_t jumpOffset) const;
   template <typename F>
   void forEachSuperStubRegion(F f) const {
-    for (const SuperStubSite& site : superStubSites_) {
+    for (const SuperStubSite& site : superStubSites()) {
       f(site.region);
     }
   }
-  mozilla::Span<SuperStubSite> superStubSites() { return superStubSites_; }
-  Vector<uint32_t, 0, SystemAllocPolicy>& retiredSuperStubChecks() {
-    return retiredSuperStubChecks_;
+  mozilla::Span<SuperStubSite> superStubSites() const {
+    return superStubSites_ ? superStubSites_->sites()
+                           : mozilla::Span<SuperStubSite>();
   }
   uint32_t& superStubEvictions(uint32_t startOffset);
 

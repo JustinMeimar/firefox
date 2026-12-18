@@ -141,6 +141,7 @@ class JitRuntime {
 
   // Trampoline the fallbacks of generic SuperStub regions jump to.
   WriteOnceData<uint32_t> superStubExitOffset_{0};
+  WriteOnceData<uint32_t> superStubPromotionRequestOffset_{0};
 
 #ifdef JS_CODEGEN_X64
   // Post barrier of an object, which callers push, that keeps every register.
@@ -266,6 +267,7 @@ class JitRuntime {
                                  Label* bailoutTail);
   void generateBailoutTailStub(MacroAssembler& masm, Label* bailoutTail);
   void generateSuperStubExitStub(MacroAssembler& masm);
+  void generateSuperStubPromotionRequestStub(MacroAssembler& masm);
 #ifdef JS_CODEGEN_X64
   uint32_t generatePostBarrier(JSContext* cx, MacroAssembler& masm);
 #endif
@@ -415,6 +417,9 @@ class JitRuntime {
 
   TrampolinePtr superStubExit() const {
     return trampolineCode(superStubExitOffset_);
+  }
+  TrampolinePtr superStubPromotionRequest() const {
+    return trampolineCode(superStubPromotionRequestOffset_);
   }
 #ifdef JS_CODEGEN_X64
   TrampolinePtr postBarrier() const {

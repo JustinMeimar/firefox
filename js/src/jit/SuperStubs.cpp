@@ -50,6 +50,8 @@
 using namespace js;
 using namespace js::jit;
 
+using Transpiles = SuperStubSite::Transpiles;
+
 // The file the environment variable names, suffixed by the pid of each process
 // writing it.
 static FILE* OpenSuperStubLog(const char* var) {
@@ -112,13 +114,71 @@ static void LogSuperStubEvent(JSScript* script, const char* event,
           b);
 }
 
+UniquePtr<SuperStubSites> SuperStubSites::New(
+    mozilla::Span<const SuperStubRegion> regions,
+    mozilla::Span<const SuperStubNativeOffset> icCalls,
+    mozilla::Span<const SuperStubNativeOffset> sideExitTargets,
+    mozilla::Span<const uint32_t> warmUpChecks) {
+  static_assert(sizeof(SuperStubSites) <= HeaderSize &&
+                HeaderSize % alignof(SuperStubSite) == 0);
+  static_assert(alignof(SuperStubNativeOffset) == alignof(uint32_t));
+  size_t size = HeaderSize + regions.size() * sizeof(SuperStubSite) +
+                (icCalls.size() + sideExitTargets.size()) *
+                    sizeof(SuperStubNativeOffset) +
+                warmUpChecks.size() * sizeof(uint32_t);
+  void* raw = js_pod_malloc<uint8_t>(size);
+  if (!raw) {
+    return nullptr;
+  }
+  UniquePtr<SuperStubSites> table(
+      new (raw) SuperStubSites(regions.size(), icCalls.size(),
+                               sideExitTargets.size(), warmUpChecks.size()));
+  for (size_t i = 0; i < regions.size(); i++) {
+    new (&table->sitesBegin()[i]) SuperStubSite(regions[i]);
+  }
+  std::copy(icCalls.begin(), icCalls.end(), table->icCallsBegin());
+  std::copy(sideExitTargets.begin(), sideExitTargets.end(),
+            table->sideExitTargetsBegin());
+  std::copy(warmUpChecks.begin(), warmUpChecks.end(),
+            table->warmUpChecksBegin());
+  return table;
+}
+
+void SuperStubSites::toggleWarmUpChecks(JitCode* code, bool on) {
+  MOZ_ASSERT(warmUpChecksOn_ != on);
+  warmUpChecksOn_ = on;
+  if (SuperStubProfile()) {
+    return;
+  }
+  for (uint32_t toggleOffset : warmUpChecks()) {
+    CodeLocationLabel toggle(code, CodeOffset(toggleOffset));
+    if (on) {
+      Assembler::ToggleToJmp(toggle);
+    } else {
+      Assembler::ToggleToCmp(toggle);
+    }
+  }
+}
+
+SuperStubSites::~SuperStubSites() {
+  for (SuperStubSite& site : sites()) {
+    site.~SuperStubSite();
+  }
+}
+
 bool jit::InitSuperStubRegions(
     JSContext* cx, JSScript* script, BaselineScript* baselineScript,
     mozilla::Span<const SuperStubRegion> regions,
     mozilla::Span<const SuperStubNativeOffset> icCalls,
-    mozilla::Span<const SuperStubNativeOffset> sideExitTargets) {
+    mozilla::Span<const SuperStubNativeOffset> sideExitTargets,
+    mozilla::Span<const uint32_t> warmUpChecks) {
   ICScript* icScript = script->jitScript()->icScript();
-  if (!regions.empty() && !icScript->ensureSuperStubEntries(cx, script)) {
+  FILE* profile = SuperStubProfile();
+  // With promotion, the script's SuperStub entries are made once it promotes
+  // a region, unless profiling, which counts the runs of their chains from the
+  // compile.
+  if ((!SuperStubsPromoted() || profile) && !regions.empty() &&
+      !icScript->ensureSuperStubEntries(cx, script)) {
     return false;
   }
   if (icScript->numSuperStubEntries() > 0) {
@@ -132,6 +192,9 @@ bool jit::InitSuperStubRegions(
   for (const SuperStubRegion& region : regions) {
     LogSuperStubEvent(script, "region", region.startOffset, region.lastOffset,
                       region.numICs);
+    if (!icScript->superStubEntries()) {
+      continue;
+    }
     // The entries past a region's first keep the state the SuperFallbacks of
     // an earlier compile left them in.
     uint32_t first = icScript->superStubEntryIndex(region.startOffset);
@@ -139,12 +202,15 @@ bool jit::InitSuperStubRegions(
       icScript->fallbackStub(i)->state().reset();
     }
   }
-  if (!baselineScript->initSuperStubRegions(regions, icCalls,
-                                            sideExitTargets)) {
-    ReportOutOfMemory(cx);
-    return false;
+  if (!regions.empty()) {
+    UniquePtr<SuperStubSites> sites =
+        SuperStubSites::New(regions, icCalls, sideExitTargets, warmUpChecks);
+    if (!sites) {
+      ReportOutOfMemory(cx);
+      return false;
+    }
+    baselineScript->initSuperStubSites(std::move(sites));
   }
-  FILE* profile = SuperStubProfile();
   for (SuperStubSite& site : baselineScript->superStubSites()) {
     site.firstICEntry = icScript->icEntryIndex(icScript->fallbackStubForICEntry(
         &icScript->icEntryFromPCOffset(site.region.startOffset)));
@@ -410,6 +476,8 @@ bool jit::SuperStubsPromoted() {
   return SuperStubsEnabled() && JitOptions.superStubPromotionWarmUp > 0;
 }
 
+bool jit::SuperStubsProfiled() { return SuperStubProfile(); }
+
 // Whether a SuperStub can take in the stub for an op of the form. The code of
 // a SuperStub has one count of the values its stub frames trace, so it takes
 // in no stub whose stub frame traces values.
@@ -458,9 +526,21 @@ static ICCacheIRStub* FirstTakeableStub(ICEntry& entry, jsbytecode* pc,
   return nullptr;
 }
 
-uint32_t jit::SuperStubPromotionWarmUpCount() {
-  return JitOptions.baselineJitWarmUpThreshold +
-         JitOptions.superStubPromotionWarmUp;
+// A run of a promoted region calls the chain of its SuperStubs instead of that
+// of each of its ICs, saving a call for each IC past its first, so a region
+// with more ICs pays for transpiling and attaching its SuperStub in fewer runs.
+// The runs are those since its first IC last attached a stub, which goes at
+// the head of its chain, so that a region whose stubs keep changing waits for
+// them to settle. No region promotes before superStubPromotionWarmUp runs, so
+// that the many scripts that run a few hundred times and go away, as pages
+// load them again, don't pay for promoting their regions.
+uint32_t jit::SuperStubPromotionRuns(const SuperStubRegion& region) {
+  uint64_t callsSavedPerRun = std::max(region.numICs - 1, 1u);
+  uint64_t runs = std::max<uint64_t>(
+      (JitOptions.superStubPromotionCallsSaved + callsSavedPerRun - 1) /
+          callsSavedPerRun,
+      JitOptions.superStubPromotionWarmUp);
+  return uint32_t(std::min<uint64_t>(runs, UINT32_MAX));
 }
 
 uint32_t jit::SuperStubHintWarmUpCount() {
@@ -548,23 +628,17 @@ bool jit::PlanSuperStubRegions(JSContext* cx, JSScript* script,
     if (script->isDebuggee()) {
       return true;
     }
-    ICScript* icScript = script->jitScript()->icScript();
-    bool makesEntries = !icScript->superStubEntries();
-    SuperStubEntryOffsets entryOffsets;
     bool ok = ForEachSuperStubRegion(
         script, [&](jsbytecode* start, jsbytecode* last, uint32_t numICs) {
-          return (!makesEntries ||
-                  AppendICOffsets(script, start, last, entryOffsets)) &&
-                 regions.append(SuperStubRegion{
-                     uint32_t(script->pcToOffset(start)),
-                     uint32_t(script->pcToOffset(last)), 0, 0, numICs});
+          return regions.append(SuperStubRegion{
+              uint32_t(script->pcToOffset(start)),
+              uint32_t(script->pcToOffset(last)), 0, 0, numICs});
         });
     if (!ok) {
       ReportOutOfMemory(cx);
       return false;
     }
-    return regions.empty() || !makesEntries ||
-           icScript->initSuperStubEntries(cx, entryOffsets);
+    return true;
   }
   bool hasHint = jitHints && jitHints->mightHaveSuperStubHint(script);
   bool eager =
@@ -2236,7 +2310,8 @@ static uint32_t ChainRuns(ICEntry& entry) {
 static uint32_t HitsSinceTranspile(const SuperStubSite& site,
                                    ICCacheIRStub* stub) {
   uint32_t hits = StubHits(stub);
-  for (const SuperStubSite::StubHits& entry : site.hitsAtPromotion) {
+  for (const SuperStubSite::StubHits& entry :
+       site.transpiles->hitsAtPromotion) {
     if (entry.stub == stub) {
       return hits - std::min(entry.hits, hits);
     }
@@ -2440,10 +2515,10 @@ static ICCacheIRStub* TranspiledStub(const SuperStubSite& site, ICEntry& entry,
 static ICCacheIRStub* PartStub(const SuperStubSite& site, uint32_t ic,
                                ICEntry& entry, jsbytecode* pc,
                                SuperStubForm form) {
-  if (ic < site.trace.length()) {
+  if (ic < site.transpiles->trace.length()) {
     for (ICStub* iter = entry.firstStub(); !iter->isFallback();
          iter = iter->toCacheIRStub()->next()) {
-      if (iter == site.trace[ic] &&
+      if (iter == site.transpiles->trace[ic] &&
           CanTakeStub(iter->toCacheIRStub(), pc, form)) {
         return iter->toCacheIRStub();
       }
@@ -2495,7 +2570,7 @@ static uint32_t TraceCount(ICStub* stub) {
 static uint32_t TraceCountSinceSnapshot(const SuperStubSite& site,
                                         ICStub* stub) {
   uint32_t count = TraceCount(stub);
-  for (const SuperStubSite::StubHits& entry : site.traceSnapshot) {
+  for (const SuperStubSite::StubHits& entry : site.transpiles->traceSnapshot) {
     if (entry.stub == stub) {
       return count - std::min(entry.hits, count);
     }
@@ -2505,15 +2580,15 @@ static uint32_t TraceCountSinceSnapshot(const SuperStubSite& site,
 
 static void TakeTraceSnapshot(JSScript* script, ICScript* icScript,
                               SuperStubSite& site) {
-  site.traceSnapshot.clear();
+  site.transpiles->traceSnapshot.clear();
   bool ok = true;
   ForEachRegionIC(script, icScript, site,
                   [&](ICEntry& entry, BytecodeLocation) {
                     for (ICStub* stub = entry.firstStub();;
                          stub = stub->toCacheIRStub()->next()) {
-                      ok = ok && site.traceSnapshot.append(
-                                     SuperStubSite::StubHits{stub,
-                                                             TraceCount(stub)});
+                      ok = ok &&
+                           site.transpiles->traceSnapshot.append(
+                               SuperStubSite::StubHits{stub, TraceCount(stub)});
                       if (stub->isFallback()) {
                         return;
                       }
@@ -2521,7 +2596,7 @@ static void TakeTraceSnapshot(JSScript* script, ICScript* icScript,
                   });
   // Losing the snapshot to OOM only traces from a later miss.
   if (!ok) {
-    site.traceSnapshot.clear();
+    site.transpiles->traceSnapshot.clear();
   }
 }
 
@@ -2533,7 +2608,7 @@ static void TakeTraceSnapshot(JSScript* script, ICScript* icScript,
 // the region in a call from it, counts the stubs of more runs.
 static bool ReadTrace(JSScript* script, ICScript* icScript,
                       SuperStubSite& site) {
-  site.trace.clear();
+  site.transpiles->trace.clear();
   bool oneRun = true;
   bool ended = false;
   ForEachRegionIC(script, icScript, site,
@@ -2555,10 +2630,11 @@ static bool ReadTrace(JSScript* script, ICScript* icScript,
                       return;
                     }
                     oneRun = oneRun && runs == 1 && !ended &&
-                             site.trace.append(ran);
+                             site.transpiles->trace.append(ran);
                   });
-  if (!oneRun || site.trace.length() < std::min(2u, site.region.numICs)) {
-    site.trace.clear();
+  if (!oneRun ||
+      site.transpiles->trace.length() < std::min(2u, site.region.numICs)) {
+    site.transpiles->trace.clear();
     return false;
   }
   return true;
@@ -2566,8 +2642,13 @@ static bool ReadTrace(JSScript* script, ICScript* icScript,
 
 static void SetSuperStubTracing(JSRuntime* rt, ICScript* icScript,
                                 SuperStubSite& site, bool tracing) {
-  site.tracing = tracing;
-  site.traceSnapshot.clear();
+  // Baseline code compiled again since the region started tracing has no
+  // transpiles of the region yet.
+  MOZ_ASSERT_IF(tracing, site.transpiles);
+  if (site.transpiles) {
+    site.transpiles->tracing = tracing;
+    site.transpiles->traceSnapshot.clear();
+  }
   BaselineICFallbackKind kind = tracing ? BaselineICFallbackKind::SuperStubTrace
                                         : BaselineICFallbackKind::SuperStub;
   RegionFallback(icScript, site.region)
@@ -2577,17 +2658,17 @@ static void SetSuperStubTracing(JSRuntime* rt, ICScript* icScript,
 static void RecordHitsAtTranspile(JSScript* script, ICScript* icScript,
                                   SuperStubSite& site) {
   ICFallbackStub* fallback = RegionFallback(icScript, site.region);
-  site.entriesAtTranspile =
+  site.transpiles->entriesAtTranspile =
       icScript->icEntryForStub(fallback)->firstStub()->enteredCount();
-  site.missesAtTranspile = fallback->enteredCount();
-  site.hitsAtPromotion.clear();
+  site.transpiles->missesAtTranspile = fallback->enteredCount();
+  site.transpiles->hitsAtPromotion.clear();
   ForEachRegionIC(script, icScript, site,
                   [&](ICEntry& entry, BytecodeLocation) {
                     for (ICStub* iter = entry.firstStub(); !iter->isFallback();
                          iter = iter->toCacheIRStub()->next()) {
                       ICCacheIRStub* stub = iter->toCacheIRStub();
                       // Losing hits to OOM only transpiles again sooner.
-                      (void)site.hitsAtPromotion.append(
+                      (void)site.transpiles->hitsAtPromotion.append(
                           SuperStubSite::StubHits{stub, StubHits(stub)});
                     }
                   });
@@ -2740,38 +2821,73 @@ static bool MissesMostEntries(JSScript* script, ICScript* icScript,
   uint32_t firstEntries =
       icScript->icEntryForStub(fallback)->firstStub()->enteredCount();
   uint32_t entries =
-      firstEntries - std::min(site.entriesAtTranspile, firstEntries);
+      firstEntries -
+      std::min(site.transpiles->entriesAtTranspile, firstEntries);
   uint32_t fallbackEntries = fallback->enteredCount();
-  uint32_t misses = std::max(
-      fallbackEntries - std::min(site.missesAtTranspile, fallbackEntries),
-      RegionMissesSinceTranspile(script, icScript, site,
-                                 /* withCallOuts = */ false));
+  uint32_t misses =
+      std::max(fallbackEntries - std::min(site.transpiles->missesAtTranspile,
+                                          fallbackEntries),
+               RegionMissesSinceTranspile(script, icScript, site,
+                                          /* withCallOuts = */ false));
   return entries >= SuperStubDemotionEntries && misses > entries / 2;
 }
 
-// Whether the region ran enough for its promotion to pay. A run of a promoted
-// region calls the chain of its SuperStubs instead of that of each of its ICs,
-// saving a call for each IC past its first, so a region with more ICs pays for
-// transpiling and attaching its SuperStub in fewer runs. The runs are those of
-// its first IC's chain since its ICs last attached a stub, so that a region
-// whose stubs keep changing waits for them to settle.
-static bool PaysForPromotion(ICEntry& firstEntry,
-                             const SuperStubRegion& region) {
-  uint64_t callsSaved =
-      uint64_t(ChainRuns(firstEntry)) * std::max(region.numICs - 1, 1u);
-  return callsSaved >= JitOptions.superStubPromotionCallsSaved;
-}
-
-// The warm-ups past SuperStubPromotionWarmUpCount for which code keeps
+// The warm-ups past a request to promote a region for which code keeps
 // promoting regions and transpiling them again.
 static constexpr uint32_t SuperStubPromotionWindow = 4096;
 
-bool jit::PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
-                                  uint32_t toggleOffset) {
+static void PatchSuperStubPromotionCheck(JitCode* code,
+                                         const SuperStubRegion& region,
+                                         uint32_t runs) {
+  Assembler::PatchCmplImm32(
+      CodeLocationLabel(code, CodeOffset(region.promotionCheckOffset)),
+      Imm32(int32_t(runs)));
+}
+
+void jit::RequestSuperStubPromotion(BaselineFrame* frame,
+                                    uint32_t startOffset) {
+  AutoUnsafeCallWithABI unsafe;
   JSScript* script = frame->script();
   BaselineScript* baselineScript = script->baselineScript();
-  bool inWindow = script->getWarmUpCount() <
-                  SuperStubPromotionWarmUpCount() + SuperStubPromotionWindow;
+  SuperStubSites* table = baselineScript->superStubSiteTable();
+  SuperStubSite& site = baselineScript->superStubSite(startOffset);
+  site.promotionRequested = true;
+  table->setPromotionWindowEnd(script->getWarmUpCount() +
+                               SuperStubPromotionWindow);
+  JitCode* code = baselineScript->method();
+  AutoWritableJitCode awjc(code);
+  PatchSuperStubPromotionCheck(code, site.region, UINT32_MAX);
+  if (!table->warmUpChecksOn()) {
+    table->toggleWarmUpChecks(code, true);
+  }
+}
+
+// Has the compare of the code of the region's first IC request its promotion
+// again once the first stub of the IC ran SuperStubPromotionRuns more.
+static void RetrySuperStubPromotion(JSScript* script, ICScript* icScript,
+                                    const SuperStubSite& site) {
+  uint64_t runs =
+      uint64_t(
+          icScript->icEntry(site.firstICEntry).firstStub()->enteredCount()) +
+      SuperStubPromotionRuns(site.region);
+  JitCode* code = script->baselineScript()->method();
+  AutoWritableJitCode awjc(code);
+  PatchSuperStubPromotionCheck(code, site.region,
+                               uint32_t(std::min<uint64_t>(runs, UINT32_MAX)));
+}
+
+bool jit::PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
+                                  uint32_t) {
+  JSScript* script = frame->script();
+  BaselineScript* baselineScript = script->baselineScript();
+  SuperStubSites* table = baselineScript->superStubSiteTable();
+  // With profiling, the checks are on in code whose regions were all
+  // unreachable.
+  if (!table) {
+    MOZ_ASSERT(SuperStubProfile());
+    return true;
+  }
+  bool inWindow = script->getWarmUpCount() < table->promotionWindowEnd();
   // Frames with the ICs of a trial inlining don't promote the script's.
   ICScript* icScript = frame->icScript();
   bool ownICs = icScript == script->jitScript()->icScript();
@@ -2781,11 +2897,9 @@ bool jit::PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
         ProfileSuperStubRuns(profile, script, icScript, site);
       }
     }
-    const auto& retired = baselineScript->retiredSuperStubChecks();
-    if (std::find(retired.begin(), retired.end(), toggleOffset) !=
-        retired.end()) {
-      return true;
-    }
+  }
+  if (!table->warmUpChecksOn()) {
+    return true;
   }
   if (ownICs) {
     for (SuperStubSite& site : baselineScript->superStubSites()) {
@@ -2799,7 +2913,7 @@ bool jit::PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
                           site.numTranspiles);
         ProfileSuperStubEvent(script, icScript, site, "demote");
         ToggleSuperStubPromotion(script, region, false);
-        if (site.tracing) {
+        if (site.tracing()) {
           SetSuperStubTracing(cx->runtime(), icScript, site, false);
         }
         site.promoted = false;
@@ -2809,7 +2923,6 @@ bool jit::PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
       if (site.numTranspiles == SuperStubMaxTranspiles) {
         continue;
       }
-      ICEntry& entry = icScript->icEntry(site.firstICEntry);
       if (site.promoted) {
         if (RegionMissesSinceTranspile(script, icScript, site,
                                        /* withCallOuts = */ true) <
@@ -2822,15 +2935,35 @@ bool jit::PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
         // check, which transpiles from the stubs that ran most instead, as
         // does the last check, past the window, which code running long
         // between checks may reach soon after it promoted its regions.
-        if (inWindow && !site.tracing && site.trace.empty()) {
+        Transpiles& transpiles = *site.transpiles;
+        if (inWindow && !transpiles.tracing && transpiles.trace.empty()) {
           SetSuperStubTracing(cx->runtime(), icScript, site, true);
           continue;
         }
-        if (site.tracing) {
+        if (transpiles.tracing) {
           SetSuperStubTracing(cx->runtime(), icScript, site, false);
         }
-      } else if (!PaysForPromotion(entry, region)) {
-        continue;
+      } else {
+        if (!site.promotionRequested) {
+          continue;
+        }
+        site.promotionRequested = false;
+        // A request from a frame with the ICs of a trial inlining saw their
+        // runs.
+        if (ChainRuns(icScript->icEntry(site.firstICEntry)) <
+            SuperStubPromotionRuns(region)) {
+          RetrySuperStubPromotion(script, icScript, site);
+          continue;
+        }
+        if (!icScript->ensureSuperStubEntries(cx, script)) {
+          return false;
+        }
+        if (!site.transpiles) {
+          site.transpiles = cx->make_unique<Transpiles>();
+          if (!site.transpiles) {
+            return false;
+          }
+        }
       }
       site.numTranspiles++;
       if (TranspileSuperStub(cx, script, icScript, site)) {
@@ -2843,30 +2976,30 @@ bool jit::PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
           ToggleSuperStubPromotion(script, region, true);
           site.promoted = true;
         }
+      } else if (!site.promoted &&
+                 site.numTranspiles < SuperStubMaxTranspiles) {
+        RetrySuperStubPromotion(script, icScript, site);
       }
-      site.trace.clear();
+      site.transpiles->trace.clear();
       RecordHitsAtTranspile(script, icScript, site);
     }
   }
 
   mozilla::Span<SuperStubSite> sites = baselineScript->superStubSites();
-  bool tracing = std::any_of(sites.begin(), sites.end(),
-                             [](const SuperStubSite& site) {
-                               return site.tracing || !site.trace.empty();
-                             });
+  bool tracing =
+      std::any_of(sites.begin(), sites.end(), [](const SuperStubSite& site) {
+        return site.tracing() ||
+               (site.transpiles && !site.transpiles->trace.empty());
+      });
   // The checks go on past the window until they transpiled the regions they
-  // were tracing.
-  if (!inWindow && !tracing) {
-    if (SuperStubProfile()) {
-      AutoEnterOOMUnsafeRegion oomUnsafe;
-      if (!baselineScript->retiredSuperStubChecks().append(toggleOffset)) {
-        oomUnsafe.crash("PromoteSuperStubRegions");
-      }
-      return true;
-    }
+  // were tracing, or considered those that requested promotion.
+  bool requested = std::any_of(
+      sites.begin(), sites.end(),
+      [](const SuperStubSite& site) { return site.promotionRequested; });
+  if (!inWindow && !tracing && !requested) {
     JitCode* code = baselineScript->method();
     AutoWritableJitCode awjc(code);
-    Assembler::ToggleToCmp(CodeLocationLabel(code, CodeOffset(toggleOffset)));
+    table->toggleWarmUpChecks(code, false);
   }
   return true;
 }
@@ -3003,11 +3136,11 @@ void jit::TraceSuperStubRegion(BaselineFrame* frame, ICFallbackStub* fallback) {
       script->baselineScript()->superStubSite(fallback->pcOffset());
   // Baseline code compiled again since the region started tracing starts
   // without the trace.
-  if (!site.tracing ||
-      (!site.traceSnapshot.empty() && ReadTrace(script, icScript, site))) {
-    if (site.tracing) {
+  if (!site.tracing() || (!site.transpiles->traceSnapshot.empty() &&
+                          ReadTrace(script, icScript, site))) {
+    if (site.tracing()) {
       LogSuperStubEvent(script, "trace", site.region.startOffset,
-                        site.trace.length(), site.region.numICs);
+                        site.transpiles->trace.length(), site.region.numICs);
     }
     SetSuperStubTracing(script->runtimeFromMainThread(), icScript, site,
                         false);
@@ -3065,6 +3198,34 @@ bool jit::MaybeDiscardFailedSuperStubs(JSContext* cx, JSScript* script) {
   MOZ_ASSERT(cleared == baselineScript);
   BaselineScript::Destroy(cx->gcContext(), cleared);
   return true;
+}
+
+// Called by the out-of-line code of a region's first IC with the region's
+// offset in ICTailCallReg, and the inputs of the IC and its first stub in their
+// registers, which it keeps.
+void JitRuntime::generateSuperStubPromotionRequestStub(MacroAssembler& masm) {
+  AutoCreatedBy acb(masm, "JitRuntime::generateSuperStubPromotionRequestStub");
+  superStubPromotionRequestOffset_ = startTrampolineCode(masm);
+
+#ifdef JS_CODEGEN_X64
+  LiveRegisterSet save(GeneralRegisterSet::Volatile(),
+                       FloatRegisterSet::Volatile());
+  masm.PushRegsInMask(save);
+  AllocatableGeneralRegisterSet regs(GeneralRegisterSet::Volatile());
+  regs.take(ICTailCallReg);
+  Register frame = regs.takeAny();
+  Register temp = regs.takeAny();
+  masm.loadBaselineFramePtr(FramePointer, frame);
+  using Fn = void (*)(BaselineFrame*, uint32_t);
+  masm.setupUnalignedABICall(temp);
+  masm.passABIArg(frame);
+  masm.passABIArg(ICTailCallReg);
+  masm.callWithABI<Fn, RequestSuperStubPromotion>();
+  masm.PopRegsInMask(save);
+  masm.ret();
+#else
+  masm.assumeUnreachable("SuperStubs are x64 only");
+#endif
 }
 
 void JitRuntime::generateSuperStubExitStub(MacroAssembler& masm) {
