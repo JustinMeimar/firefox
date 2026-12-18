@@ -359,11 +359,13 @@ struct SuperStubICReturnAddress {
 struct SuperStubSideExitAddress {
   uint32_t pcDelta;
 };
-using SuperStubFieldSource =
-    mozilla::Variant<SuperStubPartField, SuperStubGlobalLexicalEnvironment,
-                     SuperStubOpOperand, SuperStubICEntries,
-                     SuperStubOutOfLineReturnAddress, SuperStubICCallAddress,
-                     SuperStubICReturnAddress, SuperStubSideExitAddress>;
+// With promotion, the offset in an ICScript of the first stub of the IC of the
+// region's first op.
+struct SuperStubRegionICs {};
+using SuperStubFieldSource = mozilla::Variant<
+    SuperStubPartField, SuperStubGlobalLexicalEnvironment, SuperStubOpOperand,
+    SuperStubICEntries, SuperStubOutOfLineReturnAddress, SuperStubICCallAddress,
+    SuperStubICReturnAddress, SuperStubSideExitAddress, SuperStubRegionICs>;
 using SuperStubFieldSources =
     Vector<SuperStubFieldSource, 16, SystemAllocPolicy>;
 

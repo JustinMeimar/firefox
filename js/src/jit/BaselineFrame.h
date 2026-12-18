@@ -56,6 +56,10 @@ class BaselineFrame {
     // Frame is executing Realm-independent Jitcode, which requires
     // a valid interpreterScript_ field.
     REALM_INDEPENDENT = 1 << 7,
+
+    // A SuperStub of the frame's JIT code calls the IC of a later op of its
+    // region, superStubCallingIC_ being the SuperStub.
+    SUPERSTUB_CALLING_IC = 1 << 8,
   };
 
  protected:  // Silence Clang warning about unused private fields.
@@ -68,8 +72,16 @@ class BaselineFrame {
     // Otherwise, at a SuperStub site, the offset from the region's start of
     // the last op to make calls.
     uintptr_t superStubPcDelta_;
+    // Otherwise, with promotion, while a SuperStub calls the IC of a later op
+    // of its region, the return address of the code's call of that IC.
+    uint8_t* superStubICReturnAddress_;
   };
-  ICEntry* interpreterICEntry_;
+  union {
+    ICEntry* interpreterICEntry_;
+    // Otherwise, with promotion, while a SuperStub calls the IC of a later op
+    // of its region, the SuperStub.
+    ICStub* superStubCallingIC_;
+  };
 
   JSObject* envChain_;        // Environment chain (always initialized).
   ICScript* icScript_;        // IC script (initialized if Warp is enabled).
@@ -213,7 +225,7 @@ class BaselineFrame {
   void prepareForBaselineInterpreterToJitOSR() {
     // Clearing the RUNNING_IN_INTERPRETER flag is sufficient, but we also null
     // out the interpreter fields to ensure we don't use stale values.
-    flags_ &= ~RUNNING_IN_INTERPRETER;
+    flags_ &= ~(RUNNING_IN_INTERPRETER | SUPERSTUB_CALLING_IC);
     if (JS::Prefs::experimental_self_hosted_cache() && script()->selfHosted()) {
       flags_ |= REALM_INDEPENDENT;
     }
@@ -280,6 +292,11 @@ class BaselineFrame {
   void setSuperStubPcDelta(uint32_t delta) {
     MOZ_ASSERT(!runningInInterpreter());
     superStubPcDelta_ = delta;
+  }
+
+  uint8_t* superStubICReturnAddress() const {
+    MOZ_ASSERT(!runningInInterpreter());
+    return superStubICReturnAddress_;
   }
 
   ICEntry* interpreterICEntry() const {
@@ -425,6 +442,12 @@ class BaselineFrame {
   }
   static int reverseOffsetOfSuperStubPcDelta() {
     return -int(Size()) + offsetof(BaselineFrame, superStubPcDelta_);
+  }
+  static int reverseOffsetOfSuperStubICReturnAddress() {
+    return -int(Size()) + offsetof(BaselineFrame, superStubICReturnAddress_);
+  }
+  static int reverseOffsetOfSuperStubCallingIC() {
+    return -int(Size()) + offsetof(BaselineFrame, superStubCallingIC_);
   }
   static int reverseOffsetOfInterpreterICEntry() {
     return -int(Size()) + offsetof(BaselineFrame, interpreterICEntry_);

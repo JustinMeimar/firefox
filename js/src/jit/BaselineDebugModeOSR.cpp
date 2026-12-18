@@ -116,9 +116,9 @@ static bool CollectJitStackScripts(JSContext* cx,
           }
         } else {
           // The frame must be settled on a pc with a RetAddrEntry.
-          uint8_t* retAddr = frame.resumePCinCurrentFrame();
           const RetAddrEntry& retAddrEntry =
-              script->baselineScript()->retAddrEntryFromReturnAddress(retAddr);
+              script->baselineScript()->retAddrEntryFromReturnAddress(
+                  frame.baselineCodeReturnAddress());
           if (!entries.append(DebugModeOSREntry(script, retAddrEntry))) {
             return false;
           }

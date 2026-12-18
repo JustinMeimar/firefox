@@ -187,6 +187,9 @@ class JSJitFrameIter {
   JSScript* script() const;
   JSScript* maybeForwardedScript() const;
   void baselineScriptAndPc(JSScript** scriptRes, jsbytecode** pcRes) const;
+
+  // The return address of the Baseline code's call the frame resumes at.
+  uint8_t* baselineCodeReturnAddress() const;
   Value* actualArgs() const;
 
   // Returns the address of the next instruction that will execute in this

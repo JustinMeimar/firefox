@@ -4184,6 +4184,63 @@
   cost_estimate: 0
   args:
 
+# With promotion, the offset in an ICScript of the first stub of the IC of the
+# region's first op, those of the ops past it following.
+- name: SuperStubRegionICs
+  shared: false
+  transpile: false
+  cost_estimate: 0
+  args:
+    firstStub: RawInt32Field
+
+# With promotion, follows SuperStubIC for an IC past the first whose op pushes
+# a result. Its failures call the IC's chain, whose entry is entryDelta past
+# that of the region's first op in the frame's ICScript, as the code of the op
+# does, and continue at SuperStubCallOutJoin with the result in R0.
+- name: SuperStubCallOut
+  shared: false
+  transpile: false
+  cost_estimate: 0
+  args:
+    entryDelta: UInt32Imm
+
+# Before SuperStubCallOutJoin, the operand whose value the stack holds at
+# belowPeak below the region's peak once the failures wrote it.
+- name: SuperStubJoinStackValue
+  shared: false
+  transpile: false
+  cost_estimate: 0
+  args:
+    belowPeak: UInt32Imm
+    operand: UInt32Imm
+
+# Before SuperStubCallOutJoin, the operand whose value the frame holds in the
+# local or argument of the SuperStub's LoadBaselineFrameSlot or
+# StoreBaselineFrameSlot slotOp, counting from zero.
+- name: SuperStubJoinSlot
+  shared: false
+  transpile: false
+  cost_estimate: 0
+  args:
+    slotOp: UInt32Imm
+    operand: UInt32Imm
+
+# Follows the ops of an IC of SuperStubCallOut, where its failures continue,
+# loading the operands that live past it from the frame where they were. When
+# typed, the ops left a result of resultType, and a result of another type
+# continues the code of the region's ops past the IC. With sideExit, follows
+# the side exit taken when the IC's comparison is exitIfTrue, which the
+# failures take for such a result.
+- name: SuperStubCallOutJoin
+  shared: false
+  transpile: false
+  cost_estimate: 0
+  args:
+    typed: BoolImm
+    resultType: ValueTypeImm
+    sideExit: BoolImm
+    exitIfTrue: BoolImm
+
 # With promotion, starts the SuperStub, which the out-of-line code of the
 # region's first IC calls with the inputs of its op in R0 and R1, as the code
 # of the op calls the IC. The op takes its inputs off the stack from the depth

@@ -2481,6 +2481,31 @@ bool IonCacheIRCompiler::emitSuperStubIC(bool failsToNextStub) {
   MOZ_CRASH("SuperStubs are Baseline only");
 }
 
+bool IonCacheIRCompiler::emitSuperStubRegionICs(uint32_t firstStubOffset) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitSuperStubCallOut(uint32_t entryDelta) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitSuperStubJoinStackValue(uint32_t belowPeak,
+                                                     uint32_t operand) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitSuperStubJoinSlot(uint32_t slotOp,
+                                               uint32_t operand) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
+bool IonCacheIRCompiler::emitSuperStubCallOutJoin(bool typed,
+                                                  ValueType resultType,
+                                                  bool sideExit,
+                                                  bool exitIfTrue) {
+  MOZ_CRASH("SuperStubs are Baseline only");
+}
+
 bool IonCacheIRCompiler::emitSuperStubSideExit(BooleanOperandId condId,
                                                bool exitIfTrue,
                                                uint32_t exit) {

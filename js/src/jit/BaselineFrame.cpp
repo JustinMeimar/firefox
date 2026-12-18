@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "debugger/DebugAPI.h"
+#include "jit/BaselineIC.h"
 #include "vm/EnvironmentObject.h"
 #include "vm/JSContext.h"
 
@@ -41,6 +42,11 @@ void BaselineFrame::trace(JSTracer* trc, const JSJitFrameIter& frameIterator) {
   if (isResumingGenerator()) {
     TraceRootRange(trc, ResumeFrameArgs::NumSlots, resumeArgs(),
                    "baseline-resume-args");
+  }
+
+  // The SuperStub has no stub frame of its own while it calls an IC.
+  if (!runningInInterpreter() && (flags_ & SUPERSTUB_CALLING_IC)) {
+    superStubCallingIC_->toCacheIRStub()->trace(trc);
   }
 
   // Trace environment chain, if it exists.

@@ -420,9 +420,16 @@ bool BaselineCacheIRCompiler::emitSuperStubFailures(size_t ic) {
       masm.addToStackPtr(Imm32(stackPushed));
     }
     if (superStubEntry_) {
-      // The code of the rest of the region continues at the call of the IC.
       const SuperStubICCall& call = superStubICCalls_[ic];
       emitSuperStubToCallStack(call);
+      auto callOut = std::find_if(
+          superStubCallOuts_.begin(), superStubCallOuts_.end(),
+          [&](const SuperStubCallOutPath& path) { return path.ic == ic; });
+      if (callOut != superStubCallOuts_.end() && callOut->joins) {
+        emitSuperStubCallOutPath(*callOut);
+        continue;
+      }
+      // The code of the rest of the region continues at the call of the IC.
       emitSuperStubContinueAt(call.callOffset, superStubCallDepth(call));
       continue;
     }
@@ -666,6 +673,121 @@ void BaselineCacheIRCompiler::emitSuperStubContinueAt(uint32_t targetOffset,
   EmitReturnFromIC(masm);
 }
 
+// Calls the chain of the IC, with the stack as the code calls it, so that it
+// returns here, and continues at the join with the IC's result in R0. The
+// frame holds the SuperStub, which the chain clobbers with every other
+// register, and the return address of the code's call of the IC, from which
+// the frame's pc comes.
+void BaselineCacheIRCompiler::emitSuperStubCallOutPath(
+    SuperStubCallOutPath& path) {
+  const SuperStubICCall& call = superStubICCalls_[path.ic];
+  uint32_t belowPeak = superStubCallDepth(call);
+  Register scratch = R2.scratchReg();
+  Address flags(FramePointer, BaselineFrame::reverseOffsetOfFlags());
+  masm.storePtr(ICStubReg,
+                Address(FramePointer,
+                        BaselineFrame::reverseOffsetOfSuperStubCallingIC()));
+  masm.or32(Imm32(BaselineFrame::SUPERSTUB_CALLING_IC), flags);
+  masm.loadPtr(stubAddress(call.returnAddressOffset), scratch);
+  masm.storePtr(
+      scratch,
+      Address(FramePointer,
+              BaselineFrame::reverseOffsetOfSuperStubICReturnAddress()));
+  masm.load32(stubAddress(*superStubRegionICsOffset_), scratch);
+  masm.addPtr(Address(FramePointer, BaselineFrame::reverseOffsetOfICScript()),
+              scratch);
+  masm.loadPtr(Address(scratch, path.entryDelta * sizeof(ICEntry)), ICStubReg);
+  // The call pushes its return address where the code's would be.
+  masm.addToStackPtr(Imm32((belowPeak + 1) * sizeof(Value)));
+  masm.call(Address(ICStubReg, ICStub::offsetOfStubCode()));
+  masm.subFromStackPtr(Imm32((belowPeak + 1) * sizeof(Value)));
+  masm.and32(Imm32(~BaselineFrame::SUPERSTUB_CALLING_IC), flags);
+  masm.loadPtr(
+      Address(FramePointer, BaselineFrame::reverseOffsetOfSuperStubCallingIC()),
+      ICStubReg);
+  masm.loadPtr(stubAddress(superStubEntry_->returnAddressOffset), scratch);
+  masm.storePtr(scratch, Address(StackPointer, 0));
+
+  // A result of another type than the ops' continues the code of the region's
+  // ops past the IC.
+  Label otherType;
+  if (path.resultType) {
+    ScratchTagScope tag(masm, R0);
+    masm.splitTagForTest(R0, tag);
+    masm.branchTestType(Assembler::NotEqual, tag, JSValueType(*path.resultType),
+                        &otherType);
+  }
+
+  // The operands go where they are at the join, those on the stack first, so
+  // that the others can use any register but R0, which holds the result.
+  uint32_t stackPushed = path.stackPushed;
+  if (stackPushed) {
+    masm.subFromStackPtr(Imm32(stackPushed));
+  }
+  auto loadValue = [&](const SuperStubJoinValue& value, Register offset,
+                       auto load) {
+    if (value.belowPeak) {
+      load(Address(StackPointer,
+                   stackPushed + *value.belowPeak * sizeof(Value)));
+      return;
+    }
+    masm.load32SignExtendToPtr(stubAddress(value.slotOffsetOffset), offset);
+    load(BaseIndex(FramePointer, offset, TimesOne));
+  };
+  Register offset = R1.scratchReg();
+  for (const SuperStubJoinValue& value : path.values) {
+    const OperandLocation& loc = value.location;
+    switch (loc.kind()) {
+      case OperandLocation::ValueStack:
+        loadValue(value, offset, [&](const auto& src) {
+          masm.loadPtr(src, scratch);
+          masm.storePtr(scratch,
+                        Address(StackPointer, stackPushed - loc.valueStack()));
+        });
+        break;
+      case OperandLocation::PayloadStack:
+        loadValue(value, offset, [&](const auto& src) {
+          masm.unboxNonDouble(src, scratch, loc.payloadType());
+          masm.storePtr(
+              scratch, Address(StackPointer, stackPushed - loc.payloadStack()));
+        });
+        break;
+      default:
+        break;
+    }
+  }
+  for (const SuperStubJoinValue& value : path.values) {
+    const OperandLocation& loc = value.location;
+    switch (loc.kind()) {
+      case OperandLocation::ValueReg: {
+        ValueOperand dest = loc.valueReg();
+        loadValue(value, dest.scratchReg(),
+                  [&](const auto& src) { masm.loadValue(src, dest); });
+        break;
+      }
+      case OperandLocation::PayloadReg: {
+        Register dest = loc.payloadReg();
+        loadValue(value, dest, [&](const auto& src) {
+          masm.unboxNonDouble(src, dest, loc.payloadType());
+        });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  if (path.sideExit) {
+    masm.branchTestBooleanTruthy(path.exitIfTrue, R0,
+                                 &superStubSideExits_[*path.sideExit].label);
+  }
+  masm.jump(&path.join);
+
+  if (path.resultType) {
+    masm.bind(&otherType);
+    emitSuperStubContinueAt(call.returnAddressOffset, belowPeak);
+  }
+}
+
 // Continues where the code's call of the region's last IC returns, with the
 // stack and R0 that IC leaves.
 void BaselineCacheIRCompiler::emitSuperStubReturn() {
@@ -781,6 +903,79 @@ bool BaselineCacheIRCompiler::emitSuperStubIC(bool failsToNextStub) {
          superStubValuesStarts_.append(superStubValues_.length());
 }
 
+bool BaselineCacheIRCompiler::emitSuperStubRegionICs(uint32_t firstStubOffset) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  superStubRegionICsOffset_ = mozilla::Some(firstStubOffset);
+  return true;
+}
+
+bool BaselineCacheIRCompiler::emitSuperStubCallOut(uint32_t entryDelta) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  MOZ_ASSERT(superStubEntry_ && superStubRegionICsOffset_);
+  return superStubCallOuts_.emplaceBack(
+      SuperStubCallOutPath{superStubFailures_.length() - 1, entryDelta});
+}
+
+bool BaselineCacheIRCompiler::emitSuperStubJoinStackValue(uint32_t belowPeak,
+                                                          uint32_t operand) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  return superStubJoinValues_.append(SuperStubJoinValue{
+      operand, mozilla::Some(belowPeak), 0, OperandLocation()});
+}
+
+bool BaselineCacheIRCompiler::emitSuperStubJoinSlot(uint32_t slotOp,
+                                                    uint32_t operand) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  return superStubJoinValues_.append(
+      SuperStubJoinValue{operand, mozilla::Nothing(), frameSlotFields_[slotOp],
+                         OperandLocation()});
+}
+
+bool BaselineCacheIRCompiler::emitSuperStubCallOutJoin(bool typed,
+                                                       ValueType resultType,
+                                                       bool sideExit,
+                                                       bool exitIfTrue) {
+  JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  SuperStubCallOutPath& path = superStubCallOuts_.back();
+  if (typed) {
+    path.resultType = mozilla::Some(resultType);
+  }
+  if (sideExit) {
+    path.sideExit = mozilla::Some(superStubSideExits_.length() - 1);
+    path.exitIfTrue = exitIfTrue;
+  }
+  SuperStubJoinValues values = std::move(superStubJoinValues_);
+  superStubJoinValues_.clear();
+  path.joins = true;
+  path.stackPushed = allocator.stackPushed();
+  for (uint32_t i = 0; i < writer_.numOperandIds(); i++) {
+    OperandLocation loc = allocator.operandLocation(i);
+    if (loc.isUninitialized() ||
+        allocator.isDeadAfterInstruction(ValOperandId(i)) ||
+        loc.kind() == OperandLocation::Constant) {
+      continue;
+    }
+    auto value = std::find_if(
+        values.begin(), values.end(),
+        [&](const SuperStubJoinValue& v) { return v.operand == i; });
+    bool supported = (loc.kind() == OperandLocation::ValueReg ||
+                      loc.kind() == OperandLocation::PayloadReg ||
+                      loc.kind() == OperandLocation::ValueStack ||
+                      loc.kind() == OperandLocation::PayloadStack) &&
+                     !loc.aliasesReg(R0.scratchReg());
+    if (value == values.end() || !supported) {
+      path.joins = false;
+      break;
+    }
+    value->location = loc;
+    if (!path.values.append(*value)) {
+      return false;
+    }
+  }
+  masm.bind(&path.join);
+  return true;
+}
+
 Label* BaselineCacheIRCompiler::addSuperStubSideExit(uint32_t exit) {
   MOZ_ASSERT(superStubEntry_.isSome() == nextSideExitTarget_.isSome());
   if (!superStubSideExits_.emplaceBack(allocator.stackPushed(), exit,
@@ -886,6 +1081,9 @@ bool BaselineCacheIRCompiler::emitSuperStubAfterCalls() {
 bool BaselineCacheIRCompiler::emitLoadBaselineFrameSlot(ValOperandId resultId,
                                                         uint32_t offsetOffset) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  if (!frameSlotFields_.append(offsetOffset)) {
+    return false;
+  }
   ValueOperand result = allocator.defineValueRegister(masm, resultId);
   Register offset = result.scratchReg();
   masm.load32SignExtendToPtr(stubAddress(offsetOffset), offset);
@@ -896,6 +1094,9 @@ bool BaselineCacheIRCompiler::emitLoadBaselineFrameSlot(ValOperandId resultId,
 bool BaselineCacheIRCompiler::emitStoreBaselineFrameSlot(uint32_t offsetOffset,
                                                          ValOperandId valId) {
   JitSpew(JitSpew_Codegen, "%s", __FUNCTION__);
+  if (!frameSlotFields_.append(offsetOffset)) {
+    return false;
+  }
   ConstantOrRegister val = allocator.useConstantOrRegister(masm, valId);
   AutoScratchRegister offset(allocator, masm);
   masm.load32SignExtendToPtr(stubAddress(offsetOffset), offset);

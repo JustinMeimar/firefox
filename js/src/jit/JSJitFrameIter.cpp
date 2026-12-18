@@ -131,6 +131,17 @@ JSScript* JSJitFrameIter::maybeForwardedScript() const {
   return script;
 }
 
+uint8_t* JSJitFrameIter::baselineCodeReturnAddress() const {
+  MOZ_ASSERT(isBaselineJS() && !baselineFrame()->runningInInterpreter());
+  uint8_t* retAddr = resumePCinCurrentFrame();
+  // A SuperStub calling the IC of a later op of its region returns to itself.
+  if (!script()->baselineScript()->method()->containsNativePC(retAddr)) {
+    MOZ_ASSERT(SuperStubsPromoted());
+    return baselineFrame()->superStubICReturnAddress();
+  }
+  return retAddr;
+}
+
 void JSJitFrameIter::baselineScriptAndPc(JSScript** scriptRes,
                                          jsbytecode** pcRes) const {
   MOZ_ASSERT(isBaselineJS());
@@ -150,10 +161,9 @@ void JSJitFrameIter::baselineScriptAndPc(JSScript** scriptRes,
 
   // There must be a BaselineScript with a RetAddrEntry for the current return
   // address.
-  uint8_t* retAddr = resumePCinCurrentFrame();
   BaselineScript* baselineScript = script->baselineScript();
-  const RetAddrEntry& entry =
-      baselineScript->retAddrEntryFromReturnAddress(retAddr);
+  const RetAddrEntry& entry = baselineScript->retAddrEntryFromReturnAddress(
+      baselineCodeReturnAddress());
   *pcRes = entry.pc(script);
 
   // The IC of a SuperStub site runs every op of its region. With promotion,

@@ -118,6 +118,41 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   };
   mozilla::Maybe<SuperStubICCall> superStubEntry_;
   Vector<SuperStubICCall, 8, SystemAllocPolicy> superStubICCalls_;
+  // With promotion, an operand that lives past the join of a call out, and
+  // where the frame holds its value: the stack value belowPeak below the
+  // region's peak, or the local or argument at the offset in the field.
+  struct SuperStubJoinValue {
+    uint32_t operand;
+    mozilla::Maybe<uint32_t> belowPeak;
+    uint32_t slotOffsetOffset;
+    OperandLocation location;
+  };
+  using SuperStubJoinValues = Vector<SuperStubJoinValue, 8, SystemAllocPolicy>;
+  SuperStubJoinValues superStubJoinValues_;
+  // The fields of the offsets of the locals and arguments of the
+  // LoadBaselineFrameSlot and StoreBaselineFrameSlot ops, in order.
+  Vector<uint32_t, 8, SystemAllocPolicy> frameSlotFields_;
+  // With promotion, the field of the offset in an ICScript of the first stub
+  // of the IC of the region's first op.
+  mozilla::Maybe<uint32_t> superStubRegionICsOffset_;
+  // With promotion, the ICs whose failures call their chain: the field of the
+  // offset of the chain's first stub in the ICScript, and where the SuperStub
+  // continues once the chain returns, with the operands living past it where
+  // they are there. Failures of an IC with an operand living past the join
+  // whose value the frame doesn't hold leave the SuperStub instead.
+  struct SuperStubCallOutPath {
+    size_t ic;
+    uint32_t entryDelta;
+    Label join;
+    bool joins = false;
+    uint32_t stackPushed = 0;
+    SuperStubJoinValues values;
+    mozilla::Maybe<ValueType> resultType;
+    // The side exit of the comparison's conditional jump.
+    mozilla::Maybe<size_t> sideExit;
+    bool exitIfTrue = false;
+  };
+  Vector<SuperStubCallOutPath, 4, SystemAllocPolicy> superStubCallOuts_;
   struct SuperStubTarget {
     uint32_t depth;
     uint32_t targetOffset;
@@ -157,6 +192,7 @@ class MOZ_RAII BaselineCacheIRCompiler : public CacheIRCompiler {
   void emitSuperStubToCallStack(const SuperStubICCall& call);
   void emitSuperStubLowerStack(uint32_t belowPeak);
   void emitSuperStubContinueAt(uint32_t targetOffset, uint32_t belowPeak);
+  void emitSuperStubCallOutPath(SuperStubCallOutPath& path);
   void emitSuperStubReturn();
   void emitSuperStubSideExitReturn(SideExitPath& exit);
   using SuperStubValueSet = Vector<bool, 16, SystemAllocPolicy>;

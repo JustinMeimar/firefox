@@ -5,6 +5,7 @@
 #include "jit/SuperStubs.h"
 
 #include "mozilla/HashFunctions.h"
+#include "mozilla/ScopeExit.h"
 
 #include <algorithm>
 
@@ -626,6 +627,23 @@ static uint8_t* ICReturnAddress(JSScript* script, uint32_t pcOffset) {
                                                RetAddrEntry::Kind::IC));
 }
 
+// The offset in an ICScript of the script of the first stub of the IC of the
+// op at pcOffset.
+static uint32_t ICFirstStubOffset(JSScript* script, uint32_t pcOffset) {
+  ICScript* icScript = script->jitScript()->icScript();
+  return ICScript::offsetOfFirstStub(
+      icScript->icEntryIndex(icScript->fallbackStubForICEntry(
+          &icScript->icEntryFromPCOffset(pcOffset))));
+}
+
+// With promotion, whether the failures of a region's IC, icIndex past its
+// first, call the IC's chain and continue the SuperStub with its result,
+// instead of leaving it to the code of the region's ops.
+static bool CallsOut(SuperStubForm form, uint32_t icIndex) {
+  return icIndex > 0 &&
+         (form == SuperStubForm::Result || form == SuperStubForm::GlobalResult);
+}
+
 // Where the out-of-line call of the chain of the region returns.
 static uint8_t* OutOfLineReturnAddress(JSScript* script, uint32_t regionStart) {
   BaselineScript* baselineScript = script->baselineScript();
@@ -646,9 +664,12 @@ class MOZ_RAII SuperStubBuilder {
     uint32_t alias = None;
   };
 
+  // The ops loading and storing slots count in order, the last of a slot's
+  // giving the frame offset of the slot.
   struct SlotOperand {
     uint32_t slot;
     uint32_t operand;
+    uint32_t slotOp;
   };
 
   JSScript* script_;
@@ -674,6 +695,10 @@ class MOZ_RAII SuperStubBuilder {
   bool lastPushedResult_ = false;
   // Whether a part of the SuperStub makes calls.
   bool makesCalls_;
+  // The ICs of the ops added so far, by which the entry of the next op's IC
+  // is past that of the region's first.
+  uint32_t icEntryDelta_ = 0;
+  uint32_t numSlotOps_ = 0;
   SuperStubFieldSources sources_;
 
   void recordField(const SuperStubFieldSource& source) {
@@ -712,6 +737,8 @@ class MOZ_RAII SuperStubBuilder {
       for (uint32_t i = 0; i < numInRegs; i++) {
         setOperand(base + i, writer_.loadSuperStubInput(i).id());
       }
+      writer_.superStubRegionICs(ICFirstStubOffset(script_, regionStart_));
+      recordField(mozilla::AsVariant(SuperStubRegionICs{}));
     }
     uint32_t pcOffset = script_->pcToOffset(loc.toRawBytecode());
     writer_.superStubICCall(loc.getOp(), belowPeak(base),
@@ -781,7 +808,7 @@ class MOZ_RAII SuperStubBuilder {
       }
     }
     uint32_t operand = writer_.loadBaselineFrameSlot(operandField(loc)).id();
-    ok_ &= slots_.append(SlotOperand{slot, operand});
+    ok_ &= slots_.append(SlotOperand{slot, operand, numSlotOps_++});
     return operand;
   }
 
@@ -789,14 +816,16 @@ class MOZ_RAII SuperStubBuilder {
     uint32_t operand = operandAt(stack_.length() - 1);
     writer_.storeBaselineFrameSlot(operandField(loc),
                                    ValOperandId(uint16_t(operand)));
+    uint32_t slotOp = numSlotOps_++;
     wrote_ = true;
     for (SlotOperand& s : slots_) {
       if (s.slot == slot) {
         s.operand = operand;
+        s.slotOp = slotOp;
         return;
       }
     }
-    ok_ &= slots_.append(SlotOperand{slot, operand});
+    ok_ &= slots_.append(SlotOperand{slot, operand, slotOp});
   }
 
   // Writes the stack values the region changed to the frame, loading those
@@ -833,11 +862,13 @@ class MOZ_RAII SuperStubBuilder {
   // Starts the ops of the next IC, whose failures write the stack values the
   // region changed. Those values are in the operands changed, which stay alive
   // through the IC's ops.
-  void startIC(StackOperands& changed);
+  void startIC(StackOperands& changed, bool callsOut);
   void keepAlive(const StackOperands& changed);
 
   void addIC(BytecodeLocation loc, SuperStubForm form, ICCacheIRStub* stub,
              bool jumpFollows);
+  void joinCallOut(size_t depth, mozilla::Maybe<ValueType> resultType,
+                   mozilla::Maybe<bool> exitIfTrue);
 
   [[nodiscard]] bool succeeded() const;
 
@@ -880,12 +911,12 @@ class MOZ_RAII SuperStubBuilder {
 
 }  // namespace
 
-void SuperStubBuilder::startIC(StackOperands& changed) {
+void SuperStubBuilder::startIC(StackOperands& changed, bool callsOut) {
   // With promotion, the chain's fallback continues at the code of the region's
   // first IC, so a SuperStub failing before it changed anything outside the
   // stub can leave the input to the next one, which may take in the stubs it
   // failed on at a later IC.
-  writer_.superStubIC((numICs_ == 0 || promoted_) && !wrote_);
+  writer_.superStubIC((numICs_ == 0 || promoted_) && !wrote_ && !callsOut);
   for (uint32_t depth = 0; depth < stack_.length(); depth++) {
     if (stack_[depth].frameDepth == depth) {
       continue;
@@ -901,6 +932,28 @@ void SuperStubBuilder::keepAlive(const StackOperands& changed) {
   for (uint32_t operand : changed) {
     writer_.keepOperandAlive(ValOperandId(uint16_t(operand)));
   }
+}
+
+// Ends the ops of an IC whose failures call its chain, giving where the frame
+// holds the operands of the stack below depth and of the slots, which those
+// failures load again once the chain returns: the frame holds a stack value
+// the region changed once the failures wrote it. The SuperStub continues with
+// a result of the type its ops give, or with the side exit of the conditional
+// jump the IC's comparison was tested for.
+void SuperStubBuilder::joinCallOut(size_t depth,
+                                   mozilla::Maybe<ValueType> resultType,
+                                   mozilla::Maybe<bool> exitIfTrue) {
+  for (size_t i = 0; i < depth; i++) {
+    if (stack_[i].operand != None) {
+      writer_.superStubJoinStackValue(belowPeak(i), stack_[i].operand);
+    }
+  }
+  for (const SlotOperand& s : slots_) {
+    writer_.superStubJoinSlot(s.slotOp, s.operand);
+  }
+  writer_.superStubCallOutJoin(resultType.isSome(),
+                               resultType.valueOr(ValueType::Undefined),
+                               exitIfTrue.isSome(), exitIfTrue.valueOr(false));
 }
 
 // Whether the op leaves a comparison the stub's conditional jump after it can
@@ -1028,15 +1081,18 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
   // so the stack goes through the frame, which the GC traces, around a stub
   // that makes them.
   bool makesCalls = stub->stubInfo()->makesGCCalls();
+  bool callsOut = promoted_ && CallsOut(form, numICs_);
   if (makesCalls) {
     storeStack();
     forgetOperands();
-    writer_.superStubCallingOp(
-        uint32_t(script_->pcToOffset(loc.toRawBytecode())) - regionStart_);
+    writer_.superStubCallingOp(pcDelta(loc));
   }
 
   StackOperands changed;
-  startIC(changed);
+  startIC(changed, callsOut);
+  if (callsOut) {
+    writer_.superStubCallOut(icEntryDelta_);
+  }
 
   uint32_t otherInput = None;
   if (form == SuperStubForm::GlobalResult) {
@@ -1091,12 +1147,16 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
   }
   numICs_++;
   keepAlive(changed);
+  if (callsOut && !testsComparison) {
+    joinCallOut(inputsStart, ResultType(lastOp),
+                /* exitIfTrue = */ mozilla::Nothing());
+  }
   if (makesCalls) {
     writer_.superStubAfterCalls();
     forgetOperands();
-    // The calls may have written the heap.
-    wrote_ = true;
   }
+  // The calls may have written the heap.
+  wrote_ |= makesCalls || callsOut;
 
   if (testsComparison) {
     stack_.shrinkBy(numUses);
@@ -1114,6 +1174,10 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
       writer_.superStubCompareDoubleSideExit(compareOp, NumberOperandId(lhs),
                                              NumberOperandId(rhs), exitIfTrue,
                                              exit);
+    }
+    if (callsOut) {
+      joinCallOut(stack_.length(), mozilla::Nothing(),
+                  mozilla::Some(exitIfTrue));
     }
     testedComparison_ = true;
     return;
@@ -1149,6 +1213,8 @@ void SuperStubBuilder::addIC(BytecodeLocation loc, SuperStubForm form,
 
 void SuperStubBuilder::add(BytecodeLocation loc, ICCacheIRStub* stub,
                            bool jumpFollows) {
+  auto nextEntry = mozilla::MakeScopeExit(
+      [&] { icEntryDelta_ += BytecodeOpHasIC(loc.getOp()); });
   SuperStubForm form = GetSuperStubForm(script_, loc.toRawBytecode());
   lastPushedResult_ = form == SuperStubForm::Result ||
                       form == SuperStubForm::GlobalResult;
@@ -1281,7 +1347,7 @@ bool SuperStubBuilder::finish() {
 bool SuperStubBuilder::finishAtUnfilledIC(BytecodeLocation loc) {
   writeICCall(loc);
   StackOperands changed;
-  startIC(changed);
+  startIC(changed, /* callsOut = */ false);
   writer_.superStubUnfilledIC();
   keepAlive(changed);
   return succeeded();
@@ -1865,6 +1931,9 @@ static bool LayOutSuperStubFields(JSScript* script,
         [&](const SuperStubSideExitAddress& address) -> uint64_t {
           return uintptr_t(script->baselineScript()->superStubSideExitTarget(
               region.startOffset + address.pcDelta));
+        },
+        [&](const SuperStubRegionICs&) -> uint64_t {
+          return ICFirstStubOffset(script, region.startOffset);
         });
     fields.infallibleEmplaceBack(value, type);
   }
@@ -2202,21 +2271,28 @@ static ICCacheIRStub* PartStub(const SuperStubSite& site, uint32_t ic,
 
 // The most successes since the region's last transpile of the stubs of one of
 // its ICs together, which ran the inputs the region's SuperStubs failed on, a
-// failure at the IC or before running one of them.
-static uint32_t RegionMissesSinceTranspile(JSScript* script,
-                                           ICScript* icScript,
-                                           const SuperStubSite& site) {
+// failure at the IC or before running one of them. With withCallOuts false,
+// leaves out the ICs whose failures call their chain, through which the
+// SuperStubs stay in the region.
+static uint32_t RegionMissesSinceTranspile(JSScript* script, ICScript* icScript,
+                                           const SuperStubSite& site,
+                                           bool withCallOuts) {
   uint32_t misses = 0;
-  ForEachRegionIC(script, icScript, site,
-                  [&](ICEntry& entry, BytecodeLocation) {
-                    uint32_t icMisses = 0;
-                    for (ICStub* iter = entry.firstStub(); !iter->isFallback();
-                         iter = iter->toCacheIRStub()->next()) {
-                      icMisses +=
-                          HitsSinceTranspile(site, iter->toCacheIRStub());
-                    }
-                    misses = std::max(misses, icMisses);
-                  });
+  uint32_t icIndex = 0;
+  ForEachRegionIC(
+      script, icScript, site, [&](ICEntry& entry, BytecodeLocation loc) {
+        bool callsOut =
+            CallsOut(GetSuperStubForm(script, loc.toRawBytecode()), icIndex++);
+        if (callsOut && !withCallOuts) {
+          return;
+        }
+        uint32_t icMisses = 0;
+        for (ICStub* iter = entry.firstStub(); !iter->isFallback();
+             iter = iter->toCacheIRStub()->next()) {
+          icMisses += HitsSinceTranspile(site, iter->toCacheIRStub());
+        }
+        misses = std::max(misses, icMisses);
+      });
   return misses;
 }
 
@@ -2477,7 +2553,8 @@ static bool MissesMostEntries(JSScript* script, ICScript* icScript,
   uint32_t fallbackEntries = fallback->enteredCount();
   uint32_t misses = std::max(
       fallbackEntries - std::min(site.missesAtTranspile, fallbackEntries),
-      RegionMissesSinceTranspile(script, icScript, site));
+      RegionMissesSinceTranspile(script, icScript, site,
+                                 /* withCallOuts = */ false));
   return entries >= SuperStubDemotionEntries && misses > entries / 2;
 }
 
@@ -2516,7 +2593,8 @@ bool jit::PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
       }
       ICEntry& entry = icScript->icEntry(site.firstICEntry);
       if (site.promoted) {
-        if (RegionMissesSinceTranspile(script, icScript, site) <
+        if (RegionMissesSinceTranspile(script, icScript, site,
+                                       /* withCallOuts = */ true) <
             SuperStubTranspileMisses) {
           continue;
         }
