@@ -6,6 +6,7 @@
 
 #include "mozilla/HashFunctions.h"
 #include "mozilla/ScopeExit.h"
+#include "mozilla/TimeStamp.h"
 
 #include <algorithm>
 
@@ -49,20 +50,54 @@
 using namespace js;
 using namespace js::jit;
 
-// The file JS_SUPERSTUB_LOG names, suffixed by the pid of each process writing
-// it, which gets a line for each region a compile plans, each SuperFallback
-// entry and each attach.
+// The file the environment variable names, suffixed by the pid of each process
+// writing it.
+static FILE* OpenSuperStubLog(const char* var) {
+  const char* path = getenv(var);
+  if (!path) {
+    return nullptr;
+  }
+  char name[512];
+  snprintf(name, sizeof(name), "%s.%d", path, int(getpid()));
+  return fopen(name, "w");
+}
+
+// The file JS_SUPERSTUB_LOG names, which gets a line for each region a compile
+// plans, each SuperFallback entry and each attach.
 static FILE* SuperStubLog() {
-  static FILE* log = []() -> FILE* {
-    const char* path = getenv("JS_SUPERSTUB_LOG");
-    if (!path) {
-      return nullptr;
-    }
-    char name[512];
-    snprintf(name, sizeof(name), "%s.%d", path, int(getpid()));
-    return fopen(name, "w");
-  }();
+  static FILE* log = OpenSuperStubLog("JS_SUPERSTUB_LOG");
   return log;
+}
+
+// The file JS_SUPERSTUB_PROFILE names, which gets a line for each compile, a
+// line each time a region's runs reach the next of 100, 125, 160, 200, 250,
+// 320, 400, 500, 630, 800, 1000 and so on, as the warm-up checks see them,
+// those that would be turned off staying on only to see them, and a line for
+// each promotion, transpile and demotion. Each line starts with the milliseconds since the process started,
+// the script and the region's offset in it, the script's warm-up count and
+// where it is, as its file name can have spaces, and ends with the event's
+// fields after a tab. The file is line buffered, as content processes exit
+// without flushing it.
+static FILE* SuperStubProfile() {
+  static FILE* profile = []() {
+    FILE* file = OpenSuperStubLog("JS_SUPERSTUB_PROFILE");
+    if (file) {
+      setvbuf(file, nullptr, _IOLBF, 0);
+    }
+    return file;
+  }();
+  return profile;
+}
+
+static void BeginSuperStubProfileLine(FILE* profile, JSScript* script,
+                                      const char* event,
+                                      uint32_t startOffset) {
+  mozilla::TimeDuration sinceStart =
+      mozilla::TimeStamp::Now() - mozilla::TimeStamp::ProcessCreation();
+  fprintf(profile, "%.1f %s %p %u %u %s:%u:%u", sinceStart.ToMilliseconds(),
+          event, script, startOffset, script->getWarmUpCount(),
+          script->filename(), script->lineno(),
+          script->column().oneOriginValue());
 }
 
 static void LogSuperStubEvent(JSScript* script, const char* event,
@@ -109,9 +144,19 @@ bool jit::InitSuperStubRegions(
     ReportOutOfMemory(cx);
     return false;
   }
+  FILE* profile = SuperStubProfile();
   for (SuperStubSite& site : baselineScript->superStubSites()) {
     site.firstICEntry = icScript->icEntryIndex(icScript->fallbackStubForICEntry(
         &icScript->icEntryFromPCOffset(site.region.startOffset)));
+    if (profile && !site.profiledRuns.appendN(SuperStubSite::ProfiledRuns(),
+                                              site.region.numICs + 1)) {
+      ReportOutOfMemory(cx);
+      return false;
+    }
+  }
+  if (profile) {
+    BeginSuperStubProfileLine(profile, script, "compile", 0);
+    fprintf(profile, "\t%zu\n", regions.size());
   }
   // The code of a region's first IC calls the IC until the region is
   // promoted.
@@ -2142,6 +2187,8 @@ static bool AttachSuperStubForRegion(JSContext* cx, BaselineFrame* frame,
     }
     numEvictions++;
     LogSuperStubEvent(script, "evict", region.startOffset, numEvictions, 0);
+    ProfileSuperStubChainReset(script, icScript,
+                               icScript->icEntryForStub(fallback));
     EvictSuperStub(cx, icScript, fallback);
     result = attach();
   }
@@ -2225,6 +2272,152 @@ static void ForEachRegionIC(JSScript* script, ICScript* icScript,
     }
     entry += BytecodeOpHasIC(loc.getOp());
   }
+}
+
+// The runs of the chain of an IC since its entered counts were last reset, as
+// stubs are added at its head.
+static uint64_t ChainExecutions(ICEntry& entry) {
+  uint64_t runs = 0;
+  ICStub* stub = entry.firstStub();
+  for (; !stub->isFallback(); stub = stub->toCacheIRStub()->next()) {
+    runs += StubHits(stub->toCacheIRStub());
+  }
+  return runs + stub->enteredCount();
+}
+
+static ICFallbackStub* ChainFallback(ICEntry& entry) {
+  ICStub* stub = entry.firstStub();
+  while (!stub->isFallback()) {
+    stub = stub->toCacheIRStub()->next();
+  }
+  return stub->toFallbackStub();
+}
+
+// The entries of the region's chains: those of its ICs, then that of its
+// SuperStubs.
+template <typename F>
+static void ForEachProfiledChain(JSScript* script, ICScript* icScript,
+                                 const SuperStubSite& site, F f) {
+  uint32_t slot = 0;
+  ForEachRegionIC(script, icScript, site,
+                  [&](ICEntry& entry, BytecodeLocation) { f(slot++, entry); });
+  f(slot, icScript->icEntry(
+              icScript->superStubEntryIndex(site.region.startOffset)));
+}
+
+void jit::ProfileSuperStubChainReset(JSScript* script, ICScript* icScript,
+                                     ICEntry* entry) {
+  if (!SuperStubProfile() || icScript->isInlined() ||
+      !script->hasBaselineScript()) {
+    return;
+  }
+  ICFallbackStub* fallback = ChainFallback(*entry);
+  SuperStubSite* site =
+      script->baselineScript()->maybeSuperStubSite(fallback->pcOffset());
+  if (!site || site->profiledRuns.empty()) {
+    return;
+  }
+  ForEachProfiledChain(script, icScript, *site,
+                       [&](uint32_t slot, ICEntry& chain) {
+                         if (&chain == entry) {
+                           site->profiledRuns[slot].runs +=
+                               ChainExecutions(chain);
+                           site->profiledRuns[slot].misses +=
+                               fallback->enteredCount();
+                         }
+                       });
+}
+
+// The runs of the region's ICs and SuperStubs since its compile.
+static void ProfiledRegionRuns(
+    JSScript* script, ICScript* icScript, const SuperStubSite& site,
+    Vector<SuperStubSite::ProfiledRuns, 8, SystemAllocPolicy>& runs) {
+  AutoEnterOOMUnsafeRegion oomUnsafe;
+  if (!runs.appendN(SuperStubSite::ProfiledRuns(), site.profiledRuns.length())) {
+    oomUnsafe.crash("ProfiledRegionRuns");
+  }
+  ForEachProfiledChain(script, icScript, site,
+                       [&](uint32_t slot, ICEntry& chain) {
+                         runs[slot].runs = site.profiledRuns[slot].runs +
+                                           ChainExecutions(chain);
+                         runs[slot].misses = site.profiledRuns[slot].misses +
+                                             ChainFallback(chain)->enteredCount();
+                       });
+}
+
+// The runs of the region: those of its first IC, which past promotion runs
+// only when every SuperStub failed at it, and those of its SuperStubs that
+// didn't.
+static uint64_t RegionRuns(
+    const Vector<SuperStubSite::ProfiledRuns, 8, SystemAllocPolicy>& runs) {
+  const SuperStubSite::ProfiledRuns& superStubs = runs.back();
+  return runs[0].runs + superStubs.runs - superStubs.misses;
+}
+
+static uint64_t SuperStubRunsMilestone(uint32_t index) {
+  static constexpr uint64_t Steps[] = {100, 125, 160, 200, 250,
+                                       320, 400, 500, 630, 800};
+  uint64_t milestone = Steps[index % 10];
+  for (uint32_t i = 0; i < index / 10; i++) {
+    milestone *= 10;
+  }
+  return milestone;
+}
+
+// The region's runs and the leader's chain runs, the state of its promotion,
+// the runs of each of its ICs' chains, and the runs and misses of its
+// SuperStubs.
+static void PrintProfiledRegion(
+    FILE* profile, ICScript* icScript, const SuperStubSite& site,
+    const Vector<SuperStubSite::ProfiledRuns, 8, SystemAllocPolicy>& runs) {
+  fprintf(profile, "\t%llu %u %d %u", (unsigned long long)RegionRuns(runs),
+          ChainRuns(icScript->icEntry(site.firstICEntry)), site.promoted,
+          site.numTranspiles);
+  for (const SuperStubSite::ProfiledRuns& chain : runs) {
+    fprintf(profile, " %llu", (unsigned long long)chain.runs);
+  }
+  fprintf(profile, " %llu\n", (unsigned long long)runs.back().misses);
+}
+
+// Profiles the region once its runs reach the next milestone, and its ops the
+// first time.
+static void ProfileSuperStubRuns(FILE* profile, JSScript* script,
+                                 ICScript* icScript, SuperStubSite& site) {
+  Vector<SuperStubSite::ProfiledRuns, 8, SystemAllocPolicy> runs;
+  ProfiledRegionRuns(script, icScript, site, runs);
+  uint64_t regionRuns = RegionRuns(runs);
+  if (regionRuns < SuperStubRunsMilestone(site.profiledMilestones)) {
+    return;
+  }
+  const SuperStubRegion& region = site.region;
+  if (site.profiledMilestones == 0) {
+    BeginSuperStubProfileLine(profile, script, "region", region.startOffset);
+    fprintf(profile, "\t%u %u", region.lastOffset, region.numICs);
+    for (BytecodeLocation loc(script, script->offsetToPC(region.startOffset));
+         loc.bytecodeToOffset(script) <= region.lastOffset; loc = loc.next()) {
+      fprintf(profile, " %s%s", CodeName(loc.getOp()),
+              BytecodeOpHasIC(loc.getOp()) ? "*" : "");
+    }
+    fputc('\n', profile);
+  }
+  while (regionRuns >= SuperStubRunsMilestone(site.profiledMilestones)) {
+    site.profiledMilestones++;
+  }
+  BeginSuperStubProfileLine(profile, script, "runs", region.startOffset);
+  PrintProfiledRegion(profile, icScript, site, runs);
+}
+
+static void ProfileSuperStubEvent(JSScript* script, ICScript* icScript,
+                                  const SuperStubSite& site,
+                                  const char* event) {
+  FILE* profile = SuperStubProfile();
+  if (!profile) {
+    return;
+  }
+  Vector<SuperStubSite::ProfiledRuns, 8, SystemAllocPolicy> runs;
+  ProfiledRegionRuns(script, icScript, site, runs);
+  BeginSuperStubProfileLine(profile, script, event, site.region.startOffset);
+  PrintProfiledRegion(profile, icScript, site, runs);
 }
 
 // The stub of the IC a SuperStub of the region takes in, as Warp's oracle reads
@@ -2483,7 +2676,8 @@ static bool TranspileSuperStub(JSContext* cx, JSScript* script,
   CacheIRStubInfo* stubInfo = nullptr;
   JitCode* code = nullptr;
   mozilla::Span<const StubField> fields;
-  if (tmpl) {
+  bool templated = bool(tmpl);
+  if (templated) {
     stubInfo = (*tmpl)->stubInfo();
     code = (*tmpl)->code();
     if (!LayOutSuperStubFields(script, region, **tmpl, parts, entries,
@@ -2519,11 +2713,18 @@ static bool TranspileSuperStub(JSContext* cx, JSScript* script,
   ICAttachResult result =
       AttachSuperStub(cx, stubInfo, code, fields, icScript, fallback);
   if (result == ICAttachResult::TooLarge) {
+    ProfileSuperStubChainReset(script, icScript,
+                               icScript->icEntryForStub(fallback));
     EvictSuperStub(cx, icScript, fallback);
     result = AttachSuperStub(cx, stubInfo, code, fields, icScript, fallback);
   }
   LogSuperStubEvent(script, "transpile", region.startOffset, uint32_t(result),
                     endIC);
+  if (FILE* profile = SuperStubProfile()) {
+    BeginSuperStubProfileLine(profile, script, "transpile", region.startOffset);
+    fprintf(profile, "\t%u %u %u %d\n", uint32_t(result), endIC,
+            code->instructionsSize(), templated);
+  }
   if (result == ICAttachResult::OOM) {
     cx->recoverFromOutOfMemory();
   }
@@ -2570,7 +2771,20 @@ bool jit::PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
                   SuperStubPromotionWarmUpCount() + SuperStubPromotionWindow;
   // Frames with the ICs of a trial inlining don't promote the script's.
   ICScript* icScript = frame->icScript();
-  if (icScript == script->jitScript()->icScript()) {
+  bool ownICs = icScript == script->jitScript()->icScript();
+  if (FILE* profile = SuperStubProfile()) {
+    if (ownICs) {
+      for (SuperStubSite& site : baselineScript->superStubSites()) {
+        ProfileSuperStubRuns(profile, script, icScript, site);
+      }
+    }
+    const auto& retired = baselineScript->retiredSuperStubChecks();
+    if (std::find(retired.begin(), retired.end(), toggleOffset) !=
+        retired.end()) {
+      return true;
+    }
+  }
+  if (ownICs) {
     for (SuperStubSite& site : baselineScript->superStubSites()) {
       const SuperStubRegion& region = site.region;
       // A region whose SuperStubs miss on most entries even when transpiled
@@ -2580,6 +2794,7 @@ bool jit::PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
           MissesMostEntries(script, icScript, site)) {
         LogSuperStubEvent(script, "demote", region.startOffset, region.numICs,
                           site.numTranspiles);
+        ProfileSuperStubEvent(script, icScript, site, "demote");
         ToggleSuperStubPromotion(script, region, false);
         if (site.tracing) {
           SetSuperStubTracing(cx->runtime(), icScript, site, false);
@@ -2619,6 +2834,8 @@ bool jit::PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
         LogSuperStubEvent(script, site.promoted ? "retranspile" : "promote",
                           region.startOffset, region.numICs,
                           site.numTranspiles);
+        ProfileSuperStubEvent(script, icScript, site,
+                              site.promoted ? "retranspile" : "promote");
         if (!site.promoted) {
           ToggleSuperStubPromotion(script, region, true);
           site.promoted = true;
@@ -2637,6 +2854,13 @@ bool jit::PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
   // The checks go on past the window until they transpiled the regions they
   // were tracing.
   if (!inWindow && !tracing) {
+    if (SuperStubProfile()) {
+      AutoEnterOOMUnsafeRegion oomUnsafe;
+      if (!baselineScript->retiredSuperStubChecks().append(toggleOffset)) {
+        oomUnsafe.crash("PromoteSuperStubRegions");
+      }
+      return true;
+    }
     JitCode* code = baselineScript->method();
     AutoWritableJitCode awjc(code);
     Assembler::ToggleToCmp(CodeLocationLabel(code, CodeOffset(toggleOffset)));

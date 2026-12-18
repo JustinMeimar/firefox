@@ -224,9 +224,10 @@ class alignas(uintptr_t) BaselineScript final
   // targets of their conditional jumps, in bytecode order.
   SuperStubNativeOffsets superStubICCalls_;
   SuperStubNativeOffsets superStubSideExitTargets_;
+  // With SuperStub profiling, the toggle offsets of the warm-up checks that
+  // stayed on past the point where they would have been turned off.
+  Vector<uint32_t, 0, SystemAllocPolicy> retiredSuperStubChecks_;
 
-  // The site of the region with the op at the offset.
-  SuperStubSite* maybeSuperStubSite(uint32_t pcOffset) const;
 
   // End of fields.
 
@@ -313,6 +314,8 @@ class alignas(uintptr_t) BaselineScript final
       mozilla::Span<const SuperStubNativeOffset> icCalls,
       mozilla::Span<const SuperStubNativeOffset> sideExitTargets);
   const SuperStubRegion& superStubRegion(uint32_t pcOffset) const;
+  // The site of the region with the op at the offset.
+  SuperStubSite* maybeSuperStubSite(uint32_t pcOffset) const;
   SuperStubSite& superStubSite(uint32_t pcOffset) const;
   bool hasSuperStubSiteAt(uint32_t startOffset) const {
     SuperStubSite* site = maybeSuperStubSite(startOffset);
@@ -329,6 +332,9 @@ class alignas(uintptr_t) BaselineScript final
     }
   }
   mozilla::Span<SuperStubSite> superStubSites() { return superStubSites_; }
+  Vector<uint32_t, 0, SystemAllocPolicy>& retiredSuperStubChecks() {
+    return retiredSuperStubChecks_;
+  }
   uint32_t& superStubEvictions(uint32_t startOffset);
 
   void trace(JSTracer* trc);

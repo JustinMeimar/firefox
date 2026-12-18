@@ -3335,6 +3335,7 @@ ICAttachResult js::jit::AttachBaselineCacheIRStubLocked(
 
   // Resetting the entered counts on the IC chain makes subsequent reasoning
   // about the chain much easier.
+  ProfileSuperStubChainReset(outerScript, icScript, icEntry);
   ResetEnteredCounts(icEntry);
 
   switch (stub->trialInliningState()) {

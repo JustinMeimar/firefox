@@ -33,6 +33,7 @@ class BaselineFrame;
 class BaselineScript;
 class CacheIRStubInfo;
 class ICCacheIRStub;
+class ICEntry;
 class ICFallbackStub;
 class ICStub;
 class ICScript;
@@ -178,6 +179,16 @@ struct SuperStubSite {
   bool tracing = false;
   Vector<StubHits, 0, SystemAllocPolicy> traceSnapshot;
   Vector<const ICStub*, 0, SystemAllocPolicy> trace;
+  // With profiling, the runs and fallback entries of the chain of each of the
+  // region's ICs, then of the chain of its SuperStubs, that resets of their
+  // entered counts left out, and the milestones of the region's runs the
+  // profile has a line for.
+  struct ProfiledRuns {
+    uint64_t runs = 0;
+    uint64_t misses = 0;
+  };
+  Vector<ProfiledRuns, 0, SystemAllocPolicy> profiledRuns;
+  uint32_t profiledMilestones = 0;
 
   explicit SuperStubSite(const SuperStubRegion& region) : region(region) {}
 };
@@ -265,6 +276,11 @@ static constexpr uint32_t SuperStubHotRegionRuns = 100;
 // check of its code that called this.
 bool RecordSuperStubHint(JSContext* cx, BaselineFrame* frame,
                          uint32_t toggleOffset);
+
+// With profiling, adds the runs of the chain of an entry of the script's own
+// ICs to the lifetime runs of its region before its entered counts are reset.
+void ProfileSuperStubChainReset(JSScript* script, ICScript* icScript,
+                                ICEntry* entry);
 
 // The warm-up count from which the Baseline code of a script promotes its hot
 // regions, and how often past it the code tries again for the regions that
