@@ -13162,16 +13162,16 @@ bool InitOptionParser(OptionParser& op) {
                         "several ICs (default: off)") ||
       !op.addIntOption('\0', "super-stub-min-ics", "COUNT",
                        "Give a SuperStub only to regions with at least COUNT "
-                       "ICs (default: 2)",
+                       "ICs (default: 3)",
                        -1) ||
       !op.addIntOption('\0', "super-stub-promotion-warmup", "COUNT",
                        "Promote the first IC of each hot SuperStub region "
                        "COUNT warm-ups past the Baseline threshold, or give "
                        "regions no code of their own if 0 (default: 400)",
                        -1) ||
-      !op.addIntOption('\0', "super-stub-promotion-runs", "COUNT",
-                       "Promote a SuperStub region once its first IC ran "
-                       "COUNT times (default: 500)",
+      !op.addIntOption('\0', "super-stub-promotion-calls-saved", "COUNT",
+                       "Promote a SuperStub region once its SuperStubs would "
+                       "have saved COUNT IC calls (default: 1000)",
                        -1) ||
       !op.addStringOption('\0', "ion-offthread-compile", "on/off",
                           "Compile Ion scripts offthread (default: on)") ||
@@ -14402,8 +14402,9 @@ bool SetContextJITOptions(JSContext* cx, const OptionParser& op) {
       warmUp >= 0) {
     jit::JitOptions.superStubPromotionWarmUp = warmUp;
   }
-  if (int32_t runs = op.getIntOption("super-stub-promotion-runs"); runs >= 0) {
-    jit::JitOptions.superStubPromotionRuns = runs;
+  if (int32_t calls = op.getIntOption("super-stub-promotion-calls-saved");
+      calls >= 0) {
+    jit::JitOptions.superStubPromotionCallsSaved = calls;
   }
 
   if (const char* str = op.getStringOption("baseline-batching")) {

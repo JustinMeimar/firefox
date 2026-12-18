@@ -158,16 +158,6 @@ bool jit::InitSuperStubRegions(
     BeginSuperStubProfileLine(profile, script, "compile", 0);
     fprintf(profile, "\t%zu\n", regions.size());
   }
-  // The code of a region's first IC calls the IC until the region is
-  // promoted.
-  if (SuperStubsPromoted() && !regions.empty()) {
-    JitCode* code = baselineScript->method();
-    AutoWritableJitCode awjc(code);
-    for (const SuperStubRegion& region : regions) {
-      Assembler::ToggleToCmp(
-          CodeLocationLabel(code, CodeOffset(region.promotionToggleOffset)));
-    }
-  }
   return true;
 }
 
@@ -2759,6 +2749,19 @@ static bool MissesMostEntries(JSScript* script, ICScript* icScript,
   return entries >= SuperStubDemotionEntries && misses > entries / 2;
 }
 
+// Whether the region ran enough for its promotion to pay. A run of a promoted
+// region calls the chain of its SuperStubs instead of that of each of its ICs,
+// saving a call for each IC past its first, so a region with more ICs pays for
+// transpiling and attaching its SuperStub in fewer runs. The runs are those of
+// its first IC's chain since its ICs last attached a stub, so that a region
+// whose stubs keep changing waits for them to settle.
+static bool PaysForPromotion(ICEntry& firstEntry,
+                             const SuperStubRegion& region) {
+  uint64_t callsSaved =
+      uint64_t(ChainRuns(firstEntry)) * std::max(region.numICs - 1, 1u);
+  return callsSaved >= JitOptions.superStubPromotionCallsSaved;
+}
+
 // The warm-ups past SuperStubPromotionWarmUpCount for which code keeps
 // promoting regions and transpiling them again.
 static constexpr uint32_t SuperStubPromotionWindow = 4096;
@@ -2826,7 +2829,7 @@ bool jit::PromoteSuperStubRegions(JSContext* cx, BaselineFrame* frame,
         if (site.tracing) {
           SetSuperStubTracing(cx->runtime(), icScript, site, false);
         }
-      } else if (ChainRuns(entry) < JitOptions.superStubPromotionRuns) {
+      } else if (!PaysForPromotion(entry, region)) {
         continue;
       }
       site.numTranspiles++;

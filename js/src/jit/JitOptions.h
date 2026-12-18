@@ -103,7 +103,7 @@ struct DefaultJitOptions {
   uint32_t baselineQueueCapacity;
   uint32_t superStubMinICs;
   uint32_t superStubPromotionWarmUp;
-  uint32_t superStubPromotionRuns;
+  uint32_t superStubPromotionCallsSaved;
   uint32_t trialInliningWarmUpThreshold;
   uint32_t trialInliningInitialWarmUpCount;
   UseMonomorphicInlining monomorphicInlining = UseMonomorphicInlining::Default;

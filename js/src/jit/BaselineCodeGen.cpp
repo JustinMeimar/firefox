@@ -1685,11 +1685,14 @@ bool BaselineCompilerCodeGen::emitSuperStubICCall(uint32_t pcOffset) {
   SuperStubRegion& region = regions.back();
   if (pcOffset == region.startOffset) {
     auto& labels = handler.superStubPromotionLabels().back();
-    {
-      AutoForbidNopsForToggledJump afn(&masm);
-      region.promotionToggleOffset =
-          masm.toggledJump(&labels.outOfLine).offset();
-    }
+#ifdef JS_CODEGEN_X64
+    // The toggled jump is emitted turned off, as the cmp it toggles to, so
+    // that linking the code needn't make it writable again to turn it off.
+    region.promotionToggleOffset = masm.currentOffset();
+    masm.cmpEAX(&labels.outOfLine);
+#else
+    MOZ_CRASH("SuperStubs are x64 only");
+#endif
     masm.bind(&labels.firstICCall);
   }
   return handler.superStubICCalls().append(

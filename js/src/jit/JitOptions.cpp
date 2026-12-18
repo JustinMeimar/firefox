@@ -177,7 +177,7 @@ DefaultJitOptions::DefaultJitOptions() {
   SET_DEFAULT(superStubs, false);
 
   // The fewest ICs a region of Baseline ops needs to get a SuperStub.
-  SET_DEFAULT(superStubMinICs, 2);
+  SET_DEFAULT(superStubMinICs, 3);
 
   // The warm-ups past the Baseline threshold after which Baseline code
   // promotes the first IC of each hot region to that of its SuperStub, keeping
@@ -186,8 +186,9 @@ DefaultJitOptions::DefaultJitOptions() {
   // them in the VM.
   SET_DEFAULT(superStubPromotionWarmUp, 400);
 
-  // The runs of a region's first IC by which promotion takes it as hot.
-  SET_DEFAULT(superStubPromotionRuns, 500);
+  // The IC calls a region's SuperStubs would have saved over the runs of its
+  // first IC by which promotion takes it as hot.
+  SET_DEFAULT(superStubPromotionCallsSaved, 1000);
 
   // Whether Warp should use ICs instead of transpiling Baseline CacheIR.
   SET_DEFAULT(forceInlineCaches, false);
