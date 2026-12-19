@@ -945,6 +945,18 @@ uint8_t* BaselineScript::returnAddressForEntry(const RetAddrEntry& ent) {
 const RetAddrEntry& BaselineScript::retAddrEntryFromPCOffset(
     uint32_t pcOffset, RetAddrEntry::Kind kind) {
   mozilla::Span<RetAddrEntry> entries = retAddrEntries();
+
+  if (hasColdSpans()) {
+    const RetAddrEntry* found = nullptr;
+    for (const RetAddrEntry& entry : entries) {
+      if (entry.pcOffset() == pcOffset && entry.kind() == kind) {
+        MOZ_ASSERT(!found);
+        found = &entry;
+      }
+    }
+    MOZ_RELEASE_ASSERT(found, "Didn't find RetAddrEntry.");
+    return *found;
+  }
   size_t mid;
   MOZ_ALWAYS_TRUE(ComputeBinarySearchMid(entries, pcOffset, &mid));
   MOZ_ASSERT(mid < entries.size());

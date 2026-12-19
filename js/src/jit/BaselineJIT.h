@@ -224,6 +224,10 @@ class alignas(uintptr_t) BaselineScript final
     // Flag set when compiled for use with Debugger. Handles various
     // Debugger hooks and compiles toggled calls for traps.
     HAS_DEBUG_INSTRUMENTATION = 1 << 0,
+
+    // Flag set when cold spans are emitted after the rest of the code, so that
+    // the RetAddrEntries are sorted by return offset but not by pc offset.
+    HAS_COLD_SPANS = 1 << 1,
   };
 
   // Native code offset for OSR from Baseline Interpreter into Baseline JIT at
@@ -308,6 +312,9 @@ class alignas(uintptr_t) BaselineScript final
   bool hasDebugInstrumentation() const {
     return flags_ & HAS_DEBUG_INSTRUMENTATION;
   }
+
+  void setHasColdSpans() { flags_ |= HAS_COLD_SPANS; }
+  bool hasColdSpans() const { return flags_ & HAS_COLD_SPANS; }
 
   uint8_t* warmUpCheckPrologueAddr() const {
     return method_->raw() + warmUpCheckPrologueOffset_;

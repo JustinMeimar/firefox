@@ -173,6 +173,10 @@ DefaultJitOptions::DefaultJitOptions() {
   // Whether offthread baseline compilation should be batched.
   SET_DEFAULT(baselineBatching, false);
 
+  // Whether the Baseline JIT emits the ops whose ICs have never run after the
+  // rest of a script's code.
+  SET_DEFAULT(baselineColdLayout, false);
+
   // Whether Warp should use ICs instead of transpiling Baseline CacheIR.
   SET_DEFAULT(forceInlineCaches, false);
 

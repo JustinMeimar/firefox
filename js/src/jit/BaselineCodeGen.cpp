@@ -174,7 +174,7 @@ bool BaselineCompilerHandler::recordCallRetAddr(RetAddrEntry::Kind kind,
 
   // Entries must be sorted by pcOffset for binary search to work.
   // See BaselineScript::retAddrEntryFromPCOffset.
-  MOZ_ASSERT_IF(!retAddrEntries_.empty(),
+  MOZ_ASSERT_IF(!retAddrEntries_.empty() && !laysOutColdSpans_,
                 retAddrEntries_.back().pcOffset() <= pcOffset);
 
   // Similarly, entries must be sorted by return offset and this offset must be
@@ -311,6 +311,13 @@ bool BaselineCompiler::compileImpl() {
     return false;
   }
 
+  if (!coldSpans_.empty()) {
+    perfSpewer_.recordOffset(masm, "ColdSpans");
+    if (!emitColdSpans()) {
+      return false;
+    }
+  }
+
   perfSpewer_.recordOffset(masm, "OOLPostBarrierSlot");
   emitOutOfLinePostBarrierSlot();
 
@@ -376,6 +383,9 @@ bool BaselineCompiler::finishCompile(JSContext* cx) {
 
   if (compileDebugInstrumentation()) {
     baselineScript->setHasDebugInstrumentation();
+  }
+  if (!coldSpans_.empty()) {
+    baselineScript->setHasColdSpans();
   }
 
   // If BytecodeAnalysis indicated that we should disable Ion or inlining,
@@ -7048,19 +7058,63 @@ bool BaselineCodeGen<Handler>::emitEpilogue() {
   return true;
 }
 
+static bool IsJumpTarget(BytecodeAnalysis& analysis, jsbytecode* pc) {
+  BytecodeInfo* info = analysis.maybeInfo(pc);
+  return info && info->jumpTarget;
+}
+
+static bool ICHasRun(JitScript* jitScript, uint32_t index) {
+  ICFallbackStub* fallback = jitScript->fallbackStub(index);
+  return jitScript->icEntry(index).firstStub() != fallback ||
+         fallback->enteredCount() > 0;
+}
+
+// Whether the ops from |start|, a jump target, up to the next jump target form
+// a cold span: they have an IC, none of their ICs has run, and none of them is
+// entered other than at |start| by OSR or a resume.
+static bool IsColdSpan(JSScript* script, BytecodeAnalysis& analysis,
+                       jsbytecode* start, uint32_t* icCursor) {
+  JitScript* jitScript = script->jitScript();
+  bool hasIC = false;
+  jsbytecode* pc = start;
+  do {
+    JSOp op = JSOp(*pc);
+    if (BytecodeInfo* info = analysis.maybeInfo(pc)) {
+      if (op == JSOp::LoopHead || info->hasResumeOffset) {
+        return false;
+      }
+      if (BytecodeOpHasIC(op)) {
+        uint32_t pcOffset = script->pcToOffset(pc);
+        while (jitScript->fallbackStub(*icCursor)->pcOffset() < pcOffset) {
+          (*icCursor)++;
+        }
+        if (ICHasRun(jitScript, *icCursor)) {
+          return false;
+        }
+        hasIC = true;
+      }
+    }
+    pc += GetBytecodeLength(pc);
+  } while (pc < script->codeEnd() && !IsJumpTarget(analysis, pc));
+  return hasIC;
+}
+
 bool BaselineCompiler::emitBody() {
   AutoCreatedBy acb(masm, "BaselineCompiler::emitBody");
 
   JSScript* script = handler.script();
   MOZ_ASSERT(handler.pc() == script->code());
 
+  if (JitOptions.baselineColdLayout && !compileDebugInstrumentation() &&
+      !handler.compilingOffThread() && !handler.realmIndependentJitcode()) {
+    handler.setLaysOutColdSpans();
+  }
+  uint32_t icCursor = 0;
+  bool fallsThrough = true;
+
   mozilla::DebugOnly<jsbytecode*> prevpc = handler.pc();
 
   while (true) {
-    JSOp op = JSOp(*handler.pc());
-    JitSpew(JitSpew_BaselineOp, "Compiling op @ %d: %s",
-            int(script->pcToOffset(handler.pc())), CodeName(op));
-
     BytecodeInfo* info = handler.analysis().maybeInfo(handler.pc());
 
     // Skip unreachable ops.
@@ -7075,60 +7129,34 @@ bool BaselineCompiler::emitBody() {
       continue;
     }
 
-    if (info->jumpTarget) {
-      // Fully sync the stack if there are incoming jumps.
-      frame.syncStack(0);
-      frame.setStackDepth(info->stackDepth);
-      masm.bind(handler.labelOf(handler.pc()));
-    } else if (MOZ_UNLIKELY(compileDebugInstrumentation())) {
-      // Also fully sync the stack if the debugger is enabled.
-      frame.syncStack(0);
-    } else {
-      // At the beginning of any op, at most the top 2 stack-values are
-      // unsynced.
-      if (frame.stackDepth() > 2) {
-        frame.syncStack(2);
+    if (handler.laysOutColdSpans() && info->jumpTarget) {
+      uint32_t spanICEntryIndex = icCursor;
+      if (IsColdSpan(script, handler.analysis(), handler.pc(), &icCursor)) {
+        frame.syncStack(0);
+        if (fallsThrough) {
+          masm.jump(handler.labelOf(handler.pc()));
+        }
+        if (!coldSpans_.append(ColdSpan{handler.pc(), spanICEntryIndex})) {
+          return false;
+        }
+        do {
+          prevpc = handler.pc();
+          handler.moveToNextPC();
+        } while (handler.pc() < script->codeEnd() &&
+                 !IsJumpTarget(handler.analysis(), handler.pc()));
+        if (handler.pc() >= script->codeEnd()) {
+          break;
+        }
+        fallsThrough = false;
+        prevpc = handler.pc();
+        continue;
       }
     }
 
-    frame.assertValidState(*info);
-
-    // If the script has a resume offset for this pc we need to keep track of
-    // the native code offset.
-    if (info->hasResumeOffset) {
-      frame.assertSyncedStack();
-      uint32_t pcOffset = script->pcToOffset(handler.pc());
-      uint32_t nativeOffset = masm.currentOffset();
-      if (!resumeOffsetEntries_.emplaceBack(pcOffset, nativeOffset)) {
-        return false;
-      }
-    }
-
-    // Emit traps for breakpoints and step mode.
-    if (MOZ_UNLIKELY(compileDebugInstrumentation()) && !emitDebugTrap()) {
+    if (!emitOp(info)) {
       return false;
     }
-
-    if (perfSpewer_.perfEnabled()) {
-      perfSpewer_.recordInstruction(masm, handler.pc(), handler.line(),
-                                    handler.column(), frame);
-    }
-
-#define EMIT_OP(OP, ...)                                \
-  case JSOp::OP: {                                      \
-    AutoCreatedBy acb(masm, "op=" #OP);                 \
-    if (MOZ_UNLIKELY(!this->emit_##OP())) return false; \
-  } break;
-
-    switch (op) {
-      FOR_EACH_OPCODE(EMIT_OP)
-      default:
-        MOZ_CRASH("Unexpected op");
-    }
-
-#undef EMIT_OP
-
-    MOZ_ASSERT(masm.framePushed() == 0);
+    fallsThrough = BytecodeFallsThrough(JSOp(*handler.pc()));
 
     // Test if last instructions and stop emitting in that case.
     handler.moveToNextPC();
@@ -7142,6 +7170,102 @@ bool BaselineCompiler::emitBody() {
   }
 
   MOZ_ASSERT(JSOp(*prevpc) == JSOp::RetRval || JSOp(*prevpc) == JSOp::Return);
+  return true;
+}
+
+bool BaselineCompiler::emitColdSpans() {
+  AutoCreatedBy acb(masm, "BaselineCompiler::emitColdSpans");
+
+  JSScript* script = handler.script();
+  handler.setEmittingColdSpans();
+
+  for (size_t i = 0; i < coldSpans_.length(); i++) {
+    handler.setPC(coldSpans_[i].start);
+    handler.setICEntryIndex(coldSpans_[i].icEntryIndex);
+
+    bool fallsThrough = false;
+    do {
+      if (BytecodeInfo* info = handler.analysis().maybeInfo(handler.pc())) {
+        if (!emitOp(info)) {
+          return false;
+        }
+        fallsThrough = BytecodeFallsThrough(JSOp(*handler.pc()));
+      }
+      handler.moveToNextPC();
+    } while (handler.pc() < script->codeEnd() &&
+             !IsJumpTarget(handler.analysis(), handler.pc()));
+
+    bool nextIsColdSpan =
+        i + 1 < coldSpans_.length() && coldSpans_[i + 1].start == handler.pc();
+    if (fallsThrough && !nextIsColdSpan) {
+      frame.syncStack(0);
+      masm.jump(handler.labelOf(handler.pc()));
+    }
+  }
+
+  return true;
+}
+
+bool BaselineCompiler::emitOp(BytecodeInfo* info) {
+  JSScript* script = handler.script();
+  JSOp op = JSOp(*handler.pc());
+  JitSpew(JitSpew_BaselineOp, "Compiling op @ %d: %s",
+          int(script->pcToOffset(handler.pc())), CodeName(op));
+
+  if (info->jumpTarget) {
+    // Fully sync the stack if there are incoming jumps.
+    frame.syncStack(0);
+    frame.setStackDepth(info->stackDepth);
+    masm.bind(handler.labelOf(handler.pc()));
+  } else if (MOZ_UNLIKELY(compileDebugInstrumentation())) {
+    // Also fully sync the stack if the debugger is enabled.
+    frame.syncStack(0);
+  } else {
+    // At the beginning of any op, at most the top 2 stack-values are
+    // unsynced.
+    if (frame.stackDepth() > 2) {
+      frame.syncStack(2);
+    }
+  }
+
+  frame.assertValidState(*info);
+
+  // If the script has a resume offset for this pc we need to keep track of
+  // the native code offset.
+  if (info->hasResumeOffset) {
+    frame.assertSyncedStack();
+    uint32_t pcOffset = script->pcToOffset(handler.pc());
+    uint32_t nativeOffset = masm.currentOffset();
+    if (!resumeOffsetEntries_.emplaceBack(pcOffset, nativeOffset)) {
+      return false;
+    }
+  }
+
+  // Emit traps for breakpoints and step mode.
+  if (MOZ_UNLIKELY(compileDebugInstrumentation()) && !emitDebugTrap()) {
+    return false;
+  }
+
+  if (perfSpewer_.perfEnabled()) {
+    perfSpewer_.recordInstruction(masm, handler.pc(), handler.line(),
+                                  handler.column(), frame);
+  }
+
+#define EMIT_OP(OP, ...)                                \
+  case JSOp::OP: {                                      \
+    AutoCreatedBy acb(masm, "op=" #OP);                 \
+    if (MOZ_UNLIKELY(!this->emit_##OP())) return false; \
+  } break;
+
+  switch (op) {
+    FOR_EACH_OPCODE(EMIT_OP)
+    default:
+      MOZ_CRASH("Unexpected op");
+  }
+
+#undef EMIT_OP
+
+  MOZ_ASSERT(masm.framePushed() == 0);
   return true;
 }
 

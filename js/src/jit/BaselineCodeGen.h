@@ -352,6 +352,11 @@ class BaselineCompilerHandler {
 
   bool needsEnvAllocSite_ = false;
 
+  // Whether ops are emitted out of bytecode order, see
+  // BaselineCompiler::emitColdSpans.
+  bool laysOutColdSpans_ = false;
+  bool emittingColdSpans_ = false;
+
   const SourceLocationIterator& sourceLocationIterAtCurrentPc() const;
 
  public:
@@ -368,6 +373,10 @@ class BaselineCompilerHandler {
   jsbytecode* maybePC() const { return pc_; }
 
   void moveToNextPC() { pc_ += GetBytecodeLength(pc_); }
+  void setPC(jsbytecode* pc) {
+    pc_ = pc;
+    srcLocIter_.reset();
+  }
 
   // The line/column of the current pc, for profiling source location info.
   unsigned line() const;
@@ -375,7 +384,9 @@ class BaselineCompilerHandler {
 
   Label* labelOf(jsbytecode* pc) { return &labels_[script_->pcToOffset(pc)]; }
 
-  bool isDefinitelyLastOp() const { return pc_ == script_->lastPC(); }
+  bool isDefinitelyLastOp() const {
+    return pc_ == script_->lastPC() && !emittingColdSpans_;
+  }
 
   bool shouldEmitDebugEpilogueAtReturnOp() const {
     // The JIT uses the return address -> pc mapping and bakes in the pc
@@ -409,6 +420,11 @@ class BaselineCompilerHandler {
 
   uint32_t icEntryIndex() const { return icEntryIndex_; }
   void moveToNextICEntry() { icEntryIndex_++; }
+  void setICEntryIndex(uint32_t index) { icEntryIndex_ = index; }
+
+  bool laysOutColdSpans() const { return laysOutColdSpans_; }
+  void setLaysOutColdSpans() { laysOutColdSpans_ = true; }
+  void setEmittingColdSpans() { emittingColdSpans_ = true; }
 
   BytecodeAnalysis& analysis() { return analysis_; }
 
@@ -473,6 +489,16 @@ class BaselineCompiler final : private BaselineCompilerCodeGen {
 
   BaselinePerfSpewer perfSpewer_;
 
+  // A run of ops from a jump target up to the next one whose ICs have never
+  // run. It is emitted after the rest of the script's code, so that the code
+  // that runs is contiguous.
+  struct ColdSpan {
+    jsbytecode* start;
+    // An ICEntry index at or before the span's first IC.
+    uint32_t icEntryIndex;
+  };
+  Vector<ColdSpan, 8, SystemAllocPolicy> coldSpans_;
+
  public:
   BaselineCompiler(TempAllocator& alloc, CompileRuntime* runtime,
                    MacroAssembler& masm, BaselineSnapshot* snapshot);
@@ -494,6 +520,8 @@ class BaselineCompiler final : private BaselineCompilerCodeGen {
   bool compileImpl();
 
   bool emitBody();
+  bool emitOp(BytecodeInfo* info);
+  bool emitColdSpans();
 
   [[nodiscard]] bool emitDebugTrap();
 };
